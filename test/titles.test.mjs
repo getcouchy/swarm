@@ -12,6 +12,12 @@ test('titles: a plain title that starts with a verb passes', () => {
     "Let people paste a model's page when Civitai can't match its file",
     'Split the run screen into a model and views (no visible change)',
     'Make checkpoint and LoRA pages fill the window on desktop, in two columns',
+    'Fix crashes when saving',
+    'Update dependencies',
+    'Show models in the picker',
+    'Raise the upload limit',
+    'Remove the no-op handler',
+    'Support macOS in the installer',
   ]) assert.deepEqual(quirks(t), [], t);
 });
 
@@ -20,7 +26,9 @@ test('titles: the quirks a program can spot are named as PROTOCOL.md names them'
     ['Breadcrumb prefix', 'Spec code', 'Fragment', 'Too long']);
   assert.deepEqual(quirks('Presentation 43b2c: split useRunModel'), ['Package number', 'Code name']);
   assert.deepEqual(quirks('form: changing a setting raises no toast, and switching tabs replays none'),
-    ['Breadcrumb prefix', 'Clipped clause', 'Fragment']);
+    ['Literary negation', 'Poetic verb', 'Breadcrumb prefix', 'Fragment']);
+  assert.deepEqual(quirks('Fix the drawer, not the sheet.'), ['Dramatic contrast', 'Trailing period']);
+  assert.deepEqual(quirks('Cache fails on reload'), ['Noun-subject sentence']);
   assert.deepEqual(quirks('Library › Models: the cover picker’s From source tab'), ['Breadcrumb prefix', 'Fragment']);
   assert.deepEqual(quirks('Add smoke checks for POST /model-fetches/apply and model_fetches'), ['Code name']);
 });
