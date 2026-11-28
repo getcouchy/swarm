@@ -169,7 +169,7 @@ test('render: every document renders for the defaults and for another deployment
   assert.match(theirs, /`bots\/agent\/<name>` \| that agent is working/);
   assert.match(theirs, /\(`AGENT_TICK_MINUTES`, 30 by default\)/);
   assert.match(theirs, /The work for `acme\/app` is in team `APP`\. The work for `acme\/api` is in team `API`\./);
-  assert.match(theirs, /QA when it carries `bots\/qa`, `ui`; the settings\nname no label that skips it, so every item does\./);
+  assert.match(theirs, /QA when it carries `bots\/qa`, `ui`; the settings\nname no label that skips it, so every item goes to QA\./);
   assert.match(theirs, /`on-hold` for `bots\/wait`, `bot\/<name>` for `bots\/agent\/<name>`/);
   assert.match(theirs, /`origin\/trunk`/);
   assert.match(theirs, /`features\/<slug>\/tech-design\.md` on `trunk`/);

@@ -164,8 +164,9 @@ of it matter most here:
   it names: not "Patterns", and not the other entries. A term, a rule number
   or another package's number the entry uses is explained in the entry.
 - **Each entry's title becomes a work item's title, word for word.** Write it
-  as PROTOCOL.md, "Writing a work item", says: what changes for the person,
-  in their words, with no package number, rule number or prefix.
+  as PROTOCOL.md, "Writing a work item", says: a verb for the kind of change
+  (Fix, Add, Show), then what changes for the person, in their words, with no
+  package number, rule number or prefix.
 
 Before you open the pull request, read the card, then each entry's title and
 goal paragraph, as someone who has read the spec and nothing else. Rewrite
