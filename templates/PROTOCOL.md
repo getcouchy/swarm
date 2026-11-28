@@ -505,8 +505,9 @@ hold alone.
 quirk they can spot (a prefix, a spec code, a package number, a code name,
 literary negation, a dramatic contrast, a poetic verb, a trailing period, a
 symptom for a subject, no verb first, more than 80 characters), and say
-which. Rewrite the title. Pass `--keep-title` only when you are sure it reads
-plainly, or for a technical design's entry, which you copy as written. A
+which. Rewrite the title. The checks are guesses: when the quirk one names
+isn't in the title, keep it with `--keep-title`. Pass it also for a technical
+design's entry, which you copy as written. A
 `describe` without `--title` tells you when the item's old title has one.
 
 ## Splitting a work item
