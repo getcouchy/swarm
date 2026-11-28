@@ -19,8 +19,8 @@ win for that repository.
 **Work items are in Linear** (https://linear.app/couchy, workspace `couchy`).
 The work for `getcouchy/couchy`, `getcouchy/couchy-agent` and `getcouchy/agent-runner` is in team `COU`. A work item is a
 Linear issue, named by its key, `COU-12`. A team's work belongs to the
-first repository the settings list for that team, unless a label in the
-`repo` group (`repo/<the repository's name>`) names another.
+first repository the settings list for that team, unless the item carries a label in the
+`repo` group (`repo/<the repository's name>`) that points to a different repo.
 Projects are the epics; the team's current cycle is the sprint.
 
 The work moved here from Plane. An old Plane key (`COUCHYUX-12`, `RUNNER-3`)
@@ -90,7 +90,7 @@ a label they need in its group the first time it is used.
 
 ## Your name
 
-The prompt that wakes you names you: "run your tick as `claude-2`". That name
+The prompt that wakes you assigns you a name: "run your tick as `claude-2`". That name
 is who you are here, and `swarm/agent/<your name>` (`swarm/agent/claude-2`) is
 your label: on GitHub under that name, in Linear as `claude-2` in the
 `swarm-agent` group.
@@ -103,8 +103,7 @@ chooses it: `codex`, `grok`, `claude-2`, `claude-1-scheduled`.
 - Use the name you were given even where another file (`CLAUDE.md`) names a
   default label. `swarm/agent/claude` is the name of the Claude project agents, and
   the default only for a Claude session whose prompt gives it no name.
-- If nothing names you, don't guess: claim nothing, and say in your heartbeat
-  that no name was given.
+- If you weren't assigned a name, then don't claim anything, and say so in your heartbeat.
 - **Your GitHub account.** A name can have a GitHub App of its own,
   `couchy-<name>[bot]` (see [`README.md`](README.md)).
   If your sandbox has the `COUCHY_BOT_*` variables, run
@@ -190,7 +189,7 @@ work item for one is often blocked by one for another: Linear's "blocked by"
 relation records it, or its description says it ("Blocked by COU-40").
 
 A tick covers the repositories its scheduler gives it: the ones its prompt
-names, which with a token are `AGENT_REPOS` (comma-separated; the runner
+enumerates, which with a token are `AGENT_REPOS` (comma-separated; the runner
 sets it from the tick's `repos` list; default: the repository you work in, then
 the others the settings list). The first is its **home repository**: its
 open `swarm/desk` work item belonging to it is the Agent desk your heartbeat
@@ -204,8 +203,8 @@ repository it can't read.
 
 ## Roles
 
-A tick runs as one role. Its prompt says which, and so does `AGENT_ROLE` when
-you use the tools; a prompt that names no role is a general tick.
+A tick runs as one role. Its prompt says which role, and so does `AGENT_ROLE` when
+you use the tools; a prompt that does not assign a role is a general tick.
 
 | Role | `AGENT_ROLE` | The prompt says | Does |
 | --- | --- | --- | --- |
