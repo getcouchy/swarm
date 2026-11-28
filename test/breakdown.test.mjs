@@ -34,7 +34,7 @@ function fakeClient(item, { comments = [], attachments = [], files = {}, others 
   };
 }
 const item = (labels = ['swarm/task-breakdown', 'swarm/agent/claude-task-breakdown-1'], extra = {}) => ({
-  key: 'COU-7', number: 'COU-7', title: 'Seven', html_url: 'https://linear.app/couchy/issue/COU-7/seven', stage: 'backlog', priority: 'high',
+  key: 'COU-7', number: 'COU-7', title: 'Add the seventh thing', html_url: 'https://linear.app/couchy/issue/COU-7/seven', stage: 'backlog', priority: 'high',
   labels: labels.map((name) => ({ name })), parent: null, body: 'Old text.\n\n![Board](https://uploads.linear.app/w/b.png)', ...extra,
 });
 const me = 'claude-task-breakdown-1';
@@ -88,8 +88,25 @@ test('changes need the lock; describe keeps the old description in a comment', a
 
 test('describe: --title renames the item too, for one rewritten as its last slice', async () => {
   const c = fakeClient(item(), { files: { 'd.md': '### Scope\n\n- The last part.' } });
-  await run('describe', ['COU-7', 'd.md', '--title=Seven 3: the last part'], c);
-  assert.equal(c.log.at(-1), 'describe ### Scope\n\n- The last part. as Seven 3: the last part');
+  await run('describe', ['COU-7', 'd.md', '--title=Add the last part of the seventh thing'], c);
+  assert.equal(c.log.at(-1), 'describe ### Scope\n\n- The last part. as Add the last part of the seventh thing');
+});
+
+test('create and describe stop before writing a title that reads poorly, unless --keep-title', async () => {
+  const c = fakeClient(item(), { files: { 's.md': '# App: the drawer stays open (B10)\n\nBody.', 'd.md': 'New.' } });
+  await assert.rejects(run('create', ['COU-7', 's.md'], c), (e) => e instanceof BreakdownUsage
+    && /Breadcrumb prefix/.test(e.message) && /Spec code: B10/.test(e.message) && /--keep-title/.test(e.message));
+  await assert.rejects(run('describe', ['COU-7', 'd.md', '--title=Sessions: none'], c), BreakdownUsage);
+  assert.deepEqual(c.log, [], 'nothing is written');
+  const out = await run('create', ['COU-7', 's.md', '--keep-title'], c);
+  assert.equal(out.title, 'App: the drawer stays open (B10)');
+});
+
+test('describe without --title says when the old title reads poorly', async () => {
+  const c = fakeClient(item(undefined, { title: 'Sessions mode: cards (C18)' }), { files: { 'd.md': 'New.' } });
+  const out = await run('describe', ['COU-7', 'd.md'], c);
+  assert.deepEqual(out.titleWarnings.map((w) => w.quirk), ['Breadcrumb prefix', 'Spec code', 'Fragment']);
+  assert.match(out.then, /run describe again with --title/);
 });
 
 const SPLIT = ['swarm/task-breakdown', 'swarm/agent/claude-task-breakdown-1', 'swarm/focus', 'swarm/needs/ios-sim', 'platform/web', 'area/app', 'repo/couchy-agent'];
@@ -97,10 +114,10 @@ const SPLIT = ['swarm/task-breakdown', 'swarm/agent/claude-task-breakdown-1', 's
 test('create: a slice is a sibling, not a child, with the item\'s product labels, focus, needs, project, priority and sprint', async () => {
   assert.deepEqual(titled('# Slice one\n\nBody.'), { title: 'Slice one', body: 'Body.' });
   assert.throws(() => titled('No heading'), BreakdownUsage);
-  const c = fakeClient(item(SPLIT, { project: 'p1', cycle: 'cy1', sprint: true }), { files: { 's.md': '# Slice one\n\n### Scope\n\n- this' } });
+  const c = fakeClient(item(SPLIT, { project: 'p1', cycle: 'cy1', sprint: true }), { files: { 's.md': '# Add slice one\n\n### Scope\n\n- this' } });
   const out = await run('create', ['COU-7', 's.md'], c);
   assert.deepEqual(c.made, [{
-    title: 'Slice one', body: '### Scope\n\n- this',
+    title: 'Add slice one', body: '### Scope\n\n- this',
     labels: ['swarm/focus', 'swarm/needs/ios-sim', 'platform/web', 'area/app', 'repo/couchy-agent'],
     priority: 'high', project: 'p1', cycle: 'cy1',
   }]);
@@ -110,12 +127,12 @@ test('create: a slice is a sibling, not a child, with the item\'s product labels
 
 test('create: --labels adds, takes the place of the item\'s label in the same group, and drops one with a minus; swarm labels are not the agent\'s to add; --priority wins', async () => {
   // In an earlier cycle, not the sprint: the slice goes in none.
-  const c = fakeClient(item(SPLIT, { project: null, cycle: 'cy0', sprint: false }), { files: { 's.md': '# API slice\n\nBody.' } });
+  const c = fakeClient(item(SPLIT, { project: null, cycle: 'cy0', sprint: false }), { files: { 's.md': '# Add the API slice\n\nBody.' } });
   const out = await run('create', ['COU-7', 's.md', '--labels=area/api,-platform/web,-swarm/needs/ios-sim,swarm/hold', '--blocked-by=COU-2,COU-3', '--priority=low'], c);
   assert.deepEqual(c.made[0].labels, ['swarm/focus', 'repo/couchy-agent', 'area/api']);
   assert.deepEqual([c.made[0].priority, c.made[0].project, c.made[0].cycle], ['low', null, null]);
   assert.deepEqual(out.labels, c.made[0].labels);
-  assert.deepEqual(c.log, ['create API slice', 'relate COU-50 blocked_by COU-2,COU-3']);
+  assert.deepEqual(c.log, ['create Add the API slice', 'relate COU-50 blocked_by COU-2,COU-3']);
 });
 
 test('labels: product labels only; attach: known file types', async () => {
@@ -146,7 +163,7 @@ test('submit: a technical design keeps its label and waits in Review until its P
 });
 
 test('create: a slice of an item with no labels of its own has none, like one a technical design asks for', async () => {
-  const c = fakeClient(item(['swarm/task-breakdown', 'swarm/agent/claude-task-breakdown-1']), { files: { 's.md': '# Slice\n\nBody.' } });
+  const c = fakeClient(item(['swarm/task-breakdown', 'swarm/agent/claude-task-breakdown-1']), { files: { 's.md': '# Add a slice\n\nBody.' } });
   await run('create', ['COU-7', 's.md'], c);
   assert.deepEqual(c.made[0].labels, []);
 });
@@ -154,7 +171,7 @@ test('create: a slice of an item with no labels of its own has none, like one a 
 test('create: a label the tracker has retired stays behind', async () => {
   const from = item(['swarm/agent/claude-task-breakdown-1', 'platform/web', 'area/app']);
   from.labels.find((l) => l.name === 'area/app').retired = true;
-  const c = fakeClient(from, { files: { 's.md': '# Slice\n\nBody.' } });
+  const c = fakeClient(from, { files: { 's.md': '# Add a slice\n\nBody.' } });
   await run('create', ['COU-7', 's.md'], c);
   assert.deepEqual(c.made[0].labels, ['platform/web']);
 });
@@ -202,17 +219,17 @@ test('submit --replaced-by: a key that is no work item stops it before anything 
 const BUILDING = ['swarm/agent/claude-task-breakdown-1', 'swarm/focus', 'swarm/qa', 'area/app'];
 
 test('create --sub: a part of the item being built is its sub-issue, with its labels but not its QA', async () => {
-  const c = fakeClient(item(BUILDING, { stage: 'started', project: 'p1', cycle: 'cy1', sprint: true }), { files: { 's.md': '# Part one\n\nBody.' } });
+  const c = fakeClient(item(BUILDING, { stage: 'started', project: 'p1', cycle: 'cy1', sprint: true }), { files: { 's.md': '# Add part one\n\nBody.' } });
   const out = await run('create', ['COU-7', 's.md', '--sub', '--blocked-by=COU-2'], c);
-  assert.deepEqual(c.made, [{ title: 'Part one', body: 'Body.', labels: ['swarm/focus', 'area/app'], parent: 'COU-7', priority: 'high', project: 'p1', cycle: 'cy1' }]);
+  assert.deepEqual(c.made, [{ title: 'Add part one', body: 'Body.', labels: ['swarm/focus', 'area/app'], parent: 'COU-7', priority: 'high', project: 'p1', cycle: 'cy1' }]);
   assert.equal(out.parent, 'COU-7');
-  assert.deepEqual(c.log, ['create Part one', 'relate COU-50 blocked_by COU-2'], 'it stays in Backlog until submit --split');
+  assert.deepEqual(c.log, ['create Add part one', 'relate COU-50 blocked_by COU-2'], 'it stays in Backlog until submit --split');
 });
 
 test('create --sub and submit --split: only work the owner approved is split, and never a task-breakdown tick\'s item', async () => {
   const part = { ...item([]), key: 'COU-50', number: 'COU-50', id: 'COU-50', parent: 'i7' };
   for (const [labels, stage] of [[BUILDING, 'backlog'], [BUILDING, 'needs-human'], [[...BUILDING, 'swarm/task-breakdown'], 'unstarted']]) {
-    const c = fakeClient(item(labels, { id: 'i7', stage }), { files: { 's.md': '# Part\n\nBody.' }, others: [part] });
+    const c = fakeClient(item(labels, { id: 'i7', stage }), { files: { 's.md': '# Add a part\n\nBody.' }, others: [part] });
     await assert.rejects(run('create', ['COU-7', 's.md', '--sub'], c), BreakdownUsage);
     await assert.rejects(run('submit', ['COU-7', 'Two parts.', '--split=COU-50'], c), BreakdownUsage);
     assert.deepEqual(c.log, []);

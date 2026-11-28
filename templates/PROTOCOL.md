@@ -479,6 +479,11 @@ review can cite one ("spec code in the title").
 | Possessive chain | "a checkpoint's and a LoRA's page show their type's fields" | Unwind it into a sentence. |
 | Fragment | no verb: "the cover picker's From source tab" | Start with the verb for the change. |
 | Vague pointer | "says so", "its", "the line", with nothing to point at | Name what is shown and where. |
+| Literary negation | "no", "none", "neither", "nor": "raises no toast", "replays none" | Use plain negation: "do not", "without". |
+| Dramatic contrast | "X, not Y", or a pause on an em dash or a semicolon | Say what the change does. |
+| Poetic verb | "raises a toast", "front", "honor", "quiet", "tame", "plug" | A plain verb: show, select, respect, silence, cap, close. |
+| Trailing period | "Fix the drawer." | Drop the period. |
+| Noun-subject sentence | a symptom with a noun for its subject: "Cache fails on reload", "Update breaks login" | Start with the verb for the change: "Fix the cache failing on reload". |
 
 {{note:titles}}
 
@@ -495,6 +500,15 @@ a title.
 When you rewrite an item you hold (`agent.mjs describe`), give it a title like
 this with `--title` if its old one isn't. Leave the titles of items you don't
 hold alone.
+
+`agent.mjs create` and `describe --title` stop before writing a title with a
+quirk they can spot (a prefix, a spec code, a package number, a code name,
+literary negation, a dramatic contrast, a poetic verb, a trailing period, a
+symptom for a subject, no verb first, more than 80 characters), and say
+which. Rewrite the title. The checks are guesses: when the quirk one names
+isn't in the title, keep it with `--keep-title`. Pass it also for a technical
+design's entry, which you copy as written. A
+`describe` without `--title` tells you when the item's old title has one.
 
 ## Splitting a work item
 
