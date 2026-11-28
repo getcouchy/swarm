@@ -433,7 +433,73 @@ only the pull request steps (1 to 4).
 - A lock is only for the length of a tick. The sweep removes any that has
   been on for 90 minutes (the settings' `sweep.claimMinutes`), on a work item or a PR.
 - New work you find goes into Linear as a work item in Backlog, never as a
-  GitHub issue. The owner decides when it is ready.
+  GitHub issue, written as "Writing a work item" says. The owner decides when
+  it is ready.
+
+## Writing a work item
+
+A work item's title is read alone: in Linear's list, on the Agent desk, in a
+notification, and by the owner deciding what to approve. Its reader knows the
+app, not the spec, the technical design, or the session that filed it. This
+holds for every title an agent writes: a part, a slice, an issue-sequence
+entry (which becomes a title as written), new work in Backlog, and a bug.
+
+**A title says what changes for the person using the app, in words they
+would use.** One plain sentence, about 70 characters or fewer, since the
+list cuts the rest.
+
+- A bug says what goes wrong: "New sessions push the card under the pointer
+  down".
+- New behaviour says what someone can now do or see: "Paste a model's page
+  when Couchy can't match its file".
+- Work nobody sees says what it is for, and that nothing changes on screen:
+  "Split the run screen into a model and views (no visible change)".
+- A failing check names the check and what it sees: "Workbench smoke test
+  sees a closed tab come back".
+
+If the item has a changelog sentence, that sentence is usually the title.
+Words the app shows (Triage, Needs triage, Continue with) are fine, written
+as the screen writes them.
+
+**Each of these keeps a title from reading plainly.** They have names so a
+review can cite one ("spec code in the title").
+
+| Quirk | Looks like | Do instead |
+| --- | --- | --- |
+| Spec code | a rule or check number: "(C18)", "K49 … E29 …", "B10, B12" | Cite it in Acceptance, with what it says. |
+| Package number | "Presentation 43b2c:", "New draft 3:", "entry 24" | Name the parent and the design entry in the description's first lines. |
+| Breadcrumb prefix | "App:", "API:", "Web smoke:", "Sessions mode:", "Library › Models:" | Leave area and platform to the labels. Name the screen inside the sentence when it matters. |
+| Spec voice | a check restated as a rule: "a session that arrives keeps the card under the pointer where it is" | Say the problem, or the result someone can see. |
+| Inventory | a list of the parts: "the toast, the hashing line, their tests and web smoke" | Name the one change; the parts are the Scope. |
+| Coined name | a name from the session: "the hashing line", "Find its low half", "the seed's miss" | Use words the app shows, or describe the thing. |
+| Code name | "useRunModel", "model_fetches", "POST /model-fetches/apply" | Plain words. A code name only for work that lives only in code, and never alone. |
+| Possessive chain | "a checkpoint's and a LoRA's page show their type's fields" | Unwind it into a sentence. |
+| Fragment | no verb: "the cover picker's From source tab" | A subject and a verb. |
+| Vague pointer | "says so", "its", "the line", with nothing to point at | Name what is shown and where. |
+
+Titles the swarm filed here, rewritten:
+
+| Filed as | Write |
+| --- | --- |
+| Sessions mode: a session that arrives keeps the card under the pointer where it is (C18) | New sessions push the card under the pointer down |
+| New model files say so: the toast, the hashing line, their tests and web smoke | Couchy says when new model files arrive |
+| App: a miss says so and takes a pasted page, checked by hash | Paste a model's page when Civitai can't match its file |
+| App: Find its low half: the screen, the popover and the row's way in | Pair a high-noise LoRA with its low-noise file by hand |
+| Gallery folders: K49 inspector actions and E29 empty album checks | Check the studio inspector's actions and the empty album's message |
+| Presentation 43b2c: the run screen is a defineScreen with its views | Split the run screen into a model and views (no visible change) |
+| App: the checkpoint and LoRA pages take the stage at desk width, in two columns | Checkpoint and LoRA pages fill the window on desktop, in two columns |
+| Web smoke: workbench's "two forms open as tabs" step finds krea2-shelf back in the strip | Workbench smoke test sees a closed tab come back |
+
+**The description** starts with a plain paragraph: what happens today, then
+what changes. Then the parent and the spec or design it comes from, by path,
+then the sections the item needs ("Splitting a work item", "PM ticks"). A rule
+cited by number carries its meaning: "C18 (the card under the pointer stays
+put when content arrives above it)". Detail only a builder needs (file lists,
+logs, the plan) goes in Scope or at the end, not in the first paragraph.
+
+When you rewrite an item you hold (`agent.mjs describe`), give it a title like
+this with `--title` if its old one isn't. Leave the titles of items you don't
+hold alone.
 
 ## Splitting a work item
 
@@ -452,7 +518,7 @@ holds, waiting for the owner's approval.)
    lost. A check that only holds at the end (a count at zero, a rule's docs)
    goes in a last part, blocked by the others.
 2. Write each part as a work item another agent can build without asking:
-   `# <title>`, a paragraph of goal, then `### Scope`, `### Not in this
+   `# <title>` (see "Writing a work item"), a paragraph of goal, then `### Scope`, `### Not in this
    item`, `### Acceptance` and `### Verify`, and any line your repository's
    `CLAUDE.md` asks of a sub-issue. A part only divides the item's scope. New
    work you find is a work item in Backlog, as always.
@@ -651,7 +717,7 @@ second pass (the owner put the label back), the comments since your last
 **`swarm/task-breakdown`** asks for a work item an agent can build without asking
 anything. Rewrite its description with `agent.mjs describe <key> <file.md>`
 (the old one is kept in a comment), keeping what the owner wrote that still
-holds, in this shape:
+holds, and its title as "Writing a work item" says, in this shape:
 
 - the problem or goal in a paragraph, with the spec, design and parent it
   belongs to (`Part of COU-12`, a couchy-design spec by path);
@@ -671,7 +737,7 @@ checked without it.
 Work too big for one PR of a day or less becomes **slices**: work items of
 their own beside the item, never sub-issues of it. Set the item's labels
 first, then create each slice with `agent.mjs create <key> <file.md>` (first
-line `# <title>`). A slice is made in Backlog, with
+line `# <title>`, written as "Writing a work item" says). A slice is made in Backlog, with
 the item's project, priority and sprint, and its product labels (those
 Linear hasn't retired), `swarm/focus` and `swarm/needs/<thing>`.
 `--labels=area/api,-platform/web` changes the labels for one slice: a label
