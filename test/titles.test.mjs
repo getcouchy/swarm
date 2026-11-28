@@ -1,7 +1,7 @@
 // node --test
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { titleWarnings } from '../lib/titles.mjs';
+import { TITLE_RULES, titleWarnings } from '../lib/titles.mjs';
 
 const quirks = (t) => titleWarnings(t).map((w) => w.quirk);
 
@@ -29,4 +29,21 @@ test('titles: each warning says what to do instead', () => {
   const [w] = titleWarnings('Fix the drawer (B10, B12)');
   assert.equal(w.quirk, 'Spec code');
   assert.match(w.why, /B10, B12: cite the rule in Acceptance/);
+});
+
+test('titles: every rule has a name from PROTOCOL.md\'s table and a check', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const protocol = await readFile(new URL('../templates/PROTOCOL.md', import.meta.url), 'utf8');
+  const names = new Set(TITLE_RULES.map((r) => r.name));
+  assert.equal(names.size, TITLE_RULES.length, 'rule names are unique');
+  for (const rule of TITLE_RULES) {
+    assert.equal(typeof rule.check, 'function', rule.name);
+    if (rule.name !== 'Too long') assert.match(protocol, new RegExp(`^\\| ${rule.name} \\|`, 'm'), rule.name);
+  }
+});
+
+test('titles: titleWarnings takes its own rules', () => {
+  const rules = [{ name: 'Shouting', check: (t) => (t === t.toUpperCase() ? 'Write it in sentence case.' : null) }];
+  assert.deepEqual(titleWarnings('FIX THE DRAWER', rules), [{ quirk: 'Shouting', why: 'Write it in sentence case.' }]);
+  assert.deepEqual(titleWarnings('Fix the drawer', rules), []);
 });
