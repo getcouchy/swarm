@@ -496,6 +496,13 @@ When you rewrite an item you hold (`agent.mjs describe`), give it a title like
 this with `--title` if its old one isn't. Leave the titles of items you don't
 hold alone.
 
+`agent.mjs create` and `describe --title` stop before writing a title with a
+quirk they can spot (a prefix, a spec code, a package number, a code name, a
+clause ending in "…s none", no verb first, more than 80 characters), and say
+which. Rewrite the title. Pass `--keep-title` only when you are sure it reads
+plainly, or for a technical design's entry, which you copy as written. A
+`describe` without `--title` tells you when the item's old title has one.
+
 ## Splitting a work item
 
 **Work that takes more than one PR is split into sub-issues, one for each
