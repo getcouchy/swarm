@@ -12,3 +12,4 @@ After changing one, run `npm run docs`.
 | `acceptance.md` | PROTOCOL.md, "PM ticks": what an item's Acceptance must also cite |
 | `sweep-jobs.md` | PROTOCOL.md, "What watches the agents": where the sweep runs |
 | `paging.md` | PROTOCOL.md, "What watches the agents": whether pages are sent |
+| `titles.md` | PROTOCOL.md, "Writing a work item": titles filed here, rewritten |

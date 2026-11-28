@@ -19,8 +19,8 @@ win for that repository.
 **Work items are in Linear** (https://linear.app/couchy, workspace `couchy`).
 The work for `getcouchy/couchy`, `getcouchy/couchy-agent` and `getcouchy/agent-runner` is in team `COU`. A work item is a
 Linear issue, named by its key, `COU-12`. A team's work belongs to the
-first repository the settings list for that team, unless a label in the
-`repo` group (`repo/<the repository's name>`) names another.
+first repository the settings list for that team, unless the item carries a label in the
+`repo` group (`repo/<the repository's name>`) that points to a different repo.
 Projects are the epics; the team's current cycle is the sprint.
 
 The work moved here from Plane. An old Plane key (`COUCHYUX-12`, `RUNNER-3`)
@@ -31,7 +31,7 @@ that was open then was copied into Linear, and a work item copied from one
 carries a link back to it.
 
 **Pull requests are on GitHub**, and so are their reviews, checks and labels.
-GitHub's issues are not the swarm's: don't read the queue there, don't open
+The swarm doesn't use GitHub's issues: don't read the queue there, don't open
 issues there, and don't close or edit any that are there.
 
 The tools read `LINEAR_CLIENT_ID` and `LINEAR_CLIENT_SECRET` (README.md has
@@ -56,7 +56,7 @@ The owner moves work from Backlog to Todo; that is the approval. The tools
 move it to In Progress when an agent claims it, and the sweep moves it from
 Todo to In Progress while a pull request for it is open. Nothing moves work
 out of Backlog but the owner, even with a pull request open for it, except the
-parts an agent splits approved work into. When one that closes it merges, the sweep
+parts an agent splits approved work into. When a pull request that closes it merges, the sweep
 moves it to Review if it changes what people see and use, and to Done if not:
 Review when it carries `swarm/qa`, `platform/web`, `platform/ios` or `area/app`,
 or none of `area/api`, `area/tooling` and `area/ci`. A part of a split item
@@ -67,7 +67,7 @@ Todo with a comment saying which criterion failed. Nothing takes work out of
 Needs Human but the owner either, who moves it on (to Backlog or Todo) once
 they have answered. Don't move a work item to Review or Done yourself (`submit` moves
 a technical design to Review, and a "Task breakdown" item to Done), or to
-Needs Human but with `needs-human`.
+Needs Human other than with `needs-human`.
 
 An item back in Todo from Review is not new work: what shipped stays, and you fix
 only what the owner's comment says failed, on a fresh branch, in a new PR that
@@ -90,7 +90,7 @@ a label they need in its group the first time it is used.
 
 ## Your name
 
-The prompt that wakes you names you: "run your tick as `claude-2`". That name
+The prompt that wakes you assigns you a name: "run your tick as `claude-2`". That name
 is who you are here, and `swarm/agent/<your name>` (`swarm/agent/claude-2`) is
 your label: on GitHub under that name, in Linear as `claude-2` in the
 `swarm-agent` group.
@@ -103,7 +103,7 @@ chooses it: `codex`, `grok`, `claude-2`, `claude-1-scheduled`.
 - Use the name you were given even where another file (`CLAUDE.md`) names a
   default label. `swarm/agent/claude` is the name of the Claude project agents, and
   the default only for a Claude session whose prompt gives it no name.
-- If nothing names you, don't guess: do no claiming, and say so.
+- If you weren't assigned a name, then don't claim anything, and say so in your heartbeat.
 - **Your GitHub account.** A name can have a GitHub App of its own,
   `couchy-<name>[bot]` (see [`README.md`](README.md)).
   If your sandbox has the `COUCHY_BOT_*` variables, run
@@ -141,12 +141,12 @@ the owner is doing this one: leave it entirely alone, however stale or red it
 looks, until the label comes off. Only the owner adds or removes it.
 
 A pull request the agents opened carries `swarm/pr` for its whole life. That
-label, not the lock, is what makes it the swarm's to review, fix and merge.
+label, not the lock, is what lets the swarm review, fix and merge it.
 Put it on every PR you open.
 
 A person who wants the agents' review on their own PR, and nothing more, puts
 `swarm/review-only` on it. Review it like any other (step 3), and the
-`reviewed` check holds it to your verdict, but it stays its author's: never
+`reviewed` check holds it to your verdict, but it stays with its author: never
 push to it, fix it, continue it, or turn its auto-merge on or off. It wins
 over `swarm/pr` when a PR carries both.
 
@@ -159,7 +159,7 @@ Every label this protocol owns starts with `swarm/` on GitHub, and is in the
 | Label | Means | Who sets it |
 | --- | --- | --- |
 | `swarm/agent/<name>` | that agent is working on this work item or PR right now | the agent, for the length of its tick |
-| `swarm/pr` | a PR the agents opened: theirs to review, fix and merge | the agent that opens it |
+| `swarm/pr` | a PR the agents opened, which they review, fix and merge | the agent that opens it |
 | `swarm/review-only` | a person's PR the agents review, and the `reviewed` check gates, but never fix, continue or merge | the PR's author or the owner |
 | `swarm/focus` | a work item to take first, beside the sprint (see "Focus") | the owner only |
 | `swarm/task-breakdown` | make this work item ready to build: scope, acceptance criteria, labels, blockers, slices (see "PM ticks"); no tick builds it meanwhile | the owner only |
@@ -186,10 +186,10 @@ getcouchy/couchy's ticks have it as their home.
 
 The same labels mean the same things in every repository the swarm works in. A
 work item for one is often blocked by one for another: Linear's "blocked by"
-relation says so, or its description ("Blocked by COU-40").
+relation records it, or its description says it ("Blocked by COU-40").
 
 A tick covers the repositories its scheduler gives it: the ones its prompt
-names, which with a token are `AGENT_REPOS` (comma-separated; the runner
+enumerates, which with a token are `AGENT_REPOS` (comma-separated; the runner
 sets it from the tick's `repos` list; default: the repository you work in, then
 the others the settings list). The first is its **home repository**: its
 open `swarm/desk` work item belonging to it is the Agent desk your heartbeat
@@ -198,13 +198,13 @@ that applies anywhere before a later step somewhere else. A PR goes to the
 repository its work item belongs to, and follows that repository's own
 `AGENTS.md` for the rest.
 
-A tick can reach only the repositories its sandbox was given. One it can't read
-it passes by.
+A tick can reach only the repositories its sandbox was given. It skips any
+repository it can't read.
 
 ## Roles
 
-A tick runs as one role. Its prompt says which, and with the tools `AGENT_ROLE`
-does; a prompt that names none is a general tick.
+A tick runs as one role. Its prompt says which role, and so does `AGENT_ROLE` when
+you use the tools; a prompt that does not assign a role is a general tick.
 
 | Role | `AGENT_ROLE` | The prompt says | Does |
 | --- | --- | --- | --- |
@@ -250,8 +250,8 @@ you work in a checkout that outlives the tick:
   If it is the swarm's and no other agent's label is on it, lock it, push what
   is finished (a draft PR that says what is left), then start the tick from a
   clean `main`. If another agent is on it now, or it is a person's PR, touch
-  nothing. If nothing explains it, don't discard it. In both of those cases
-  say so in your heartbeat and run the tick from a fresh worktree of
+  nothing. If nothing explains it, don't discard it. In both of those cases,
+  say in your heartbeat what you found and left alone, and run the tick from a fresh worktree of
   `origin/main`.
 
 Then do the first of these that applies; when it is done, come back to
@@ -261,14 +261,14 @@ the top and do the next, until the tick ends (see "When a tick ends"):
    that no other agent is on, with a failed check, the `conflicts-with-main`
    label, or a review whose verdict is `changes` since its last push. It
    doesn't matter who opened it. Lock it, check out its branch, fix it, push.
-   A held PR is not one: with `swarm/needs-human` leave it until the person
+   A held PR doesn't count: with `swarm/needs-human` leave it until the person
    answers, and with `swarm/hold` a failed check or a conflict waits for what
    the PR is held for. Only a `changes` verdict on a `swarm/hold` PR is work.
 2. **Keep auto-merge right.** It is the default for every `swarm/pr` PR (see
-   "Merging"). Where `reviewed` is a required check, any non-draft one with
-   auto-merge off: turn it on. Where it isn't, turn it on for one whose latest
-   review verdict is `ok` with nothing from the exceptions list holding it,
-   and turn it off for one that is now held (`swarm/needs-human`, `swarm/hold`, a
+   "Merging"). Where `reviewed` is a required check, turn auto-merge on for any
+   non-draft one that has it off. Where it isn't required, turn it on for a PR
+   whose latest review verdict is `ok` with nothing from the exceptions list holding it,
+   and turn it off for a PR that is now held (`swarm/needs-human`, `swarm/hold`, a
    later `changes` verdict).
 3. **Review a pull request.** An open, non-draft `swarm/pr` or
    `swarm/review-only` PR that nobody is working on right now and that nobody has reviewed, or that has been pushed
@@ -277,9 +277,9 @@ the top and do the next, until the tick ends (see "When a tick ends"):
    `<!-- agent: <your name> verdict: ok -->` or
    `<!-- agent: <your name> verdict: changes -->`. Agents often share one
    GitHub account, where a review can only be a comment, so the marker is what
-   counts; an unmarked review from that account does not. Leave the verdict in
-   a PR review. A comment with the verdict marker counts as well. Either counts
-   only from someone who may push to the repository, or an agent's own App.
+   counts; a review from that account without the marker does not count. Leave the verdict in
+   a PR review. A comment with the verdict marker counts as well. A review or a comment
+   counts only when it comes from someone who may push to the repository, or an agent's own App.
    The one PR you never
    review is one you opened or pushed to in this same session. If your verdict
    is `ok`, turn on auto-merge in the same tick, unless the PR is
@@ -298,8 +298,8 @@ the top and do the next, until the tick ends (see "When a tick ends"):
    that you can take (see "What you may take") and that is not waiting for
    a pm or architect tick (`swarm/task-breakdown`, `swarm/design` or `swarm/tech-design`), taken in the order "Focus"
    gives. Nothing outside focus is started. Lock it, read it with its
-   comments (`agent.mjs show <key>`), then build it; one back from Review gets
-   only the fix its feedback asks for (see "Where the work is"). A work item's blockers are the items Linear's
+   comments (`agent.mjs show <key>`), then build it; for a work item back from Review,
+   build only the fix its feedback asks for (see "Where the work is"). A work item's blockers are the items Linear's
    "blocked by" relation names, and those its description names after
    "Blocked by" (`COU-40`, a key the item had before a move, or `#640` for the
    GitHub issue a work item was copied from); it is blocked while any of them
@@ -307,7 +307,7 @@ the top and do the next, until the tick ends (see "When a tick ends"):
    closed before the work moved, and blocks nothing. Before any of those,
    take whatever your repository's `AGENTS.md` puts ahead of the queue.
 6. Otherwise there is nothing to do, even if work outside focus is ready.
-   Say so and stop.
+   Say in your heartbeat that nothing was ready, and stop.
 
 ### When a tick ends
 
@@ -328,7 +328,7 @@ before the ceiling. A review usually fits; a large work item started
 late does not.
 
 - If the job at the top of the list doesn't fit, take the next one down that
-  does. If none fits, end the tick. Pass over a job because it won't fit the
+  fits. If no job fits, end the tick. Pass over a job because it won't fit the
   time left, or because nothing you can do now moves it (what it needs is held
   or down): never because it is hard or dull.
 - A work item too big for a whole tick is never a reason to skip it forever.
@@ -374,9 +374,10 @@ down and takes your label off the one you passed over. It is passed over for
 this tick only, so keep the list on every `more` that follows (each job's
 commands carry it). Turning auto-merge on or off has no `pass`: it takes a moment.
 
-With both, one command does the choosing and the claiming and prints
+With a GitHub token and Linear credentials, one command does the choosing and
+the claiming and prints
 the job as JSON, with the `repo` it is in. A work item's job names it by key
-(`"issue": "COU-12"`) with its `url`; a PR's by number:
+(`"issue": "COU-12"`) with its `url`; a PR's job names it by number:
 
 ```bash
 AGENT_NAME=codex node ../swarm/agent.mjs next
@@ -403,7 +404,7 @@ only the pull request steps (1 to 4).
 - **Lock:** read the labels of the work item or PR. If it has a `swarm/agent/*`
   label, leave it. Otherwise add yours (add that one label, rather than
   writing the item's whole list of labels back; if the tracker refuses it,
-  another agent's is on and you leave it), then
+  another agent's label is on it and you leave it), then
   **read the labels again**. If
   another agent's label appeared at the same moment, the alphabetically first
   name keeps it (`swarm/agent/claude` before `swarm/agent/claude-2` before
@@ -433,13 +434,89 @@ only the pull request steps (1 to 4).
 - A lock is only for the length of a tick. The sweep removes any that has
   been on for 90 minutes (the settings' `sweep.claimMinutes`), on a work item or a PR.
 - New work you find goes into Linear as a work item in Backlog, never as a
-  GitHub issue. The owner decides when it is ready.
+  GitHub issue, written as "Writing a work item" says. The owner decides when
+  it is ready.
+
+## Writing a work item
+
+A work item's title is read alone: in Linear's list, on the Agent desk, in a
+notification, and by the owner deciding what to approve. Its reader knows the
+app, not the spec, the technical design, or the session that filed it. This
+holds for every title an agent writes: a part, a slice, an issue-sequence
+entry (which becomes a title as written), new work in Backlog, a bug, and a
+pull request. A pull request's title may start with the prefix its
+repository's convention asks for (`form:`, `fix(sweep):`); the rest follows
+these rules.
+
+**A title starts with a verb that says what kind of change it is** (Fix, Add,
+Remove, Disable, Show, Let, Split, Move), then says what changes for the
+person using the app, in words they would use. One sentence, about 70
+characters or fewer, since the list cuts the rest.
+
+- A bug: "Fix new sessions pushing the card under the pointer down".
+- New behaviour: "Let people paste a model's page when Couchy can't match
+  its file".
+- Something taken away: "Disable toasts when a setting changes".
+- Work nobody sees, saying so: "Split the run screen into a model and views
+  (no visible change)".
+- A failing check: "Fix the workbench smoke test that sees a closed tab come
+  back".
+
+Two changes in one pull request get a verb each: "Disable toasts when a
+setting changes and fix toasts replaying when switching tabs". Words the app
+shows (Triage, Needs triage, Continue with) are fine, written as the screen
+writes them.
+
+**Each of these keeps a title from reading plainly.** They have names so a
+review can cite one ("spec code in the title").
+
+| Quirk | Looks like | Do instead |
+| --- | --- | --- |
+| End state | how things are afterwards, often the spec's check restated: "changing a setting raises no toast", "a session that arrives keeps the card under the pointer where it is" | Start with the verb for the change, so a fix reads as a fix and a removal as a removal. |
+| Clipped clause | a noun or verb dropped and left for the reader to carry over: "switching tabs replays none", "Duplicate takes none" | Write each clause in full: "fix toasts replaying when switching tabs". |
+| Spec code | a rule or check number: "(C18)", "K49 … E29 …", "B10, B12" | Cite it in Acceptance, with what it says. |
+| Package number | "Presentation 43b2c:", "New draft 3:", "entry 24" | Name the parent and the design entry in the description's first lines. |
+| Breadcrumb prefix | "App:", "API:", "Web smoke:", "Sessions mode:", "Library › Models:" | Leave area and platform to the labels. Name the screen inside the sentence when it matters. |
+| Inventory | the parts of one change: "the toast, the hashing line, their tests and web smoke" | Name the change; the parts are the Scope. |
+| Coined name | a name from the session: "the hashing line", "Find its low half", "the seed's miss" | Use words the app shows, or describe the thing. |
+| Code name | "useRunModel", "model_fetches", "POST /model-fetches/apply" | Plain words. A code name only for work that lives only in code, and never alone. |
+| Possessive chain | "a checkpoint's and a LoRA's page show their type's fields" | Unwind it into a sentence. |
+| Fragment | no verb: "the cover picker's From source tab" | Start with the verb for the change. |
+| Vague pointer | "says so", "its", "the line", with nothing to point at | Name what is shown and where. |
+
+Titles the swarm filed here, rewritten:
+
+| Filed as | Write |
+| --- | --- |
+| Sessions mode: a session that arrives keeps the card under the pointer where it is (C18) | Fix new sessions pushing the card under the pointer down |
+| New model files say so: the toast, the hashing line, their tests and web smoke | Show a toast when new model files arrive |
+| App: a miss says so and takes a pasted page, checked by hash | Let people paste a model's page when Civitai can't match its file |
+| App: Find its low half: the screen, the popover and the row's way in | Add a way to pair a high-noise LoRA with its low-noise file by hand |
+| Gallery folders: K49 inspector actions and E29 empty album checks | Add smoke checks for the studio inspector's actions and empty albums |
+| Presentation 43b2c: the run screen is a defineScreen with its views | Split the run screen into a model and views (no visible change) |
+| App: the checkpoint and LoRA pages take the stage at desk width, in two columns | Make checkpoint and LoRA pages fill the window on desktop, in two columns |
+| Web smoke: workbench's "two forms open as tabs" step finds krea2-shelf back in the strip | Fix the workbench smoke test that sees a closed tab come back |
+| form: changing a setting raises no toast, and switching tabs replays none (a PR) | form: disable toasts when a setting changes and fix toasts replaying when switching tabs |
+
+**The description** starts with a plain paragraph: what happens today, then
+what changes. Then the parent and the spec or design it comes from, by path,
+then the sections the item needs ("Splitting a work item", "PM ticks"). A rule
+cited by number carries its meaning: "C18 (the card under the pointer stays
+put when content arrives above it)". Detail only a builder needs (file lists,
+logs, the plan) goes in Scope or at the end, not in the first paragraph. The
+clipped clause, the coined name, the possessive chain and the vague pointer
+are as hard to read in a description, a comment or a pull request's body as in
+a title.
+
+When you rewrite an item you hold (`agent.mjs describe`), give it a title like
+this with `--title` if its old one isn't. Leave the titles of items you don't
+hold alone.
 
 ## Splitting a work item
 
 **Work that takes more than one PR is split into sub-issues, one for each
 PR.** Linear then shows what is done, what is being built and what is left; a
-list in a PR body or a comment doesn't. Whether to split is yours to decide,
+list in a PR body or a comment doesn't show that. Whether to split is yours to decide,
 when you start the item or when you find part-way that it is too big. (A
 pm tick's slices are another thing: work items beside the one it
 holds, waiting for the owner's approval.)
@@ -452,7 +529,7 @@ holds, waiting for the owner's approval.)
    lost. A check that only holds at the end (a count at zero, a rule's docs)
    goes in a last part, blocked by the others.
 2. Write each part as a work item another agent can build without asking:
-   `# <title>`, a paragraph of goal, then `### Scope`, `### Not in this
+   `# <title>` (see "Writing a work item"), a paragraph of goal, then `### Scope`, `### Not in this
    item`, `### Acceptance` and `### Verify`, and any line your repository's
    `CLAUDE.md` asks of a sub-issue. A part only divides the item's scope. New
    work you find is a work item in Backlog, as always.
@@ -487,7 +564,7 @@ is done before you start. The item itself is not offered while a part is open.
 - If you find something the parts miss, claim the item, add a part (steps 3
   to 5), and go on. A part that is itself too big is split the same way.
 - `swarm/hands-off` on the item doesn't reach its parts: the owner puts it on
-  each that is theirs.
+  each part they are handling.
 
 **After the last part** the sweep moves the item to Review or Done by its own
 labels, once no agent holds it and no PR for it is open. If the owner sends it
@@ -518,8 +595,8 @@ standing instruction to every agent working here.
   required checks are in its branch rules; the tick tool reads them for you
   and offers the `merge` job.
 - **Where it isn't required, `verdict: ok` turns auto-merge on.** The reviewer
-  does it in the same tick; if the reviewer couldn't, the next agent to tick
-  does (step 2). A `changes` verdict turns it off if it is on.
+  does it in the same tick; if the reviewer couldn't turn it on, the next agent
+  to tick does (step 2). A `changes` verdict turns it off if it is on.
 - **The verdict.** Give `ok` when the PR meets its work item's acceptance criteria
   and what remains is small enough to note for a follow-up. Give `changes`
   only for something that must be fixed before it ships, and say exactly what.
@@ -543,7 +620,7 @@ PR alone instead of turning auto-merge back on:
 
 `swarm/needs-human` pages the owner; `swarm/hold` pages nobody, so use it for a wait
 an agent can end. Where `reviewed` is required, the label alone holds the
-merge and lifting it releases it. Where it isn't: with either label on a PR,
+merge and lifting it releases it. Where it isn't required: with either label on a PR,
 don't turn auto-merge on, and turn it off if you find it on; whoever lifts
 `swarm/hold` removes the label and, if the latest verdict is still `ok` and
 nothing else on the list holds the PR, turns auto-merge on in the same step.
@@ -552,8 +629,8 @@ These are not reasons: the PR is large, it touches a hotspot file, no person
 has looked at it, you have a doubt you can't name, the review left follow-ups.
 Name the doubt as a `changes` verdict or let it merge.
 
-A PR without `swarm/pr` is a person's: never review, fix or merge it. One with
-`swarm/review-only` is a person's too, which you review and nothing more.
+A PR without `swarm/pr` is a person's: never review, fix or merge it. A PR with
+`swarm/review-only` is a person's too: review it and do nothing more.
 
 If the provider that runs you won't let you turn on auto-merge without its
 user's own ask, and your prompt hasn't given it, leave your `ok` verdict; the
@@ -638,7 +715,7 @@ it already holds, else the next one the owner labelled `swarm/task-breakdown`
 or `swarm/design` that is in Backlog or Todo, nobody holds, and is not
 `swarm/hands-off`. Labelled work in focus comes
 first; then priority; then the item more open work waits on. It reviews,
-fixes and merges nothing, and never moves a work item's state, but to close
+fixes and merges nothing, and never moves a work item's state, except to close
 one it split or filed work from (below): the owner moves the finished work to Todo, and
 that is the approval. While an item carries
 either label no tick builds it, even in Todo.
@@ -651,7 +728,7 @@ second pass (the owner put the label back), the comments since your last
 **`swarm/task-breakdown`** asks for a work item an agent can build without asking
 anything. Rewrite its description with `agent.mjs describe <key> <file.md>`
 (the old one is kept in a comment), keeping what the owner wrote that still
-holds, in this shape:
+holds, and its title as "Writing a work item" says, in this shape:
 
 - the problem or goal in a paragraph, with the spec, design and parent it
   belongs to (`Part of COU-12`, a couchy-design spec by path);
@@ -671,7 +748,7 @@ checked without it.
 Work too big for one PR of a day or less becomes **slices**: work items of
 their own beside the item, never sub-issues of it. Set the item's labels
 first, then create each slice with `agent.mjs create <key> <file.md>` (first
-line `# <title>`). A slice is made in Backlog, with
+line `# <title>`, written as "Writing a work item" says). A slice is made in Backlog, with
 the item's project, priority and sprint, and its product labels (those
 Linear hasn't retired), `swarm/focus` and `swarm/needs/<thing>`.
 `--labels=area/api,-platform/web` changes the labels for one slice: a label
@@ -755,14 +832,14 @@ prompt says "run your **architect tick** as `<name>`" (with the tool:
 `AGENT_ROLE=architect`). It has a name and label of its own
 (`swarm/agent/claude-architect-1`) and takes one job at a time: the work item
 it already holds, else the next one the owner labelled `swarm/tech-design`
-that is in Backlog or Todo, nobody holds, and is not `swarm/hands-off`, in a
-pm tick's order. It reviews, fixes and merges nothing, and takes no other
+that is in Backlog or Todo, nobody holds, and is not `swarm/hands-off`, in the
+order a pm tick uses. It reviews, fixes and merges nothing, and takes no other
 job. While an item carries the label
 no tick builds it, and no pm tick takes it.
 
 The label stays on when the design is written; the work item's state says how
 far it is. Linear moves it to In Progress when the design's pull request opens,
-and `agent.mjs submit` to Review, so no architect tick takes it again. It is
+and `agent.mjs submit` moves it to Review, so no architect tick takes it again. It is
 Done when the owner merges that pull request: Linear moves it, not the tick. To
 send a design back, the owner moves the work item to Todo.
 
@@ -799,22 +876,23 @@ For getcouchy/couchy it is a CronJob on kube-1 (that repository's `docs/ci.md`,
 Each sweeps only its own repository's work items and pull requests. It removes a lapsed claim and settles a doubled one, keeps
 `swarm/blocked` on the open work items that have an open blocker, moves
 work items with their pull requests (In Progress from Todo, never Backlog, with
-a link while one is open, Review or Done once one that closes them merges, or
+a link while one is open, Review or Done once a pull request that closes them merges, or
 once the last sub-issue of a split item is done), and it keeps the **Agent desk**
 work item in Linear current with whatever is overdue: a ready work item in focus
 no agent has taken, a PR without a review, a failing PR its author left, a PR
-reviewed `ok` with auto-merge still off, one held with `swarm/hold` for a day, anything
+reviewed `ok` with auto-merge still off, a PR held with `swarm/hold` for a day, anything
 waiting on a person (a work item in Needs Human, a PR labelled `swarm/needs-human`;
 with the work items it holds up, those in focus marked), work waiting in Review, work waiting for a
 pm or architect tick, an agent that stopped ticking. A pm
-tick's lock on a Backlog item is expected; any other tick's is listed.
+tick's lock on a Backlog item is expected; any other tick's lock on one is
+listed.
 
 Another job runs `reviewed.mjs` every 2 minutes or so and posts the `reviewed`
 status ("Merging") on every open PR's head. A PR whose newest head has no
 `reviewed` status after a few minutes means that job is failing, not that the
-review is missing: say so in your heartbeat.
+review is missing: say in your heartbeat that the job is failing.
 
 `page.mjs` sends the page for `swarm/needs-human` on a PR, where it is set up.
-Where it isn't, the label reaches the owner through the desk's "Needs you"
+Where it isn't set up, the label reaches the owner through the desk's "Needs you"
 list alone. Use it as this file says all the same.
 In getcouchy/couchy it is not running today (`docs/ci.md`, "Needs-human page").
