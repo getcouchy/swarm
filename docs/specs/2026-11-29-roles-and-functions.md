@@ -1,7 +1,8 @@
 # Roles and functions
 
-2026-11-29. Draft for Eric. Nothing here is built yet. Most of it is this
-repository's; one section is getcouchy/agent-runner's.
+2026-11-29. Approved by Eric, with his decisions on the open questions
+("Decisions", at the end). Most of it is this repository's; one section is
+getcouchy/agent-runner's.
 
 ## Intent
 
@@ -13,8 +14,9 @@ the guess agent-runner makes about what a tick is.
 The idea: **a role is a list of functions.** A function is one kind of work
 behind one interface: build a work item, review a pull request, check a pull
 request in a browser. A role is what a tick runs as: some functions in order.
-A general tick is fix, auto-merge, review and build. A builder is fix,
-auto-merge and build, on work in focus only.
+A general tick is fix, review, resume and start. A builder is fix, resume and
+start, on work in focus only. Keeping auto-merge right leaves the ticks for
+the sweep.
 
 Then a new role is a few lines of settings, and a new function is one module
 with its own section of the protocol.
@@ -120,10 +122,10 @@ audit. Each of those would be another special case today.
 
 ```
 swarm.config.json                lib/functions/                       lib/engine.mjs
-roles.general  ──────────────▶   fix  auto-merge  review  build  ──▶  next / more / finish
-roles.builder  (scope: focus)    fix  auto-merge          build
-roles.pm                                         breakdown
-roles.architect                                  tech-design
+roles.general  ──────────────▶   fix  review  resume  start  ──▶  next / more / finish
+roles.builder  (scope: focus)    fix          resume  start
+roles.pm                                breakdown
+roles.architect                         tech-design
                                         │
                     sweep.mjs     ◀─────┤  overdue()   what has waited too long
                     reviewed.mjs  ◀─────┤  gate()      its part of the `reviewed` status
@@ -163,7 +165,7 @@ A JSDoc typedef, as `lib/workitems.mjs` has for trackers:
  * @property {(c: Candidate, s: Snapshot, ctx: Ctx) => Promise<Job>} offer
  *   The job for one candidate: what the agent reads (title, branch, reasons, how, partOf, returned).
  * @property {(job: Job, client: Client) => Promise<void>} [claimed]
- *   After the engine has locked it. build moves a work item in Todo to In Progress here.
+ *   After the engine has locked it. start moves a work item in Todo to In Progress here.
  * @property {(ref: string, args: string[], client: Client, ctx: Ctx) => Promise<object>} [complete]
  *   `agent.mjs done <ref>`: what the tools write when the agent says the job is done. Without it, done
  *   takes the lock off, as `more` does today.
@@ -182,8 +184,9 @@ A JSDoc typedef, as `lib/workitems.mjs` has for trackers:
  * @property {string | null} why          null: it can be taken now. Otherwise why not: what `skipped` prints.
  * @property {string | number | null} focus  the item in focus that puts it in focus, or null
  * @property {number} [weight]            how it compares with other repositories' candidates of the same
- *                                        function, higher first (build: 2 for resumed work, 1 for work in
- *                                        focus; review: 1 in focus; 0 otherwise). Today's -0.5 and -0.25.
+ *                                        function, higher first (start and review: 1 in focus; auto-merge:
+ *                                        1 to turn it off, 0 to turn it on; 0 otherwise). Today's -0.25, and
+ *                                        hold before merge in ORDER.
  * @property {boolean} [mine]             my lock is on it already: picked back up, not claimed again
  * @property {object} [read]              whatever offer() needs that candidates() has already read
  *
@@ -243,8 +246,8 @@ events line gets cheaper.
 
 ```json
 "roles": {
-  "general":   { "functions": ["fix", "auto-merge", "review", "build"], "aliases": ["all"] },
-  "builder":   { "functions": ["fix", "auto-merge", "build"], "scope": "focus", "aliases": ["focus"] },
+  "general":   { "functions": ["fix", "review", "resume", "start"], "aliases": ["all"] },
+  "builder":   { "functions": ["fix", "resume", "start"], "scope": "focus", "aliases": ["focus"] },
   "pm":        { "functions": ["breakdown"], "aliases": ["task-breakdown", "shape"] },
   "architect": { "functions": ["tech-design"] }
 }
@@ -270,21 +273,28 @@ what is wrong.
 `REQUEST_KINDS` goes: which labels breakdown and tech-design take is each
 function's own rule.
 
-Today's four roles as they map onto the six functions:
+Those are the roles once auto-merge has moved to the sweep (rollout, step 6).
+Until then `auto-merge` is a function of its own, second in both lists, so the
+port changes nothing.
+
+Today's four roles as they map onto the functions, during the port:
 
 | Function | Jobs | Locks | Holds an item in | general | builder | pm | architect |
 | --- | --- | --- | --- | :-: | :-: | :-: | :-: |
 | `fix` | fix | yes | | 1 | 1 (focus) | | |
-| `auto-merge` | hold, merge | no | | 2 | 2 (focus) | | |
+| `auto-merge` (until step 6) | hold, merge | no | | 2 | 2 (focus) | | |
 | `review` | review | no | | 3 | | | |
-| `build` | implement | yes | Todo, In Progress | 4 | 3 | | |
+| `resume` | implement | yes | Todo, In Progress | 4 | 3 | | |
+| `start` | implement | yes | Todo, In Progress | 5 | 4 | | |
 | `breakdown` | task-breakdown | yes | Backlog, Todo | | | 1 | |
 | `tech-design` | task-breakdown | yes | Backlog, Todo, In Progress | | | | 1 |
 
-`build` does today's steps 4 and 5 in that order: carry on drafts in focus,
-then the item I hold, then start a new one. They sit next to each other in
-the general tick, so one function can keep that order. Splitting it in two is
-an open question below.
+`resume` is today's step 4: a draft in focus that nobody is on, then the item
+I hold with no PR yet. `start` is step 5. Today they are one `implement` job
+with a `resumed` flag, which `nextAcross` ranks ahead by `-0.5`. As two
+functions, every repository's resumed work comes before any new start, which
+is the same order. Both keep handing out `implement`, so the events and the
+metrics read them as before; the line's `function` tells them apart.
 
 ## The engine
 
@@ -337,7 +347,7 @@ keeps today's values, so nothing that reads the lines today breaks.
 `queue` and `rank` are recorded for every role, not only `general`: they are
 the candidates of the function that offered the job. A line also gets
 `ready`, how many candidates each of the role's functions could take now
-(`{ "fix": 0, "auto-merge": 1, "review": 2, "build": 5 }`). Like the queue, it is
+(`{ "fix": 0, "review": 2, "resume": 0, "start": 5 }`). Like the queue, it is
 worked out only when `TICK_EVENTS_FILE` is set. Thanks to the snapshot it costs
 little.
 
@@ -360,8 +370,17 @@ going uncounted.
   It is slightly stricter: today a lock on an item labelled for a pm or
   architect tick passes in every stage, Needs Human and Review included.
 - The limits stay under their current names in `sweep`, and each function says
-  which one it reads: build reads `readyHours`; review and auto-merge read
-  `reviewHours`; fix reads `fixHours`.
+  which one it reads: start reads `readyHours`; review reads `reviewHours`; fix
+  and resume read `fixHours`.
+- **Auto-merge moves here** (rollout, step 6). Today the sweep only flags a PR
+  that should have auto-merge and doesn't ("Pull requests not set to merge"),
+  or has it and shouldn't ("Pull requests set to merge that should not be").
+  From step 6 it turns auto-merge on or off itself, by the same rules
+  (`mergeReady`, `mergeHeld`), and lists only what it couldn't change.
+  `reviewed.mjs`, which runs every 2 minutes, does the same for a PR it has just
+  given a status, so a PR doesn't wait up to 10 minutes. Enabling auto-merge
+  needs more of the swarm's GitHub App than it has today (Contents read): check
+  its permissions before step 6 ships.
 
 ## The merge gate
 
@@ -398,7 +417,7 @@ that PR follows PROTOCOL.md, "The exceptions". The port before it doesn't.
   the prompt's phrase, its functions), each role's numbered steps (its
   functions in order, each with its section, the scope noted), and TICK.md's
   list of prompt phrases. "Builder ticks" becomes a generated line: "a builder
-  runs fix, auto-merge and build, on work in focus only".
+  runs fix, resume and start, on work in focus only".
 - The test that the rendered documents are current already fails when one
   drifts. Now the steps can't drift from the code either.
 
@@ -419,9 +438,10 @@ that PR follows PROTOCOL.md, "The exceptions". The port before it doesn't.
 - **Refill** keys on role, not on the guess. At first it still refills only
   `general` ticks. Once lines carry `ready` per function, it can refill any
   role whose last run left work for it.
-- **Bug ticks**: the pool gets `role: bug`, and the settings get
-  `"bug": { "functions": ["build"], "pointed": "required", "heartbeat": false }`.
-  The steps in the runner's instructions stay where they are. A bug tick could
+- **Bug ticks** are a role: the pool gets `role: bug`, and the settings get
+  `"bug": { "functions": ["resume", "start"], "pointed": "required", "heartbeat": false }`.
+  Taking in the report (asking in the thread, filing the bug) is the role's,
+  not a function's, and stays in the runner's instructions. A bug tick could
   then run `next --item=<key>` instead of being told not to run `next` at all.
 
 ## Adding a function: the Playwright review
@@ -436,8 +456,8 @@ The PR that adds it touches:
 2. `templates/functions/ui-review.md`
 3. `test/functions/ui-review.test.mjs`
 4. one line in `lib/functions/index.mjs`
-5. the settings: either add it to a role (`general`: fix, auto-merge, review,
-   ui-review, build), or add a role of its own
+5. the settings: either add it to a role (`general`: fix, review, ui-review,
+   resume, start), or add a role of its own
    (`"qa": { "functions": ["ui-review"] }`) and a tick with `role: qa` in
    `ticks.yaml`, on a sandbox whose `AGENT_CAN` includes `browser`.
 
@@ -513,13 +533,13 @@ once. After that, a third gating function needs nothing new.
 
 ## Rollout
 
-Each step is a PR of its own. Nothing changes what a tick does until step 7.
+Each step is a PR of its own. Nothing changes what a tick does until step 6.
 
 1. **Snapshot.** `lib/snapshot.mjs`, with `next()`, `nextBreakdown()` and
    `queueOf()` reading through it.
-2. **Functions and engine.** `lib/functions/` with the six functions, and
-   `lib/engine.mjs`. The roles sit in a table in the code, the same as today.
-   The contract test.
+2. **Functions and engine.** `lib/functions/` with the seven functions
+   (auto-merge among them, for now), and `lib/engine.mjs`. The roles sit in a
+   table in the code, the same as today. The contract test.
 3. **Roles in the settings.** `roles` in `config.mjs` (defaults: today's
    four) and in `swarm.config.json`, with the checks. `roleOf` reads them.
    `agent.mjs roles`.
@@ -527,34 +547,34 @@ Each step is a PR of its own. Nothing changes what a tick does until step 7.
    In agent-runner, metrics that take any job kind.
 5. **Sweep and documents.** `overdue` and `holds`. The function templates and
    the generated role sections. The rendered documents change in wording only.
-6. **agent-runner's role.** `role:` in `ticks.yaml`, `AGENT_ROLE` set from it,
+6. **Auto-merge into the sweep.** The sweep and `reviewed.mjs` turn auto-merge
+   on and off; `auto-merge` leaves the roles, and with it the `hold` and `merge`
+   jobs. Once the swarm's GitHub App may enable auto-merge.
+7. **agent-runner's role.** `role:` in `ticks.yaml`, `AGENT_ROLE` set from it,
    one prompt, `Kind()`, and the check in `validate`.
-7. **Gate and done** (PROTOCOL.md, "The exceptions"). Verdict markers that
+8. **Gate and done** (PROTOCOL.md, "The exceptions"). Verdict markers that
    name their function, the gates combined in `reviewed.mjs`, and
    `agent.mjs done`.
-8. **ui-review**, the first new function.
+9. **ui-review**, the first new function.
 
 Later: pointed runs (bug ticks through `next --item`), refill for every role,
 and `unstick`.
 
-## Open questions
+## Decisions
 
-1. **Should auto-merge move into the sweep?** It is mechanical and needs no
-   model, and the sweep runs every 10 minutes with a token. This spec keeps it
-   as a function so the port changes nothing.
-2. **One `reviewed` status, or one per gating function?** This spec proposes
-   one: the branch rules then never change when a function is added. The cost
-   is that a PR's checks show one line, and you read its description to see
-   which function it waits for.
-3. **Split `build` into `resume` and `start`?** That would make "finish drafts,
-   start nothing" a role of its own. It costs nothing in step 2, but nobody has
-   asked for that role yet.
-4. **Names.** `ui-review` names the purpose; `playwright-review` names the
-   tool. And the role `builder` and the function `build` are close: should the
-   role be renamed (`focus-builder`, say)?
-5. **Should bug intake become a function?** A Slack report in, a work item
-   out. It would need the Slack thread's commands (`tick ask`, `tick file-bug`)
-   to be reachable from this repository's tools.
-6. **Tick times in one place.** Per-role times in these settings, or
-   agent-runner's env files (`longer-tick.env`)? This spec puts the defaults
-   here and lets the environment win, as it does now.
+Eric's answers to the open questions, 2026-11-29:
+
+1. **Auto-merge moves into the sweep.** It is mechanical and needs no model.
+   The port keeps it as a function so nothing changes at first; step 6 moves
+   it ("The sweep").
+2. **One `reviewed` status**, combining every gating function's verdict. The
+   branch rules never change when a function is added; a PR's description
+   says which function it waits for.
+3. **`build` splits into `resume` and `start`.** "Finish drafts, start
+   nothing" can then be a role of its own.
+4. **The Playwright review is `ui-review`**, named for what it checks rather
+   than the tool.
+5. **Bug intake is not a function.** The bug tick is a role; taking in the
+   report stays the role's, in agent-runner.
+6. **Tick times** default in these settings, per role where one needs it, and
+   the environment wins, as now.
