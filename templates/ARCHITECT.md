@@ -33,7 +33,8 @@ One technical design per run. Your time limit is the run's timeout, not
 `PROTOCOL.md`'s limit and ceiling; keep ten minutes to end cleanly. If the
 design is not finished by then, push your branch, say on the work item what is
 done and what is left, and leave the work item labelled: the next architect
-tick carries it on. Open the pull request only when the design is whole.
+tick carries it on. Open the pull request only when the design is whole:
+`design.mjs check` passes on it ("How it reads").
 {{design.name}} takes no draft pull requests.
 
 ## Setup
@@ -127,7 +128,9 @@ Contracts: <the `###` headings under Contracts it uses, or "none">
 <The goal in a paragraph: what exists when it merges.>
 
 #### Scope
+<what to build, concretely enough to start on: the files, routes and pieces>
 #### Not in this item
+<what a reader might expect here that belongs to another entry or to none, and where it goes>
 #### Acceptance
 <the spec's checks it meets, word for word; web-ergonomics rules by number>
 #### Design
@@ -172,6 +175,19 @@ Before you open the pull request, read the card, then each entry's title and
 goal paragraph, as someone who has read the spec and nothing else. Rewrite
 whatever makes you stop to work out what a phrase stands for.
 
+Then check what a pm tick's filing depends on, from your checkout:
+
+```bash
+node ../swarm/design.mjs check ../{{design.name}}/features/<slug>/tech-design.md
+```
+
+It names each entry that lacks one of the lines, the goal paragraph, a
+section or the Fan-out line, names a contract the design doesn't have, or
+waits on a later entry; and an entry left to be cut later ("if this is more
+than a day, split it"): cut it now, or keep it whole and say so under
+"Decisions". Fix every one. `submit` refuses the design until the check
+passes. The titles it lists are filed as written, so rewrite those here too.
+
 ### What you may not decide
 
 - **What the person sees.** You do not change a screen, a state or a word.
@@ -211,10 +227,13 @@ under "Decisions" and carries the design on.
 2. **Finish**, filing no work items:
 
    ```bash
-   node ../swarm/agent.mjs submit <key> "<the plan card, and the design PR>"
+   node ../swarm/agent.mjs submit <key> "<the plan card, and the design PR>" \
+     --design=../{{design.name}}/features/<slug>/tech-design.md
    ```
 
-   That comments the summary, moves the work item to {{state.qa}}, and takes
+   It runs the check above first, on the file as your pull request has it,
+   and stops with the problems, changing nothing, while there are any. Then
+   it comments the summary, moves the work item to {{state.qa}}, and takes
    your label off. `{{l.techDesign}}` stays on it for good, and you never move
    it to Done: that is the merge. When the owner merges the design,
    {{design.name}}'s hand-off workflow files a work item of its own for a pm

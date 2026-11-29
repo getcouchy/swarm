@@ -1,7 +1,10 @@
 // node --test
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { BreakdownUsage, breakdownCommand, titled } from '../lib/breakdown.mjs';
+
+const DESIGN = readFileSync(new URL('fixtures/design.md', import.meta.url), 'utf8');
 
 /** A work item's tracker, in memory: one item and what the commands did to it. */
 function fakeClient(item, { comments = [], attachments = [], files = {}, others = [], blocking = {} } = {}) {
@@ -153,13 +156,31 @@ test('submit: the summary, then the request and the lock come off', async () => 
 });
 
 test('submit: a technical design keeps its label and waits in Review until its PR merges', async () => {
-  const c = fakeClient(item(['swarm/tech-design', 'swarm/agent/claude-task-breakdown-1', 'area/app'], { stage: 'unstarted' }));
-  assert.deepEqual(await run('submit', ['COU-7', 'Design in getcouchy/couchy-design#154.'], c), { key: 'COU-7', submitted: true, stage: 'qa', released: ['COU-7'] });
+  const c = fakeClient(item(['swarm/tech-design', 'swarm/agent/claude-task-breakdown-1', 'area/app'], { stage: 'unstarted' }), { files: { 'td.md': DESIGN } });
+  assert.deepEqual(await run('submit', ['COU-7', 'Design in getcouchy/couchy-design#154.', '--design=td.md'], c), { key: 'COU-7', submitted: true, stage: 'qa', released: ['COU-7'] });
   assert.deepEqual(c.log, ['comment Design in getcouchy/couchy-design#154.', 'stage COU-7 qa', 'remove swarm/agent/claude-task-breakdown-1'], 'in Review before the lock comes off, so no other architect tick takes it');
   assert.deepEqual(c.item.labels.map((l) => l.name), ['swarm/tech-design', 'area/app']);
-  const merged = fakeClient(item(['swarm/tech-design', 'swarm/agent/claude-task-breakdown-1'], { stage: 'completed', state: 'closed' }));
-  assert.equal((await run('submit', ['COU-7', 'Design.'], merged)).stage, 'completed', 'a design the owner has merged already stays Done');
+  const merged = fakeClient(item(['swarm/tech-design', 'swarm/agent/claude-task-breakdown-1'], { stage: 'completed', state: 'closed' }), { files: { 'td.md': DESIGN } });
+  assert.equal((await run('submit', ['COU-7', 'Design.', '--design=td.md'], merged)).stage, 'completed', 'a design the owner has merged already stays Done');
   assert.ok(!merged.log.some((l) => l.startsWith('stage')));
+});
+
+test('submit: a technical design names the file its pull request adds, and that file is read', async () => {
+  const c = fakeClient(item(['swarm/tech-design', 'swarm/agent/claude-task-breakdown-1'], { stage: 'unstarted' }), { files: { 'td.md': DESIGN } });
+  await assert.rejects(run('submit', ['COU-7', 'Design in getcouchy/couchy-design#154.'], c), (e) => e instanceof BreakdownUsage && /--design=<path to tech-design\.md>/.test(e.message));
+  await assert.rejects(run('submit', ['COU-7', 'Design.', '--design=gone.md'], c), (e) => e instanceof BreakdownUsage && /gone\.md: can't read it/.test(e.message));
+  assert.deepEqual(c.log, []);
+});
+
+test('submit: a technical design a pm tick could not file as written stops before anything changes, naming each problem', async () => {
+  const broken = DESIGN.replace("#### Not in this item\n\nA note's page (item 3).\n\n", '').replace('Contracts: none', 'Contracts: Note page');
+  const c = fakeClient(item(['swarm/tech-design', 'swarm/agent/claude-task-breakdown-1'], { stage: 'unstarted' }), { files: { 'td.md': broken } });
+  await assert.rejects(run('submit', ['COU-7', 'Design.', '--design=td.md'], c), (e) => e instanceof BreakdownUsage
+    && /td\.md is not ready to hand on/.test(e.message)
+    && /- 2\. Show the notes list: no "#### Not in this item"/.test(e.message)
+    && /- 3\. Open a note on its own page: names "Note page", which is not a heading under Contracts/.test(e.message)
+    && /push the fix to the same pull request, then submit again/.test(e.message));
+  assert.deepEqual(c.log, [], 'no comment, no Review, and the lock stays on');
 });
 
 test('create: a slice of an item with no labels of its own has none, like one a technical design asks for', async () => {
