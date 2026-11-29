@@ -31,7 +31,14 @@ function fakeClient(item, { comments = [], attachments = [], files = {}, others 
     editIssue: async (key, { body, title }) => { log.push(`describe ${body}${title ? ` as ${title}` : ''}`); },
     addLabel: async (key, name) => { log.push(`add ${name}`); if (!labels().includes(name)) item.labels.push({ name }); },
     removeLabel: async (key, name) => { log.push(`remove ${name}`); item.labels = item.labels.filter((l) => l.name !== name); },
-    createIssue: async function (title, body, ls, opts) { this.made.push({ title, body, labels: ls, ...opts }); log.push(`create ${title}`); return { key: 'COU-50', html_url: 'u' }; },
+    createIssue: async function (title, body, ls, opts) {
+      this.made.push({ title, body, labels: ls, ...opts });
+      log.push(`create ${title}`);
+      const key = `COU-${49 + this.made.length}`;
+      // The tracker knows what it made, as Linear does.
+      if (!others.some((o) => o.key === key)) others.push({ key, number: key, id: key, title, body, labels: ls.map((name) => ({ name })), parent: opts.parent ?? null, stage: 'backlog', project: opts.project ?? null });
+      return { key, html_url: 'u' };
+    },
     relate: async (key, kind, keys) => log.push(`relate ${key} ${kind} ${keys}`),
     attach: async (key, f) => { log.push(`attach ${f.name} ${f.type} ${f.bytes.length}`); return { id: 'x', name: f.name }; },
   };
@@ -272,4 +279,86 @@ test('submit --split: a key that is not a sub-issue of the item stops it before 
   await assert.rejects(run('submit', ['COU-7', 'Parts.', '--split=COU-50,COU-99'], c), (e) => e instanceof BreakdownUsage && /COU-50, COU-99: not a sub-issue of COU-7/.test(e.message));
   await assert.rejects(run('submit', ['COU-7', 'Parts.', '--split='], c), BreakdownUsage);
   assert.deepEqual(c.log, []);
+});
+
+// A "Task breakdown" item as couchy-design's hand-off files it, and the "Technical design" item it names.
+const BREAKDOWN_BODY = 'File the proposed issue sequence of `features/notes/tech-design.md`, merged at abc1234. Technical design: COU-3.';
+const breakdown = (extra = {}) => item(['swarm/task-breakdown', 'swarm/agent/claude-task-breakdown-1'], { stage: 'unstarted', project: 'p1', body: BREAKDOWN_BODY, ...extra });
+const techDesign = (extra = {}) => ({ ...item(['swarm/tech-design', 'area/app']), key: 'COU-3', number: 'COU-3', title: 'Technical design: notes', stage: 'qa', body: 'features/notes/spec.md', ...extra });
+const DESIGN_PATH = '../couchy-design/features/notes/tech-design.md';
+
+test('return-design: the "Technical design" item goes back to the architect with what each entry lacks, and the breakdown waits in In Progress', async () => {
+  const c = fakeClient(breakdown(), { others: [techDesign()] });
+  const out = await run('return-design', ['COU-7', 'Entry 2: its acceptance check "Notes lists every note" is not in the spec.'], c);
+  assert.deepEqual(out, { key: 'COU-7', returnedTo: 'COU-3', stage: 'started', released: ['COU-7'] });
+  assert.deepEqual(c.log, [
+    'comment A pm tick could not file this design\'s entries as written (COU-7):',
+    'stage COU-3 unstarted',
+    'comment Sent back to the architect on COU-3:',
+    'stage COU-7 started',
+    'remove swarm/agent/claude-task-breakdown-1',
+  ], 'the architect takes it from Todo; the merge of the fix moves this item back to Todo');
+});
+
+test('return-design: --design-item names the "Technical design" item when the description does not, and it must be one', async () => {
+  const c = fakeClient(breakdown({ body: 'File the design.' }), { others: [techDesign(), { ...item(['area/app']), key: 'COU-4', number: 'COU-4' }] });
+  await assert.rejects(run('return-design', ['COU-7', 'Entry 2 lacks Scope.'], c), (e) => e instanceof BreakdownUsage && /--design-item=<key>/.test(e.message));
+  await assert.rejects(run('return-design', ['COU-7', 'Entry 2 lacks Scope.', '--design-item=COU-4'], c), (e) => e instanceof BreakdownUsage && /COU-4 is not a technical design/.test(e.message));
+  assert.equal((await run('return-design', ['COU-7', 'Entry 2 lacks Scope.', '--design-item=COU-3'], c)).returnedTo, 'COU-3');
+});
+
+test('return-design: only for a "Task breakdown" item the tick holds, with what to fix', async () => {
+  await assert.rejects(run('return-design', ['COU-7', 'Entry 2.'], fakeClient(item(['swarm/task-breakdown']), { others: [techDesign()] })), /claim it first/);
+  await assert.rejects(run('return-design', ['COU-7', 'Entry 2.'], fakeClient(item(['swarm/design', 'swarm/agent/claude-task-breakdown-1']), { others: [techDesign()] })), /only a "Task breakdown" item/);
+  await assert.rejects(run('return-design', ['COU-7'], fakeClient(breakdown(), { others: [techDesign()] })), /Usage/);
+});
+
+test('file-design: each entry is filed as written, in order, with its labels, what it waits on, and its contracts pasted under Design', async () => {
+  const c = fakeClient(breakdown(), { files: { [DESIGN_PATH]: DESIGN } });
+  const out = await run('file-design', ['COU-7', `--design=${DESIGN_PATH}`], c);
+  assert.deepEqual(c.made.map((m) => [m.title, m.labels, m.project, m.priority]), [
+    ['Store notes in the API', ['area/api'], 'p1', 'high'],
+    ['Show the notes list', ['area/app', 'platform/ios', 'platform/web'], 'p1', 'high'],
+    ['Open a note on its own page', ['area/app', 'platform/ios', 'platform/web'], 'p1', 'high'],
+  ]);
+  const second = c.made[1].body;
+  assert.ok(second.startsWith('When this merges Library has a Notes tab listing every note.\n\nTechnical design: `features/notes/tech-design.md` in getcouchy/couchy-design, entry 2. Spec: `features/notes/spec.md`.\n\n### Scope\n\n- `notesList.model.ts`'), second);
+  assert.ok(!/^####? (Scope|Not in this item|Acceptance|Verify)$/m.test(second.replace(/^### /gm, '')), 'each section is a ### heading');
+  assert.match(second, /### Design\n\nApp rules 7 and 8\.\n\nFan-out: 6 files[^\n]*\n\n#### Note\n\n```ts\n\/\/ app\/src\/notes\/types\.ts\nexport type Note = \{ id: string; text: string \};\n```\n\n#### Notes list model\n\n```ts\n[\s\S]*?```\n\n### Verify\n\nModel tests; simulator flow `notes\.yaml`\.$/);
+  assert.ok(!/Labels:|Waits on:|Contracts:/.test(second), 'the lines under the title are for filing, not for the builder');
+  assert.ok(c.log.includes('relate COU-51 blocked_by COU-50,COU-12') && c.log.includes('relate COU-52 blocked_by COU-51'), c.log.join('\n'));
+  assert.ok(!c.log.some((l) => l.startsWith('relate COU-50')), 'entry 1 waits on nothing');
+  assert.deepEqual(c.log.slice(-3), ['comment Filed the proposed issue sequence of `features/notes/tech-design.md`: 1 COU-50, 2 COU-51, 3 COU-52.', 'stage COU-7 completed', 'remove swarm/agent/claude-task-breakdown-1']);
+  assert.deepEqual(out.entries, [
+    { number: 1, key: 'COU-50', title: 'Store notes in the API', reused: false },
+    { number: 2, key: 'COU-51', title: 'Show the notes list', reused: false },
+    { number: 3, key: 'COU-52', title: 'Open a note on its own page', reused: false },
+  ]);
+  assert.deepEqual([out.submitted, out.closed, out.filed], [true, true, ['COU-50', 'COU-51', 'COU-52']]);
+});
+
+test('file-design: an entry a tick filed before it stopped is used again, not filed twice', async () => {
+  const filed = { ...item([]), key: 'COU-60', number: 'COU-60', title: 'Store notes in the API', project: 'p1', stage: 'backlog' };
+  const c = fakeClient(breakdown(), { files: { [DESIGN_PATH]: DESIGN }, others: [filed] });
+  const out = await run('file-design', ['COU-7', `--design=${DESIGN_PATH}`], c);
+  assert.deepEqual(c.made.map((m) => m.title), ['Show the notes list', 'Open a note on its own page']);
+  assert.deepEqual(out.entries.map((e) => [e.number, e.key, e.reused]), [[1, 'COU-60', true], [2, 'COU-50', false], [3, 'COU-51', false]]);
+  assert.ok(c.log.includes('relate COU-50 blocked_by COU-60,COU-12'), c.log.join('\n'));
+});
+
+test('file-design: a design the check refuses files nothing, and says to send it back', async () => {
+  const broken = DESIGN.replace("#### Not in this item\n\nA note's page (item 3).\n\n", '');
+  const c = fakeClient(breakdown(), { files: { [DESIGN_PATH]: broken } });
+  await assert.rejects(run('file-design', ['COU-7', `--design=${DESIGN_PATH}`], c), (e) => e instanceof BreakdownUsage
+    && /- 2\. Show the notes list: no "#### Not in this item"/.test(e.message)
+    && /agent\.mjs return-design COU-7 "<the entries, and what each lacks>"/.test(e.message));
+  assert.deepEqual([c.made, c.log], [[], []]);
+});
+
+test('file-design: only for a "Task breakdown" item the tick holds, from a design it can read', async () => {
+  const files = { [DESIGN_PATH]: DESIGN };
+  await assert.rejects(run('file-design', ['COU-7', `--design=${DESIGN_PATH}`], fakeClient(item(['swarm/task-breakdown']), { files })), /claim it first/);
+  await assert.rejects(run('file-design', ['COU-7', `--design=${DESIGN_PATH}`], fakeClient(item(['swarm/design', 'swarm/agent/claude-task-breakdown-1']), { files })), /only a "Task breakdown" item/);
+  await assert.rejects(run('file-design', ['COU-7'], fakeClient(breakdown(), { files })), /--design=<path to tech-design\.md>/);
+  await assert.rejects(run('file-design', ['COU-7', '--design=gone.md'], fakeClient(breakdown(), { files })), /gone\.md: can't read it/);
 });

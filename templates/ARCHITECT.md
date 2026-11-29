@@ -240,12 +240,17 @@ under "Decisions" and carries the design on.
    tick, "Task breakdown: <slug>", labelled `{{l.taskBreakdown}}`, and a pm tick
    files the proposed issue sequence from it (`PROTOCOL.md`, "PM ticks").
 
-**When the work item comes back.** The owner moved it back to Todo. What to
-change is in the comments on the design's pull request since your
-last push, in the answer on the work item when you asked a question, or on the "Task breakdown: <slug>" work item when a pm tick found an
-entry it could not file as written. Push the change to the same pull request and update its plan
-card; if that pull request has merged, open a new one that edits the design.
-Then finish as above.
+**When the work item comes back.** It is in Todo again: the owner moved it,
+or the design merged and couldn't be filed as written. What to change is in
+the comments on the design's pull request since your last push, in the answer
+on the work item when you asked a question, or in a comment on the work item
+itself: {{design.name}}'s hand-off leaves one with `design.mjs`'s problems
+when the merged design fails it, and a pm tick's `return-design` leaves one
+with each entry it couldn't file and why. Push the change to the same pull
+request and update its plan card; if that pull request has merged, open a new
+one that edits the design, and keep the work item's key in its title. Then
+finish as above. Its merge hands the design on again: the "Task breakdown:
+<slug>" work item goes back to Todo for a pm tick.
 
 ## Not yet
 

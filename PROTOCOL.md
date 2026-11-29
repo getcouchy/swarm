@@ -730,7 +730,8 @@ or `swarm/design` that is in Backlog or Todo, nobody holds, and is not
 `swarm/hands-off`. Labelled work in focus comes
 first; then priority; then the item more open work waits on. It reviews,
 fixes and merges nothing, and never moves a work item's state, except to close
-one it split or filed work from (below): the owner moves the finished work to Todo, and
+one it split or filed work from, and to send a merged technical design back
+to its architect (both below): the owner moves the finished work to Todo, and
 that is the approval. While an item carries
 either label no tick builds it, even in Todo.
 
@@ -791,30 +792,43 @@ couchy-design's hand-off workflow files when the owner merges a design, and its
 `swarm/task-breakdown` asks you to file the design's work items. Clone
 getcouchy/couchy-design beside your checkout and open
 `features/<slug>/tech-design.md` on `main` (the description names it). The
-"Technical design" work item is done: leave it as it is. Its "Proposed issue sequence" is already cut and written by the
-architect: you copy it, you don't redesign it. For each entry, in order:
+"Technical design" work item is done: leave it as it is, unless you send it
+back (below). Its "Proposed issue sequence" is already cut and written by the
+architect: you copy it, you don't redesign it.
 
-1. Write its file: `# <the entry's title>`, then its goal paragraph with a
-   line naming the technical design and the spec by path, then its body with
-   each `####` heading made `###`. Under `### Design`, after what is there,
-   paste in full every contract its "Contracts" line names, from the design's
-   Contracts section. A builder's sandbox may not reach couchy-design, so
-   nothing is left as a link.
-2. `agent.mjs create <key> <file.md> --labels=<its Labels line>
-   --blocked-by=<its Waits on: the keys you made for the entries it names,
-   and any keys it gives>`.
+First read each entry for what a program can't check: an acceptance check
+that isn't the spec's, a term or another entry's number left unexplained.
+Then file them all at once:
 
-Then `agent.mjs submit <key> "<the design, and each entry's number with its
-key>" --filed=<every key you made>`: the work item is Done, keeps
-`swarm/task-breakdown`, and its comment lists them. Change no entry's scope, acceptance
-or design. An entry you can't file as written (a section missing, a contract
-it names that isn't there, a check that isn't the spec's) stops the job before
-you create anything. Start with `node ../swarm/design.mjs check <its path>`,
-which lists what a program can find, and read on for the rest. Comment on the
-work item what is missing, entry by entry,
-then `agent.mjs needs-human <key> "<the entries, and what each lacks>"`. The
-owner sends the "Technical design" work item back to the architect, and the
-merge of the fixed design moves yours back to Todo.
+```bash
+node ../swarm/agent.mjs file-design <key> --design=../couchy-design/features/<slug>/tech-design.md
+```
+
+It checks the design first (`design.mjs`) and files nothing while an entry
+lacks a part. Then, for each entry in order, it makes a work item in Backlog:
+the entry's title; its goal paragraph with a line naming the technical design
+and the spec by path; its body with each `####` heading made `###`; under
+`### Design`, every contract its "Contracts" line names, in full, since a
+builder's sandbox may not reach couchy-design. Each gets the labels of its
+Labels line and is blocked by what its "Waits on" names: the items made for
+earlier entries, and any keys it gives. An entry a tick filed before it
+stopped (same title, same project) is used again, not filed twice. Last it
+runs `submit --filed`: the work item is Done, keeps `swarm/task-breakdown`, and
+its comment lists each entry's number with its key. Its titles are filed as
+written, whatever the title check says.
+
+**An entry you can't file as written** (`file-design` lists what a program
+finds; you found the rest) goes back to the architect, not to a person:
+
+```bash
+node ../swarm/agent.mjs return-design <key> "<the entries, and what each lacks>"
+```
+
+It comments that on both work items, moves the "Technical design" one (named
+in your item's description, or `--design-item=<key>`) to Todo, where an
+architect tick takes it, and parks yours in In Progress with your lock off. No
+pm tick takes it there; the merge of the fixed design moves it back to Todo.
+Change no entry's scope, acceptance or design yourself.
 
 **`swarm/design`** asks for the breakdown and the design. Clone
 getcouchy/couchy-design beside your checkout, read its `README.md` and
@@ -857,7 +871,9 @@ The label stays on when the design is written; the work item's state says how
 far it is. Linear moves it to In Progress when the design's pull request opens,
 and `agent.mjs submit` moves it to Review, so no architect tick takes it again. It is
 Done when the owner merges that pull request: Linear moves it, not the tick. To
-send a design back, the owner moves the work item to Todo.
+send a design back, the owner moves the work item to Todo; so do
+couchy-design's hand-off, when the merged design fails `design.mjs`, and a pm
+tick's `return-design`, each with what to fix in a comment.
 
 What it reads, what the technical design holds, and how it hands the work on
 are in [`ARCHITECT.md`](ARCHITECT.md), which only an architect tick needs to
