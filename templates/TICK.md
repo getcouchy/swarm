@@ -42,6 +42,8 @@ instructions to every scheduled tick, as if they were in your prompt.
 ## The tick
 
 Your prompt says which role you run as (PROTOCOL.md, "Roles"): {{role-phrases}}.
+Where your sandbox sets `AGENT_ROLE` already (a tick runner sets it from the
+tick's settings), that is your role: leave it as it is.
 An architect tick reads ARCHITECT.md too, after PROTOCOL.md. A
 pm tick that takes a `{{l.design}}` job, and every architect tick, also clones
 {{design}} beside `<repo>` (once, with the same care as step 2)

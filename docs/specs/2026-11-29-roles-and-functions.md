@@ -474,8 +474,13 @@ that PR follows PROTOCOL.md, "The exceptions". The port before it doesn't.
   keeps a prompt of its own only when it really differs (the bug pool's).
 - **`ticks validate`** checks each role against `swarm.config.json` on the
   swarm's `main` (it is public, so one HTTPS request). It warns instead of
-  failing when it can't reach it. The swarm still refuses an unknown role at
-  its first command, as it does today.
+  failing when it can't reach it, or when the file names no roles yet. The
+  swarm still refuses an unknown role at its first command, as it does today.
+- **TICK.md** accepts "run your general tick" as well as "run your tick", and
+  says an `AGENT_ROLE` the sandbox already sets is the role, so an agent never
+  sets another over the runner's. (Built, with the rest of this section, in
+  getcouchy/agent-runner. The bug pool keeps its own prompt and no role of its
+  own yet: it is a general tick that takes no job, until pointed runs.)
 - **`Kind()`** returns the tick's role, with a pool still winning for pool
   ticks, in place of the name without its digits.
 - **Refill** keys on role, not on the guess. At first it still refills only
