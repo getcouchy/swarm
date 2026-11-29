@@ -170,9 +170,11 @@ A JSDoc typedef, as `lib/workitems.mjs` has for trackers:
  * @property {(ref: string, args: string[], client: Client, ctx: Ctx) => Promise<object>} [complete]
  *   `agent.mjs done <ref>`: what the tools write when the agent says the job is done. Without it, done
  *   takes the lock off, as `more` does today.
- * @property {Record<string, Command>} [commands]
- *   Commands of its own for agent.mjs (breakdown: describe, create, blocked-by, labels, attach, submit,
- *   file-design, return-design). Any tick may run them, as today: a builder uses `create --sub` to split.
+ * @property {Record<string, { usage, run, handsTo? }>} [commands]
+ *   agent.mjs commands of its own (breakdown: file-design and return-design, from #58). Any tick may run
+ *   them, as today. `handsTo` names the function a command hands the work on to (return-design:
+ *   tech-design). The commands on any work item (show, images, describe, create, blocked-by, labels,
+ *   attach, submit) are every tick's, and no function's: a builder uses `create --sub` to split.
  * @property {(pr: PullRequest, s: Snapshot) => Promise<Gate | null>} [gate]
  *   Its part of the `reviewed` status for one PR, or null when it doesn't apply to that PR.
  * @property {(s: Snapshot, ctx: SweepCtx) => Promise<DeskLine[]>} [overdue]
@@ -348,6 +350,17 @@ Two commands are new:
   by hand. A marker written by hand still counts.
 - `agent.mjs roles` prints the roles and their functions as JSON, for
   operators and for agent-runner's check of `ticks.yaml`.
+
+A function's own commands reach `agent.mjs` through it, not through a list in
+`commands.mjs`: its usage line and its dispatch come from `commands` (built). So
+#58's `file-design` and `return-design` are the breakdown function's, and a new
+function brings its commands with it. A command's line names the function it is
+of, carries `released` for any lock it took off (`return-design` and
+`file-design` take the pm's off, which their lines didn't say before), and, for
+a command with `handsTo`, `handedTo`: the item it handed on and the function
+that takes it. `return-design` moves the "Technical design" item to Todo, where
+tech-design offers it, and parks the "Task breakdown" item in In Progress with
+the lock off, where breakdown lists it as skipped and the sweep flags nothing.
 
 ## Events and metrics
 
@@ -545,7 +558,8 @@ once. After that, a third gating function needs nothing new.
 | The architect's stopped work item | `unstick`: candidates are items the sweep stopped for passing their expected PR count. The architect role becomes `["tech-design", "unstick"]`. |
 | The architect's daily trend | `trend`: one candidate a day while the day's report isn't written |
 | The weekly digest, the monthly audit | One candidate when one is due, a role each, run by a tick on its own schedule |
-| A builder sending a wrong design back | Already a handoff (`needs-human`, `return-design`); no function needed |
+| A builder sending a wrong design back | Already a handoff (`needs-human`); no function needed |
+| A pm sending a design back to its architect (#58) | Built: `return-design`, breakdown's own command, with `handsTo: 'tech-design'` |
 
 ## Testing
 

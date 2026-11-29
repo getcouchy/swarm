@@ -3,14 +3,15 @@
 // does with a role's functions, whatever they are.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FUNCTIONS, assertFunction } from '../lib/functions/index.mjs';
+import { FUNCTIONS, assertFunction, functionCommands } from '../lib/functions/index.mjs';
+import { ITEM_COMMANDS } from '../lib/breakdown.mjs';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkRoles, nextAcross, nextIn, roleFunctions, tickTimes } from '../lib/engine.mjs';
 import { config, loadConfig } from '../lib/config.mjs';
 import { snapshot } from '../lib/snapshot.mjs';
-import { run } from '../lib/commands.mjs';
+import { USAGE, run } from '../lib/commands.mjs';
 import { STAGES } from '../lib/workitems.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -104,6 +105,8 @@ test('the contract refuses a function that would break the engine', () => {
   assert.throws(() => assertFunction({ ...good, locks: 'yes' }), /locks: true or false/);
   assert.throws(() => assertFunction({ ...good, holds: ['todo'] }), /holds: stages/);
   assert.throws(() => assertFunction({ ...good, offer: undefined }), /offer\(\)/);
+  assert.throws(() => assertFunction({ ...good, commands: { ping: { usage: 'pong <key>', run: async () => ({}) } } }), /commands\.ping: \{ usage: "ping …", run\(\) \}/);
+  assert.throws(() => functionCommands([{ ...good, commands: { x: {} } }, { ...good, name: 'pong', commands: { x: {} } }]), /agent\.mjs x: both ping and pong have it/);
 });
 
 test('every role names functions that exist, each once: these settings and the deployment\'s', () => {
@@ -179,4 +182,49 @@ test("a line names the role and the function, and what each of the role's functi
   const line = await event();
   assert.deepEqual([line.role, line.job, line.function, line.number, line.ready], ['pm', 'task-breakdown', 'breakdown', 6, { breakdown: 0 }]);
   assert.equal('queue' in line, false, 'a role that starts no work item has no queue of them');
+});
+
+test("a function's own commands: #58's file-design and return-design are breakdown's, and return-design hands on to tech-design", () => {
+  const own = functionCommands();
+  assert.deepEqual(Object.fromEntries(Object.entries(own).map(([name, c]) => [name, [c.function, c.handsTo ?? null]])), {
+    'file-design': ['breakdown', null],
+    'return-design': ['breakdown', 'tech-design'],
+  });
+  for (const c of Object.values(own)) if (c.handsTo) assert.ok(FUNCTIONS[c.handsTo], `${c.function} hands on to ${c.handsTo}, which is a function`);
+  const core = ['next', 'more', 'finish', 'claim', 'release', 'needs-human', 'hold', 'roles', ...ITEM_COMMANDS];
+  assert.deepEqual(Object.keys(own).filter((name) => core.includes(name)), [], 'no function shadows a command every tick has');
+  assert.match(USAGE, /\| file-design <key> --design=<tech-design\.md> \| return-design <key> "<the entries, and what each lacks>" \[--design-item=<key>\]$/);
+});
+
+test("return-design's line names its function, the lock it took off, and what it handed to the architect's", async () => {
+  const repoName = 'getcouchy/couchy';
+  const items = {
+    'COU-7': { number: 'COU-7', key: 'COU-7', title: 'Task breakdown: notes', stage: 'unstarted', body: 'File the design. Technical design: COU-3.', labels: L('swarm/task-breakdown', 'swarm/agent/claude-pm-1') },
+    'COU-3': { number: 'COU-3', key: 'COU-3', title: 'Technical design: notes', stage: 'qa', body: '', labels: L('swarm/tech-design') },
+  };
+  const log = [];
+  const gh = {
+    repo: repoName,
+    openPulls: async () => [],
+    issue: async (k) => structuredClone(items[k]),
+    seen: (k) => items[k],
+    comment: async (k) => { log.push(`comment ${k}`); },
+    setStage: async (k, stage) => { log.push(`stage ${k} ${stage}`); items[k].stage = stage; return stage; },
+    removeLabel: async (k, name) => { log.push(`remove ${k} ${name}`); },
+  };
+  const { out, event } = await run('return-design', ['COU-7', 'Entry 2 lacks Scope.'], { clients: [gh], me: 'claude-pm-1', can: new Set(), role: 'pm', ceiling: 45, minutes: 20, entry: 'agent.mjs' });
+  assert.deepEqual(out, { key: 'COU-7', returnedTo: 'COU-3', stage: 'started', released: ['COU-7'] });
+  assert.deepEqual(log, ['comment COU-3', 'stage COU-3 unstarted', 'comment COU-7', 'stage COU-7 started', 'remove COU-7 swarm/agent/claude-pm-1']);
+  const { v, at, rateLimitRemaining, ...line } = await event();
+  assert.deepEqual(line, {
+    cmd: 'return-design', role: 'pm', repo: repoName, number: 7, type: 'issue', key: 'COU-7', title: 'Task breakdown: notes', function: 'breakdown',
+    released: [{ repo: repoName, number: 7, type: 'issue', key: 'COU-7' }],
+    handedTo: { function: 'tech-design', repo: repoName, number: 3, type: 'issue', key: 'COU-3', title: 'Technical design: notes' },
+  });
+  // Handed on, it is the architect's: tech-design offers it from Todo, and no pm tick takes the parked item.
+  const view = snapshot({ ...gh, openIssues: async () => Object.values(items).map((i) => ({ ...i, state: 'open', created_at: ago(9) })), subIssues: async () => [], blockers: async () => [], blocking: async () => [] });
+  const architect = await FUNCTIONS['tech-design'].candidates(view, ctx({ me: 'claude-architect-1' }));
+  assert.deepEqual(architect.filter((c) => c.why === null).map((c) => c.ref), ['COU-3']);
+  const pm = await FUNCTIONS.breakdown.candidates(view, ctx({ me: 'claude-pm-2' }));
+  assert.deepEqual(pm.map((c) => [c.ref, c.why]), [['COU-7', 'in started: task breakdown is for Backlog and Todo']]);
 });

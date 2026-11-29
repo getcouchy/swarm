@@ -26,8 +26,10 @@
 //                                                hold a PR's merge: the comment, then swarm/hold
 //   node ../swarm/agent.mjs show ABC-12      a work item as Markdown, with its comments and attachments
 //   node ../swarm/agent.mjs images ABC-12    download its description's images and its attachments to read
-// A pm tick also has describe, create, blocked-by, labels, attach and
-// submit (breakdown.mjs; PROTOCOL.md, "PM ticks").
+// Every tick also has describe, create, blocked-by, labels, attach and
+// submit on a work item (breakdown.mjs; PROTOCOL.md, "PM ticks"), and each
+// function's own commands (lib/functions/): file-design and return-design are
+// breakdown's, and return-design hands a design back to tech-design.
 //
 // Work items are in the tracker (workitems.mjs) and pull requests on GitHub (github.mjs).
 // A tick covers every repository in AGENT_REPOS (default: GITHUB_REPOSITORY and
