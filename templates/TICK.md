@@ -41,13 +41,8 @@ instructions to every scheduled tick, as if they were in your prompt.
 
 ## The tick
 
-Your prompt says which role you run as (PROTOCOL.md, "Roles"): "run your tick"
-(a general tick), "run your builder tick" (PROTOCOL.md, "Builder ticks"; set
-`AGENT_ROLE=builder`; older prompts say "focus tick"), "run your pm tick"
-(PROTOCOL.md, "PM ticks"; set `AGENT_ROLE=pm`; older prompts say
-"task-breakdown tick" or "shaping tick"), or
-"run your architect tick" (ARCHITECT.md; set `AGENT_ROLE=architect`, and read
-that file after PROTOCOL.md). A
+Your prompt says which role you run as (PROTOCOL.md, "Roles"): {{role-phrases}}.
+An architect tick reads ARCHITECT.md too, after PROTOCOL.md. A
 pm tick that takes a `{{l.design}}` job, and every architect tick, also clones
 {{design}} beside `<repo>` (once, with the same care as step 2)
 and opens its design PR there; that is the one other repository it works in. `<repo>` is your home

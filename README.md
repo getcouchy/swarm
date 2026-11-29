@@ -131,9 +131,12 @@ the overrides named above; where a variable and the file both say, the variable
 wins.
 
 **The documents are rendered.** `templates/` holds `PROTOCOL.md`, `TICK.md` and
-`ARCHITECT.md` with `{{…}}` where a setting goes, and `notes/` holds what only
-this deployment says (its repositories, where its sweep runs). After changing
-a template, a note or the settings:
+`ARCHITECT.md` with `{{…}}` where a setting goes, `templates/functions/` each
+function's section (the steps of a tick, a pm's and an architect's work), and
+`notes/` holds what only this deployment says (its repositories, where its
+sweep runs). The roles in the settings put the sections together: the Roles
+table, each role's steps and every step's number (`lib/render.mjs` lists the
+directives). After changing a template, a note or the settings:
 
 ```sh
 npm run docs     # writes the three documents; commit them with the change

@@ -157,7 +157,8 @@ A JSDoc typedef, as `lib/workitems.mjs` has for trackers:
  *                                in any stage that no function in any role holds.
  * @property {string[]} [needs]   what the sandbox must have, read against AGENT_CAN ('browser'). A tick whose role
  *                                has a function it can't do stops at its first command and says why.
- * @property {string} doc         its section of the protocol: templates/functions/<name>.md
+ * @property {string} summary     what it does, for the Roles table ("reviews"); its section of the protocol
+ *                                is templates/functions/<name>.md, by its name
  *
  * @property {(s: Snapshot, ctx: Ctx) => Promise<Candidate[]>} candidates
  *   Everything it could act on in one repository, best first, each with why it can't be taken (or null).
@@ -433,14 +434,22 @@ that PR follows PROTOCOL.md, "The exceptions". The port before it doesn't.
 - Each function's section of the protocol is a template of its own,
   `templates/functions/<name>.md`, holding today's text for that step. The step
   paragraphs in "Your tick" and the bodies of "PM ticks" and "Architect ticks"
-  move there.
-- `render.mjs` builds from the settings: the Roles table (role, `AGENT_ROLE`,
-  the prompt's phrase, its functions), each role's numbered steps (its
-  functions in order, each with its section, the scope noted), and TICK.md's
-  list of prompt phrases. "Builder ticks" becomes a generated line: "a builder
-  runs fix, resume and start, on work in focus only".
-- The test that the rendered documents are current already fails when one
-  drifts. Now the steps can't drift from the code either.
+  move there, and the contract test fails for a function without one.
+- `render.mjs` puts them together from the settings, with directives:
+  `{{steps:general}}` lists the general role's steps, each in full;
+  `{{brief:builder}}` lists a role's steps by title, with each one's number in
+  the general tick and the scope where its title doesn't say it; `{{roles}}` is
+  the Roles table (each role, its old names, its prompt, and what its functions
+  do, from each function's `summary`); `{{role-phrases}}` is TICK.md's list of
+  prompts.
+- A step's number is never written out: `{{step:review}}` is where review is
+  in the general role, and `{{step:end}}` the "nothing to do" after the last.
+  When auto-merge leaves the roles (step 6), the steps renumber themselves,
+  and a sentence that still cites `{{step:auto-merge}}` stops the render.
+- Only the Roles table, the builder's steps and TICK.md's sentence on roles
+  change in wording; every other line renders as it did. The test that the
+  rendered documents are current already fails when one drifts. Now the steps
+  can't drift from the roles either.
 
 ## agent-runner
 
@@ -490,7 +499,7 @@ export default {
   locks: false,
   passable: true,
   needs: ['browser'],
-  doc: 'functions/ui-review.md',
+  summary: 'checks pull requests that change what people see in a browser',
 
   async candidates(s, ctx) {
     const out = [];
@@ -545,7 +554,8 @@ once. After that, a third gating function needs nothing new.
   fake snapshot whose client throws on any write. It checks that `candidates`
   writes nothing; every candidate has a `ref` and a `why` that is a string or
   null; `offer` returns a job whose `job` is one of `jobs`; a function that locks
-  gives its job a `lock`; its `doc` template exists; `holds` names real stages.
+  gives its job a `lock`; its template exists; `holds` names real stages; what
+  `overdue` says is keyed and placed.
 - **Roles.** Every role in the test settings resolves. Today's four give
   exactly today's jobs in every scenario `agents.test.mjs` already has. That
   suite is the safety net for the port and doesn't change.

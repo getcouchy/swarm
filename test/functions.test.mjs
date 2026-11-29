@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FUNCTIONS, assertFunction } from '../lib/functions/index.mjs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkRoles, nextAcross, nextIn, roleFunctions, tickTimes } from '../lib/engine.mjs';
@@ -72,6 +73,7 @@ const ctx = (over = {}) => ({ me: 'codex', can: new Set(), wrote: new Set(), ski
 test('every function keeps the contract: it reads, offers what it found, and writes nothing', async () => {
   for (const fn of Object.values(FUNCTIONS)) {
     assertFunction(fn);
+    assert.ok(existsSync(join(root, 'templates', 'functions', `${fn.name}.md`)), `${fn.name}: its section of the protocol, templates/functions/${fn.name}.md`);
     if (fn.holds) assert.ok(fn.holds.every((s) => STAGES.includes(s)), fn.name);
     const view = snapshot(board());
     const candidates = await fn.candidates(view, ctx());
@@ -94,9 +96,10 @@ test('every function keeps the contract: it reads, offers what it found, and wri
 });
 
 test('the contract refuses a function that would break the engine', () => {
-  const good = { name: 'ping', jobs: ['ping'], on: 'pull', locks: false, passable: true, candidates: async () => [], offer: async () => ({}) };
+  const good = { name: 'ping', summary: 'pings', jobs: ['ping'], on: 'pull', locks: false, passable: true, candidates: async () => [], offer: async () => ({}) };
   assert.equal(assertFunction(good), good);
   assert.throws(() => assertFunction({ ...good, name: 'Ping' }), /a name of lower-case/);
+  assert.throws(() => assertFunction({ ...good, summary: '' }), /summary: what it does/);
   assert.throws(() => assertFunction({ ...good, on: 'issue' }), /on: 'pull' or 'item'/);
   assert.throws(() => assertFunction({ ...good, locks: 'yes' }), /locks: true or false/);
   assert.throws(() => assertFunction({ ...good, holds: ['todo'] }), /holds: stages/);
@@ -134,7 +137,7 @@ test('a role runs its functions in order, and a builder only what is in focus', 
 
 test('a new function and role need nothing of the engine', async () => {
   const ping = assertFunction({
-    name: 'ping', jobs: ['ping'], on: 'pull', locks: true, passable: true,
+    name: 'ping', summary: 'pings', jobs: ['ping'], on: 'pull', locks: true, passable: true,
     candidates: async (view) => (await view.openPulls()).map((p) => ({ ref: p.number, why: p.draft ? 'a draft' : null, focus: null, lock: p.number })),
     offer: async (c) => ({ job: 'ping', pull: c.ref, lock: c.ref }),
     idle: () => 'nothing to ping',

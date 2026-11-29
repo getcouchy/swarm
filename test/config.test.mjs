@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { DEFAULTS, LABEL_NAMES, configFile, loadConfig, resolveConfig, toolsRoot } from '../lib/config.mjs';
-import { DOCUMENTS, render, renderDocument, vars } from '../lib/render.mjs';
+import { DOCUMENTS, render, renderDocument, roleParts, vars } from '../lib/render.mjs';
 import { ROLES, roleOf } from '../lib/rules.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -219,4 +219,28 @@ test('render: the documents in this repository are what its templates and settin
   for (const doc of DOCUMENTS) {
     assert.equal(readFileSync(join(root, doc), 'utf8'), renderDocument(doc, cfg), `${doc} is stale: run npm run docs`);
   }
+});
+
+test('render: the steps, their numbers and the Roles table come from the roles', () => {
+  const cfg = resolveConfig({ roles: {
+    general: { functions: ['fix', 'review', 'start'] },
+    builder: { functions: ['fix', 'start'], scope: 'focus', aliases: ['focus'] },
+    qa: { functions: ['review'] },
+  } });
+  const parts = roleParts(cfg, root, '\n## Builder ticks\n');
+  const out = (t) => render(t, vars(cfg), () => '', parts);
+  assert.equal(out('steps {{step:fix}} to {{step:start}}, then {{step:end}}'), 'steps 1 to 3, then 4', 'numbered where the general role puts them');
+  assert.throws(() => out('{{step:auto-merge}}'), /auto-merge is not one of the general tick's steps \(fix, review, start\)/);
+  const steps = out('{{steps:general}}');
+  assert.match(steps, /^1\. \*\*Fix a pull request that needs it\.\*\*/);
+  assert.match(steps, /\n2\. \*\*Review a pull request\.\*\*/);
+  assert.match(steps, /\n3\. \*\*Start one new work item in focus\*\*/);
+  assert.ok(!/\{\{/.test(steps), 'what a section says is filled in too');
+  assert.equal(out('{{brief:builder}}'), '1. **Fix a pull request that needs it** (step 1), for work in focus only.\n2. **Start one new work item in focus** (step 3).');
+  const table = out('{{roles}}').split('\n');
+  assert.equal(table[2], '| **General** | unset or `general` | "run your tick" | fixes pull requests that need it, reviews and starts new work items ("Your tick") |');
+  assert.equal(table[3], '| **Builder** | `builder` (once `focus`) | "run your builder tick" | fixes pull requests that need it and starts new work items, only for work in focus ("Builder ticks") |');
+  assert.equal(table[4], '| **QA** | `qa` | "run your qa tick" | reviews |', 'a role with no section of its own names none');
+  assert.equal(out('{{role-phrases}}'), '"run your tick" (a general tick), "run your builder tick" (PROTOCOL.md, "Builder ticks"; set `AGENT_ROLE=builder`; older prompts say "focus tick") or "run your qa tick" (set `AGENT_ROLE=qa`)');
+  assert.throws(() => render('{{roles}}', vars(cfg)), /needs the roles/);
 });

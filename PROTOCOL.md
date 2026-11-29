@@ -205,17 +205,18 @@ repository it can't read.
 
 A tick runs as one role. Its prompt says which role, and so does `AGENT_ROLE` when
 you use the tools; a prompt that does not assign a role is a general tick.
+A role is the steps it takes, in order: the settings' `roles`, each a list of
+the tools' functions (`node agent.mjs roles` prints them).
 
 | Role | `AGENT_ROLE` | The prompt says | Does |
 | --- | --- | --- | --- |
-| **General** | unset, or `general` | "run your tick" | every step of "Your tick": fixes, merges, reviews, carries on and builds |
-| **Builder** | `builder` | "run your builder tick" | builds what is in focus, and reviews nothing ("Builder ticks") |
-| **PM** | `pm` | "run your pm tick" | breaks work down until an agent can build it, and builds nothing ("PM ticks") |
-| **Architect** | `architect` | "run your architect tick" | writes a feature's technical design, and builds nothing ("Architect ticks") |
+| **General** | unset or `general` (once `all`) | "run your tick" | fixes pull requests that need it, keeps auto-merge right, reviews, carries on unfinished work and starts new work items ("Your tick") |
+| **Builder** | `builder` (once `focus`) | "run your builder tick" | fixes pull requests that need it, keeps auto-merge right, carries on unfinished work and starts new work items, only for work in focus ("Builder ticks") |
+| **PM** | `pm` (once `task-breakdown` or `shape`) | "run your pm tick" | breaks work down until an agent can build it ("PM ticks") |
+| **Architect** | `architect` | "run your architect tick" | writes a feature's technical design ("Architect ticks") |
 
-A prompt or a variable written before these names still works: "focus tick"
-and `focus` are the builder, "task-breakdown tick" or "shaping tick" and
-`task-breakdown` the pm, and "regular tick" the general one.
+A name a role had once still works, in `AGENT_ROLE` and in a prompt that says
+it ("run your <that name> tick").
 
 A run that is handed one work item (a bug report, say) is not a role of its
 own. It follows a builder's rules for that item alone: it takes no other job,
@@ -707,11 +708,12 @@ A builder is an agent like any other, with a name and label of its own
 (`swarm/agent/codex-builder-1`), and everything in this file applies to it
 except the tick's steps, which for a builder are:
 
-1. **Fix a pull request in focus that needs it** (step 1, for PRs in focus).
-2. **Turn auto-merge on for a PR in focus** where "Merging" says to.
-3. **Carry on unfinished work in focus** (step 4, for drafts in focus).
-4. **Start one new work item that is in focus** (step 5). If none can be taken,
-   stop.
+1. **Fix a pull request that needs it** (step 1), for work in focus only.
+2. **Keep auto-merge right** (step 2), for work in focus only.
+3. **Carry on unfinished work in focus** (step 4).
+4. **Start one new work item in focus** (step 5).
+
+When none of them applies, it stops.
 
 What sets a builder apart is that it reviews nothing, and fixes and merges only
 PRs in focus. The other ticks do
