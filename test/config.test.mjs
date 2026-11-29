@@ -162,7 +162,7 @@ test('render: every document renders for the defaults and for another deployment
     assert.doesNotMatch(plain, /couchy/i, `${doc}: the defaults name no deployment`);
     const theirs = renderDocument(doc, resolveConfig({ ...acme, notes: null }));
     assert.doesNotMatch(theirs, /\{\{|\}\}/, `${doc}: a token left over`);
-    assert.doesNotMatch(theirs, /couchy|swarm\/(?!agent\.mjs|bots\.mjs|PROTOCOL\.md)|`swarm`|swarm-agent/i, `${doc}: another deployment's names`);
+    assert.doesNotMatch(theirs, /couchy|swarm\/(?!agent\.mjs|bots\.mjs|design\.mjs|PROTOCOL\.md)|`swarm`|swarm-agent/i, `${doc}: another deployment's names`);
   }
   const theirs = renderDocument('PROTOCOL.md', resolveConfig({ ...acme, notes: null }));
   assert.match(theirs, /`bots\/wait` \| holds a PR's merge/);

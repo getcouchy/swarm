@@ -809,7 +809,9 @@ key>" --filed=<every key you made>`: the work item is Done, keeps
 `swarm/task-breakdown`, and its comment lists them. Change no entry's scope, acceptance
 or design. An entry you can't file as written (a section missing, a contract
 it names that isn't there, a check that isn't the spec's) stops the job before
-you create anything: comment on the work item what is missing, entry by entry,
+you create anything. Start with `node ../swarm/design.mjs check <its path>`,
+which lists what a program can find, and read on for the rest. Comment on the
+work item what is missing, entry by entry,
 then `agent.mjs needs-human <key> "<the entries, and what each lacks>"`. The
 owner sends the "Technical design" work item back to the architect, and the
 merge of the fixed design moves yours back to Todo.
