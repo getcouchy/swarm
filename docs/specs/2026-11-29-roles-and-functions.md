@@ -372,14 +372,22 @@ This fixes pm and architect jobs going uncounted.
 ## The sweep
 
 - For each function that some role in the settings uses, the sweep calls
-  `overdue(snapshot, { now, limits })` and puts the lines on the desk under
-  their section. A function no role uses flags nothing: no tick would do that
-  work.
+  `overdue(snapshot, { now, limits, released })` and puts the lines on the desk
+  under their section. A function no role uses flags nothing: no tick would do
+  that work. The snapshot is seeded with the lists the sweep read and changes
+  in place, so the functions see the locks it freed, a dry run included.
+- Every line, key and section title is what it was, and lines keep their
+  order within a section. The sections now come in a fixed order: Claims, then
+  each function's in the order the roles name them, then the sweep's own
+  (Needs you, Waiting for your review, Agents not ticking). Before, they came
+  in whatever order the loops first met them.
 - The sweep keeps what belongs to no function: lapsed and doubled locks,
   `swarm/blocked`, moving work items with their PRs, Needs you, waiting for
   your review, and heartbeats.
-- The lock check reads `holds`. A lock on an item in a stage that no function
-  holds is flagged. This replaces `!isReady(issue) && !requestKind(issue)`.
+- The lock check reads `holds`, and `wants` where a function takes only some
+  items (breakdown and tech-design: those labelled for them). A lock is flagged
+  unless a function some role runs holds that item in its stage. This replaces
+  `!isReady(issue) && !requestKind(issue)`.
   It is slightly stricter: today a lock on an item labelled for a pm or
   architect tick passes in every stage, Needs Human and Review included.
 - The limits stay under their current names in `sweep`, and each function says

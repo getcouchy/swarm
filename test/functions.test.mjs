@@ -87,6 +87,9 @@ test('every function keeps the contract: it reads, offers what it found, and wri
       assert.ok(fn.jobs.includes(job.job), `${fn.name} hands out ${job.job}`);
       if (fn.locks) assert.ok(job.lock != null, `${fn.name}: its job carries its lock`);
     }
+    // What it says is overdue, it says from reading alone, each line keyed and placed.
+    const late = await fn.overdue?.(view, { now: Date.now() + 1000 * 3_600_000, limits: { ready: 4, review: 4, fix: 2, hold: 24 }, released: new Set() }) ?? [];
+    for (const o of late) assert.ok(o.section && o.line && /^[a-z-]+:/.test(o.key), `${fn.name}: ${JSON.stringify(o)}`);
   }
 });
 

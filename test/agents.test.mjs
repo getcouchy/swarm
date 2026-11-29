@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
-  agentFromLogin, agentOf, checkToWaitFor, bodyBlockers, claimWinner, closingIssues, fixReasons, independentReviews, canonical, lockLapsed, openParents, pullState, isReviewOnly, isSwarmPull, oldName, providers, linkedPulls, reviewedStatus, requestKind, whyNotClaimable, whyNotBreakdown,
+  agentFromLogin, agentOf, refText, checkToWaitFor, bodyBlockers, claimWinner, closingIssues, fixReasons, independentReviews, canonical, lockLapsed, openParents, pullState, isReviewOnly, isSwarmPull, oldName, providers, linkedPulls, reviewedStatus, requestKind, whyNotClaimable, whyNotBreakdown,
 } from '../lib/rules.mjs';
 import { client } from '../lib/github.mjs';
 import { LABELS, countLabelled, deskBody, migrateLabels, readCounters, sweep, sweepMetrics, writeDesk } from '../sweep.mjs';
@@ -15,6 +15,7 @@ import { run, UsageError, writeEvent } from '../lib/commands.mjs';
 import { report, reportAll, status } from '../reviewed.mjs';
 import { likelyWork, sync, toolsCommit, toolsStale } from '../lib/preflight.mjs';
 import { snapshot } from '../lib/snapshot.mjs';
+import { FUNCTIONS } from '../lib/functions/index.mjs';
 
 const NOW = Date.parse('2026-11-10T12:00:00Z');
 const ago = (h) => new Date(NOW - h * 3_600_000).toISOString();
@@ -1503,4 +1504,31 @@ test("TICK_EVENTS_FILE: a line says what is left of the tracker's complexity bud
   const left = (n) => Object.assign(fake(), { workItemsComplexityRemaining: () => n });
   assert.equal((await tickEvent([left(9000), left(120000), left(null)], 'finish')).line.trackerComplexityRemaining, 9000);
   assert.equal('trackerComplexityRemaining' in (await tickEvent([left(null)], 'finish')).line, false);
+});
+
+test('sweep: each function in use says what of its work is overdue, in the order the roles name them', async () => {
+  const labeled = (name, h) => ({ event: 'labeled', label: { name }, created_at: ago(h) });
+  const gh = () => fake({
+    issues: [
+      issue(4, undefined, { updated_at: ago(6) }), // ready for long
+      issue(7, ['swarm/needs-human'], { stage: 'needs-human', updated_at: ago(2) }), // needs a person
+      issue(8, ['swarm/design', 'swarm/agent/claude-pm-1'], { stage: 'needs-human', updated_at: ago(2) }), // a pm lock left in Needs Human
+      issue(9, ['swarm/task-breakdown'], { stage: 'backlog', updated_at: ago(6) }),
+    ],
+    pulls: [pull(30, ['swarm/pr'], { created_at: ago(9) }), pull(31, ['swarm/pr'], { created_at: ago(9) })],
+    checks: { sha31: [{ name: 'check', conclusion: 'failure', completed_at: ago(3) }] },
+    pushed: { sha31: ago(4) },
+    events: { 8: [labeled('swarm/agent/claude-pm-1', 0.5)] },
+  });
+  const { overdue } = await sweep(gh(), { now: NOW, limits: LIMITS });
+  assert.deepEqual([...new Set(overdue.map((o) => o.section))], [
+    'Claims', 'Pull requests that need work', 'Pull requests waiting for review', 'Waiting for an agent', 'Waiting for task breakdown', 'Needs you',
+  ]);
+  // A lock is expected only where a function takes the item: a pm tick's in Backlog or Todo, not in Needs Human.
+  assert.match(overdue.find((o) => o.key === 'unapproved:8').line, /held by claude-pm-1 but is not ready \(it is in needs-human\)/);
+
+  // A function no role runs flags nothing; one that is new flags its own, with nothing asked of the sweep.
+  const nudge = { name: 'nudge', overdue: async (view) => (await view.openPulls()).map((p) => ({ section: 'Pull requests to nudge', key: `nudge:${p.number}`, line: `${refText(p.number)} wants a nudge.`, number: p.number })) };
+  const only = await sweep(gh(), { now: NOW, limits: LIMITS, functions: [FUNCTIONS.review, nudge] });
+  assert.deepEqual(only.overdue.map((o) => o.key), ['unapproved:8', 'review:30', 'nudge:30', 'nudge:31', 'human:7']);
 });
