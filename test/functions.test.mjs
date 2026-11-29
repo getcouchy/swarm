@@ -4,9 +4,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FUNCTIONS, assertFunction } from '../lib/functions/index.mjs';
-import { ROLE_TABLE, nextAcross, nextIn, roleFunctions } from '../lib/engine.mjs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { checkRoles, nextAcross, nextIn, roleFunctions, tickTimes } from '../lib/engine.mjs';
+import { config, loadConfig } from '../lib/config.mjs';
 import { snapshot } from '../lib/snapshot.mjs';
 import { STAGES } from '../lib/workitems.mjs';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
 
 const ago = (h) => new Date(Date.now() - h * 3_600_000).toISOString();
 const L = (...names) => names.map((name) => ({ name }));
@@ -94,12 +99,23 @@ test('the contract refuses a function that would break the engine', () => {
   assert.throws(() => assertFunction({ ...good, offer: undefined }), /offer\(\)/);
 });
 
-test('every role names functions that exist, each once', () => {
-  for (const [role, { functions }] of Object.entries(ROLE_TABLE)) {
-    assert.equal(new Set(functions).size, functions.length, role);
-    assert.ok(roleFunctions(role).functions.every(Boolean), `${role}: ${functions.join(', ')}`);
-  }
+test('every role names functions that exist, each once: these settings and the deployment\'s', () => {
+  checkRoles();
+  checkRoles(loadConfig(join(root, 'swarm.config.json')).roles);
+  for (const role of Object.keys(config.roles)) assert.ok(roleFunctions(role).functions.every(Boolean), role);
+  assert.equal(roleFunctions('focus').scope, 'focus', 'under a name it had before');
   assert.throws(() => roleFunctions('architekt'), /no such role: architekt/);
+  assert.throws(() => checkRoles({ qa: { functions: ['ui-reveiw'] } }, { file: 'x.json' }), /x\.json: roles\.qa\.functions: no such function ui-reveiw \(there are fix, auto-merge/);
+});
+
+test('a role may have its own tick times, under the environment\'s', () => {
+  assert.deepEqual(tickTimes('general'), config.tick);
+  config.roles.slow = { functions: ['tech-design'], scope: 'all', heartbeat: true, aliases: [], tick: { ceiling: 85 } };
+  try {
+    assert.deepEqual(tickTimes('slow'), { ...config.tick, ceiling: 85 });
+  } finally {
+    delete config.roles.slow;
+  }
 });
 
 test('a role runs its functions in order, and a builder only what is in focus', async () => {
@@ -120,7 +136,7 @@ test('a new function and role need nothing of the engine', async () => {
     idle: () => 'nothing to ping',
   });
   FUNCTIONS.ping = ping;
-  ROLE_TABLE.pinger = { functions: ['ping'] };
+  config.roles.pinger = { functions: ['ping'], scope: 'all', heartbeat: true, aliases: [] };
   try {
     const gh = repo({ pulls: [pull(30, ['swarm/pr'], { draft: true }), pull(31, ['swarm/pr'])], writes: true });
     const job = await nextIn(gh, { me: 'codex', role: 'pinger' });
@@ -130,7 +146,7 @@ test('a new function and role need nothing of the engine', async () => {
     assert.deepEqual(none, { job: 'none', why: 'nothing to ping', skipped: [{ issue: 30, why: 'a draft' }] });
   } finally {
     delete FUNCTIONS.ping;
-    delete ROLE_TABLE.pinger;
+    delete config.roles.pinger;
   }
 });
 

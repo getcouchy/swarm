@@ -260,14 +260,16 @@ A role's fields:
 | `functions` | The functions it runs, in order. Required, at least one, none twice. | |
 | `scope` | `focus`: offer only work that is in focus. A builder fixes and merges only PRs in focus. | `all` |
 | `heartbeat` | Whether `next` writes the heartbeat on the Agent desk. A bug tick doesn't. | `true` |
-| `pointed` | `never`, `allowed` or `required`: whether a run may be handed one item (`next --item=COU-41`). A bug tick is `required`. | `allowed` |
+| `pointed` | `never`, `allowed` or `required`: whether a run may be handed one item (`next --item=COU-41`). A bug tick is `required`. Comes with pointed runs. | `allowed` |
 | `tick` | `{ minutes, ceiling }` for this role. `AGENT_TICK_MINUTES` and `AGENT_TICK_CEILING` still win. | the settings' `tick` |
 | `aliases` | Older names that still work for `AGENT_ROLE`. | none |
 
 `general` is the role when `AGENT_ROLE` is unset, as today. `config.mjs` checks
-the roles as it checks every other setting. A function that isn't registered,
-a role with none, or two roles that claim one alias stops every tool and says
-what is wrong.
+the roles as it checks every other setting: a role with no functions, a
+setting it doesn't know, or two roles that claim one alias stops every tool
+and says what is wrong. Which functions exist is code, which the settings
+can't import without a cycle, so `agent.mjs` checks that before any command
+(`checkRoles` in `engine.mjs`), and a test checks the deployment's file.
 
 `roleOf()` reads the settings in place of `ROLES` and `OLD_ROLES`.
 `REQUEST_KINDS` goes: which labels breakdown and tech-design take is each

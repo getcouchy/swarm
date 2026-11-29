@@ -113,6 +113,7 @@ two can't disagree.
 | `bots` | the prefix of each agent's GitHub App, its org, and the first word of its sandbox's variables |
 | `tracker`, `linear` | where the work items are; for Linear, each repository's team, the state names and the label groups |
 | `moved`, `notes` | a file of what moved work items used to be called, and a directory of this deployment's own paragraphs for the documents |
+| `roles` | the roles a tick runs as (`AGENT_ROLE`), each the functions in `lib/functions/` it runs, in order, with its `scope` (`all` or `focus`), whether it leaves a `heartbeat`, its own `tick` times, and the `aliases` it had before; `general` is the role when none is named, and `node agent.mjs roles` prints them |
 
 The file is the one beside the tools, or the one `SWARM_CONFIG` names. It is
 never read from the checkout a tick works in: a pull request must not be able

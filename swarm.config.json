@@ -35,5 +35,11 @@
     "workspace": "couchy"
   },
   "moved": "moved.json",
-  "notes": "notes"
+  "notes": "notes",
+  "roles": {
+    "general": { "functions": ["fix", "auto-merge", "review", "resume", "start"], "aliases": ["all"] },
+    "builder": { "functions": ["fix", "auto-merge", "resume", "start"], "scope": "focus", "aliases": ["focus"] },
+    "pm": { "functions": ["breakdown"], "aliases": ["task-breakdown", "shape"] },
+    "architect": { "functions": ["tech-design"] }
+  }
 }

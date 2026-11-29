@@ -127,6 +127,27 @@ test('config: the tools read another deployment\'s settings', () => {
   });
 });
 
+test('config: roles are the settings\', checked, and a file\'s replace the defaults whole', () => {
+  const cfg = resolveConfig();
+  assert.deepEqual(cfg.roles.builder, { functions: ['fix', 'auto-merge', 'resume', 'start'], scope: 'focus', heartbeat: true, aliases: ['focus'] });
+  assert.deepEqual(cfg.roles.architect, { functions: ['tech-design'], scope: 'all', heartbeat: true, aliases: [] }, 'what a role leaves out is filled in');
+  const given = { roles: { general: { functions: ['fix', 'review'] }, qa: { functions: ['review'], heartbeat: false, tick: { minutes: 10 } } } };
+  const own = resolveConfig(given);
+  assert.deepEqual(Object.keys(own.roles), ['general', 'qa']);
+  assert.deepEqual(own.roles.qa, { functions: ['review'], scope: 'all', heartbeat: false, aliases: [], tick: { minutes: 10 } });
+  assert.deepEqual(Object.keys(given.roles.qa), ['functions', 'heartbeat', 'tick'], 'the file\'s object is left as it was');
+  const bad = (roles, re) => assert.throws(() => resolveConfig({ roles }), re);
+  bad({ builder: { functions: ['start'] } }, /roles must have a `general` role/);
+  bad({ general: { functions: [] } }, /roles\.general\.functions must be a list/);
+  bad({ general: { functions: ['fix', 'fix'] } }, /roles\.general\.functions names fix twice/);
+  bad({ general: { functions: ['fix'], scope: 'sprint' } }, /roles\.general\.scope must be all or focus/);
+  bad({ general: { functions: ['fix'], heartbeat: 'no' } }, /roles\.general\.heartbeat must be true or false/);
+  bad({ general: { functions: ['fix'], focus: true } }, /roles\.general\.focus: no such setting/);
+  bad({ general: { functions: ['fix'], tick: { minutes: 50 } } }, /roles\.general\.tick: its ceiling must not be below its minutes/);
+  bad({ general: { functions: ['fix'], aliases: ['all'] }, builder: { functions: ['start'], aliases: ['all'] } }, /"all" names both general and builder/);
+  bad({ general: { functions: ['fix'] }, Builder: { functions: ['start'] } }, /roles\.Builder: a role's name is lower-case/);
+});
+
 test('roles: general, builder, pm and architect, under the names they had before too', () => {
   assert.deepEqual(ROLES, ['general', 'builder', 'pm', 'architect']);
   for (const [asked, role] of [[undefined, 'general'], ['', 'general'], ['all', 'general'], ['general', 'general'], ['focus', 'builder'], ['builder', 'builder'],
@@ -137,6 +158,14 @@ test('roles: general, builder, pm and architect, under the names they had before
   const run = spawnSync(process.execPath, ['agent.mjs', 'next', '--look'], { cwd: root, env: { PATH: process.env.PATH, AGENT_NAME: 'codex', AGENT_ROLE: 'architekt', AGENT_NO_SYNC: '1' }, encoding: 'utf8' });
   assert.equal(run.status, 2);
   assert.match(run.stderr, /AGENT_ROLE=architekt: no such role.*general, builder, pm, architect/);
+});
+
+test('agent.mjs roles prints the roles, with no name or token needed', () => {
+  const run = spawnSync(process.execPath, ['agent.mjs', 'roles'], { cwd: root, env: { PATH: process.env.PATH, SWARM_CONFIG: process.env.SWARM_CONFIG, AGENT_NO_SYNC: '1' }, encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  const out = JSON.parse(run.stdout);
+  assert.equal(out.default, 'general');
+  assert.deepEqual(out.roles.general.functions, ['fix', 'auto-merge', 'review', 'resume', 'start']);
 });
 
 test('render: values, blocks and notes', () => {
