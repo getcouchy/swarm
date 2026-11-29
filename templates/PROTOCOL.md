@@ -316,7 +316,7 @@ To pass over a job, run the command in its `pass` field instead of `then`:
 `more` with the job added to `--skip={{KEY}}-12,57`, which answers with the next one
 down and takes your label off the one you passed over. It is passed over for
 this tick only, so keep the list on every `more` that follows (each job's
-commands carry it). Turning auto-merge on or off has no `pass`: it takes a moment.
+commands carry it).{{#if merge.byTicks}} Turning auto-merge on or off has no `pass`: it takes a moment.{{/if}}
 
 With a GitHub token and Linear credentials, one command does the choosing and
 the claiming and prints
@@ -529,20 +529,27 @@ waits on. **Auto-merge is the default.** Every `{{l.pr}}` PR gets auto-merge
 checks pass. Turning it on needs no reason and no ask; leaving it off needs a
 reason from the list below, written on the PR. This section is the owner's
 standing instruction to every agent working here.
+{{#unless merge.byTicks}}
 
-- **Where `{{status}}` is a required check, turn auto-merge on when you open the
-  PR** (when it leaves draft, if it started as one). The `{{status}}` status on
+No agent turns auto-merge on or off. The sweep does, every 10 minutes or so,
+and so does the job that posts `{{status}}`, every 2: by the rules below, on
+every `{{l.pr}}` PR. What they couldn't change is listed on the Agent desk.
+{{/unless}}
+
+- **Where `{{status}}` is a required check, {{#if merge.byTicks}}turn auto-merge on when you open the
+  PR**{{/if}}{{#unless merge.byTicks}}auto-merge goes on when the PR opens**{{/unless}} (when it leaves draft, if it started as one). The `{{status}}` status on
   the PR's head is GitHub's own record of the review: green once the latest
   verdict is `ok`, waiting until then and while `{{l.needsHuman}}` or `{{l.hold}}`
   is on the PR, red on `changes`. It also waits while the newest run of a required
   check that wasn't skipped or cancelled hasn't passed: GitHub takes a later
   skipped run (a label starts one) for a pass. GitHub won't merge without it, so auto-merge
   can go on at once and nobody has to turn it off again. A repository's
-  required checks are in its branch rules; the tick tool reads them for you
-  and offers the `merge` job.
-- **Where it isn't required, `verdict: ok` turns auto-merge on.** The reviewer
+  required checks are in its branch rules; {{#if merge.byTicks}}the tick tool reads them for you
+  and offers the `merge` job.{{/if}}{{#unless merge.byTicks}}the sweep reads them.{{/unless}}
+- **Where it isn't required, `verdict: ok` turns auto-merge on.** {{#if merge.byTicks}}The reviewer
   does it in the same tick; if the reviewer couldn't turn it on, the next agent
-  to tick does (step {{step:auto-merge}}). A `changes` verdict turns it off if it is on.
+  to tick does (step {{step:auto-merge}}).{{/if}}{{#unless merge.byTicks}}It goes on within minutes of the
+  verdict.{{/unless}} A `changes` verdict turns it off if it is on.
 - **The verdict.** Give `ok` when the PR meets its work item's acceptance criteria
   and what remains is small enough to note for a follow-up. Give `changes`
   only for something that must be fixed before it ships, and say exactly what.
@@ -551,7 +558,7 @@ standing instruction to every agent working here.
 
 ### The exceptions
 
-These are all of them. Each has a label, so the next agent's tick leaves the
+These are all of them. Each has a label, so {{#if merge.byTicks}}the next agent's tick{{/if}}{{#unless merge.byTicks}}the sweep{{/unless}} leaves the
 PR alone instead of turning auto-merge back on:
 
 | Reason not to merge yet | Mark it with | Who lifts it |
@@ -566,10 +573,12 @@ PR alone instead of turning auto-merge back on:
 
 `{{l.needsHuman}}` pages the owner; `{{l.hold}}` pages nobody, so use it for a wait
 an agent can end. Where `{{status}}` is required, the label alone holds the
-merge and lifting it releases it. Where it isn't required: with either label on a PR,
+merge and lifting it releases it. {{#if merge.byTicks}}Where it isn't required: with either label on a PR,
 don't turn auto-merge on, and turn it off if you find it on; whoever lifts
 `{{l.hold}}` removes the label and, if the latest verdict is still `ok` and
-nothing else on the list holds the PR, turns auto-merge on in the same step.
+nothing else on the list holds the PR, turns auto-merge on in the same step.{{/if}}{{#unless merge.byTicks}}Where it isn't required, auto-merge
+goes off while either label is on, and back on once it comes off and the latest
+verdict is still `ok`; whoever lifts `{{l.hold}}` only removes the label.{{/unless}}
 
 These are not reasons: the PR is large, it touches a hotspot file, no person
 has looked at it, you have a doubt you can't name, the review left follow-ups.
@@ -578,9 +587,11 @@ Name the doubt as a `changes` verdict or let it merge.
 A PR without `{{l.pr}}` is a person's: never review, fix or merge it. A PR with
 `{{l.reviewOnly}}` is a person's too: review it and do nothing more.
 
+{{#if merge.byTicks}}
 If the provider that runs you won't let you turn on auto-merge without its
 user's own ask, and your prompt hasn't given it, leave your `ok` verdict; the
 next agent's tick does step {{step:auto-merge}}.
+{{/if}}
 
 ## When to call a person
 
@@ -628,7 +639,7 @@ Step {{step:start}} starts only work in focus, in this order:
 
 When nothing in focus can be claimed (all held, blocked, or needing what you
 lack), start nothing. Focus changes nothing in steps {{step:fix}} to {{step:review}}: PRs that need
-work, auto-merge and reviews still come first, in or out of focus. Only the
+work{{#if merge.byTicks}}, auto-merge{{/if}} and reviews still come first, in or out of focus. Only the
 owner plans the sprint, sets priorities, and adds or removes the label.
 
 ## Builder ticks
@@ -643,7 +654,7 @@ except the tick's steps, which for a builder are:
 
 When none of them applies, it stops.
 
-What sets a builder apart is that it reviews nothing, and fixes and merges only
+What sets a builder apart is that it reviews nothing, and fixes{{#if merge.byTicks}} and merges{{/if}} only
 PRs in focus. The other ticks do
 the reviewing, and they review a PR that is in focus (it closes, or is part
 of, a work item in focus) before any other, so the builders' work merges without
@@ -684,8 +695,9 @@ work items with their pull requests (In Progress from Todo, never Backlog, with
 a link while one is open, {{state.qa}} or Done once a pull request that closes them merges, or
 once the last sub-issue of a split item is done), and it keeps the **Agent desk**
 work item in Linear current with whatever is overdue: a ready work item in focus
-no agent has taken, a PR without a review, a failing PR its author left, a PR
-reviewed `ok` with auto-merge still off, a PR held with `{{l.hold}}` for a day, anything
+no agent has taken, a PR without a review, a failing PR its author left, {{#if merge.byTicks}}a PR
+reviewed `ok` with auto-merge still off{{/if}}{{#unless merge.byTicks}}a PR whose
+auto-merge it couldn't turn on or off itself (it keeps auto-merge right: "Merging"){{/unless}}, a PR held with `{{l.hold}}` for a day, anything
 waiting on a person (a work item in {{state.needsHuman}}, a PR labelled `{{l.needsHuman}}`;
 with the work items it holds up, those in focus marked), work waiting in {{state.qa}}, work waiting for a
 pm or architect tick, an agent that stopped ticking. A pm

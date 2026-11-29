@@ -29,10 +29,11 @@ import { finishedParts } from './lib/tick.mjs';
 import { checkRoles, functionsInUse, lockExpected } from './lib/engine.mjs';
 import { snapshot } from './lib/snapshot.mjs';
 import { age, board, lastLabeled } from './lib/work.mjs';
+import { keepAutoMerge, toolsKeepAutoMerge } from './lib/automerge.mjs';
 import {
   AGENT_PREFIX, BLOCKED, DESK, HANDS_OFF, HOLD, REVIEW_ONLY, SWARM_PR, NEEDS_HUMAN, agentOf, canonical, claimWinner, closingIssues, handsOff,
   heartbeatId, isReady, isReviewOnly, isReviewable, isSwarmPull, pullState, lockLapsed, hoursSince, labelNames, linkedPulls, blockGraph, downstream,
-  linkedTo, needsQA, openParents, partOfIssues, providers, refText, whyNotClaimable,
+  linkedTo, needsQA, openParents, partOfIssues, providers, refText, whyNotClaimable, lastVerdict,
 } from './lib/rules.mjs';
 
 // The labels the swarm puts on pull requests. GitHub refuses a label
@@ -221,11 +222,44 @@ export async function sweep(gh, { now = Date.now(), limits, functions = function
     await gh.removeLabel(item.number, BLOCKED);
   }
 
+  // Auto-merge, once no role's function keeps it right: the sweep turns it on
+  // and off itself, by the same rules (automerge.mjs). What it changed goes to
+  // the log and the metrics, not the desk; what GitHub wouldn't let it change
+  // is listed there, as a tick's leaving it was.
+  const merges = [];
+  if (toolsKeepAutoMerge(functions)) {
+    Object.assign(fixedCounts, { auto_merge_on: 0, auto_merge_off: 0 });
+    for (const pr of pulls.filter((p) => isSwarmPull(p) && (!p.draft || p.auto_merge))) {
+      const detail = await b.detail(pr);
+      const kept = await keepAutoMerge(gh, pr, { ...detail, gated });
+      if (!kept) continue;
+      const author = providers(pr)[0] ?? 'nobody on it';
+      const item = { number: pr.number, agent: agentOf(pr) };
+      if (kept.did) {
+        merges.push(`${refText(pr.number)}: auto-merge ${kept.did}: ${kept.why}.`);
+        fixedCounts[`auto_merge_${kept.did}`] += 1;
+      } else if (kept.failed === 'off') {
+        flag('Pull requests set to merge that should not be', `held:${pr.number}`, `${refText(pr.number)} (${author}) has auto-merge on, but ${kept.why}; the sweep couldn't turn it off: ${kept.error}.`, item);
+      } else {
+        const since = lastVerdict(pr, detail.reviews)?.at ?? pr.created_at;
+        if (hoursSince(since, now) > limits.review) {
+          flag('Pull requests not set to merge', `merge:${pr.number}`, `${refText(pr.number)} (${author}) should be set to merge, and the sweep couldn't turn auto-merge on: ${kept.error}.`, { ...item, since });
+        }
+      }
+    }
+  }
+
   // What has waited too long: each function some role runs says for its own
   // work (lib/functions/), in the order the roles name them. The run's own
   // checks (Needs you, Review, heartbeats) follow.
   for (const fn of functions) {
     for (const o of (await fn.overdue?.(view, { now, limits, released })) ?? []) flag(o.section, o.key, o.line, o);
+  }
+  // A PR held with `swarm/hold` for longer than the limit, whoever keeps its auto-merge.
+  for (const pr of pulls.filter((p) => isSwarmPull(p) && !p.draft && labelNames(p).includes(HOLD))) {
+    const since = lastLabeled(await gh.events(pr.number), (n) => n === HOLD) ?? pr.created_at;
+    if (hoursSince(since, now) <= limits.hold) continue;
+    flag('Pull requests held from merging', `hold:${pr.number}`, `${refText(pr.number)} (${providers(pr)[0] ?? 'nobody on it'}) has carried \`${HOLD}\` for ${age(hoursSince(since, now))}.`, { number: pr.number, agent: agentOf(pr), since });
   }
 
   // The state of every PR the agents review, for the metrics, from the reads
@@ -288,7 +322,7 @@ export async function sweep(gh, { now = Date.now(), limits, functions = function
   const pullStates = pulls.filter(isReviewable)
     .map((pr) => ({ number: pr.number, state: states.get(pr.number) ?? (pr.draft ? 'draft' : 'waiting'), agent: agentOf(pr) }));
   const { lines: followed, linked: linkedPairs } = await followPulls(gh, { pulls: pulls.filter((p) => !handsOff(p)), stored: deskState(desk, stateComment), now });
-  return { fixed, overdue, desk, stateComment, pulls: pullStates, issues: issueStates, locks, heartbeats, fixedCounts, labelled, followed, linked: linkedPairs };
+  return { fixed, overdue, desk, stateComment, pulls: pullStates, issues: issueStates, locks, heartbeats, fixedCounts, labelled, followed, linked: linkedPairs, merges };
 }
 
 const LINKED = /<!-- swarm-linked: (.*?) -->/s;
@@ -564,6 +598,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   };
   const result = await sweep(gh, { limits });
   for (const f of result.fixed) console.log(`fixed: ${f}`);
+  for (const m of result.merges) console.log(`auto-merge: ${m}`);
   for (const f of result.followed) console.log(`followed: ${f}`);
   for (const o of result.overdue) console.log(`overdue: ${o.line}`);
   // DESK_COMMENTS=false: the desk's body is still rewritten, but nothing is commented.

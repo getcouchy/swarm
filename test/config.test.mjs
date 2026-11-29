@@ -244,3 +244,19 @@ test('render: the steps, their numbers and the Roles table come from the roles',
   assert.equal(out('{{role-phrases}}'), '"run your tick" (a general tick), "run your builder tick" (PROTOCOL.md, "Builder ticks"; set `AGENT_ROLE=builder`; older prompts say "focus tick") or "run your qa tick" (set `AGENT_ROLE=qa`)');
   assert.throws(() => render('{{roles}}', vars(cfg)), /needs the roles/);
 });
+
+test('render: who keeps auto-merge right follows the roles, and the steps renumber when it leaves them', () => {
+  const roles = structuredClone(DEFAULTS.roles);
+  for (const r of Object.values(roles)) r.functions = r.functions.filter((f) => f !== 'auto-merge');
+  const cfg = resolveConfig({ ...acme, roles });
+  const protocol = renderDocument('PROTOCOL.md', cfg, root);
+  const tick = renderDocument('TICK.md', cfg, root);
+  assert.ok(!/Keep auto-merge right|\{\{/.test(protocol), 'no tick step for it, and nothing left unfilled');
+  assert.match(protocol, /No agent turns auto-merge on or off\. The sweep does/);
+  assert.match(protocol, /\n4\. \*\*Start one new work item in focus\*\*/);
+  assert.match(protocol, /Step 4 starts only work in focus/);
+  assert.match(tick, /leave auto-merge alone/);
+  const ticks = renderDocument('PROTOCOL.md', resolveConfig(acme), root);
+  assert.match(ticks, /\n2\. \*\*Keep auto-merge right\.\*\*/);
+  assert.ok(!/No agent turns auto-merge on or off/.test(ticks));
+});

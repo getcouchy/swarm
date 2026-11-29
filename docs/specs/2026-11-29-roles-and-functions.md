@@ -580,7 +580,11 @@ Each step is a PR of its own. Nothing changes what a tick does until step 6.
    the generated role sections. The rendered documents change in wording only.
 6. **Auto-merge into the sweep.** The sweep and `reviewed.mjs` turn auto-merge
    on and off; `auto-merge` leaves the roles, and with it the `hold` and `merge`
-   jobs. Once the swarm's GitHub App may enable auto-merge.
+   jobs. The roles are the switch: while any role runs `auto-merge` the ticks
+   keep it right as before, and once none does the sweep and `reviewed.mjs` do,
+   and the documents say so. The code is in; the switch, taking `auto-merge`
+   out of the roles in `swarm.config.json` and `config.mjs`, waits until the
+   swarm's GitHub App has Contents write, without which GitHub refuses it.
 7. **agent-runner's role.** `role:` in `ticks.yaml`, `AGENT_ROLE` set from it,
    one prompt, `Kind()`, and the check in `validate`.
 8. **Gate and done** (PROTOCOL.md, "The exceptions"). Verdict markers that

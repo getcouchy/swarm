@@ -51,14 +51,20 @@ belongs to it. Take only work items that belong to one of `<repos>`; for one
 that belongs to another than `<repo>`, clone that repository beside `<repo>`
 (once, with the same care as step 2) before you work in it.
 
-A general tick: fix `{{l.pr}}` PRs that need it, keep auto-merge right,
+A general tick: fix `{{l.pr}}` PRs that need it,{{#if merge.byTicks}} keep auto-merge right,{{/if}}
 review, carry on unfinished drafts, then start one new work item from Todo,
 taking the first step that applies and repeating until the tick ends.
 
+{{#if merge.byTicks}}
 **Standing permission:** turn on auto-merge ({{merge.method}}) for a `{{l.pr}}` PR whose
 latest review verdict is `ok`, or where `{{status}}` is a required check, as
 PROTOCOL.md, "Merging", describes. Never merge by hand or around a failing
 check.
+{{/if}}
+{{#unless merge.byTicks}}
+**Never merge by hand or around a failing check**, and leave auto-merge alone:
+the sweep keeps it right (PROTOCOL.md, "Merging").
+{{/unless}}
 
 ## Ending it
 

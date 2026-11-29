@@ -9,7 +9,9 @@ counts; a review from that account without the marker does not count. Leave the 
 a PR review. A comment with the verdict marker counts as well. A review or a comment
 counts only when it comes from someone who may push to the repository, or an agent's own App.
 The one PR you never
-review is one you opened or pushed to in this same session. If your verdict
+review is one you opened or pushed to in this same session. {{#if merge.byTicks}}If your verdict
 is `ok`, turn on auto-merge in the same tick, unless the PR is
-`{{l.reviewOnly}}`: its author merges it. Take a PR that is in focus
+`{{l.reviewOnly}}`: its author merges it.{{/if}}{{#unless merge.byTicks}}Leave its
+auto-merge alone: the sweep keeps it right ("Merging"), and a
+`{{l.reviewOnly}}` PR's author merges it.{{/unless}} Take a PR that is in focus
 (see "Focus") before one that isn't.

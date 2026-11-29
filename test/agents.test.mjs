@@ -1532,3 +1532,65 @@ test('sweep: each function in use says what of its work is overdue, in the order
   const only = await sweep(gh(), { now: NOW, limits: LIMITS, functions: [FUNCTIONS.review, nudge] });
   assert.deepEqual(only.overdue.map((o) => o.key), ['unapproved:8', 'review:30', 'nudge:30', 'nudge:31', 'human:7']);
 });
+
+test('github: auto-merge goes on and off by GraphQL, and a refusal is thrown with its status', async () => {
+  const sent = [];
+  let answer = { data: { enablePullRequestAutoMerge: { clientMutationId: null } } };
+  const fetchImpl = async (url, opts) => {
+    sent.push({ url, body: JSON.parse(opts.body) });
+    return { ok: true, status: 200, headers: { get: () => null }, json: async () => answer };
+  };
+  const gh = client({ token: 't', repo: 'o/r', fetchImpl });
+  await gh.enableAutoMerge({ node_id: 'PR_1' }, 'squash');
+  assert.equal(sent[0].url, 'https://api.github.com/graphql');
+  assert.match(sent[0].body.query, /enablePullRequestAutoMerge/);
+  assert.deepEqual(sent[0].body.variables, { id: 'PR_1', method: 'SQUASH' });
+  await gh.disableAutoMerge({ node_id: 'PR_1' });
+  assert.match(sent[1].body.query, /disablePullRequestAutoMerge/);
+  answer = { errors: [{ type: 'FORBIDDEN', message: 'Resource not accessible by integration' }] };
+  await assert.rejects(gh.enableAutoMerge({ node_id: 'PR_1' }), (e) => e.status === 403 && /not accessible/.test(e.message));
+});
+
+test('auto-merge moves to the sweep and reviewed.mjs once no role runs it, and stays the ticks\' until then', async () => {
+  const ok = (h) => [{ body: '<!-- agent: grok verdict: ok -->', state: 'COMMENTED', user: { login: 'owner', type: 'User' }, submitted_at: ago(h) }];
+  const board = (over = {}) => {
+    const gh = fake({
+      pulls: [
+        pull(40, ['swarm/pr'], { node_id: 'PR_40', created_at: ago(9) }), // reviewed ok, auto-merge off
+        pull(41, ['swarm/pr', 'swarm/hold'], { node_id: 'PR_41', auto_merge: {} }), // held, yet set to merge
+        pull(42, [], { node_id: 'PR_42' }), // a person's
+      ],
+      reviews: { 40: ok(6), 41: ok(6), 42: ok(6) },
+    });
+    gh.enableAutoMerge = async (pr) => { gh.log.push(`auto-merge on ${pr.node_id}`); if (over.refuse) throw Object.assign(new Error('graphql: Resource not accessible by integration'), { status: 403 }); };
+    gh.disableAutoMerge = async (pr) => { gh.log.push(`auto-merge off ${pr.node_id}`); };
+    return gh;
+  };
+  const noTick = Object.values(FUNCTIONS).filter((f) => f.name !== 'auto-merge');
+
+  // While a role runs it, the sweep only lists, as before.
+  let gh = board();
+  let result = await sweep(gh, { now: NOW, limits: LIMITS });
+  assert.ok(!gh.log.some((l) => l.startsWith('auto-merge')));
+  assert.ok(result.overdue.some((o) => o.key === 'merge:40') && result.overdue.some((o) => o.key === 'held:41'));
+
+  // Once none does, the sweep turns it on and off, says so in the log, and lists nothing it changed.
+  gh = board();
+  result = await sweep(gh, { now: NOW, limits: LIMITS, functions: noTick });
+  assert.deepEqual(gh.log.filter((l) => l.startsWith('auto-merge')), ['auto-merge on PR_40', 'auto-merge off PR_41']);
+  assert.deepEqual(result.merges, ['#40: auto-merge on: merges by squash once its checks pass.', '#41: auto-merge off: `swarm/hold`: its author is holding it.']);
+  assert.deepEqual([result.fixedCounts.auto_merge_on, result.fixedCounts.auto_merge_off], [1, 1]);
+  assert.ok(!result.overdue.some((o) => ['merge', 'held'].includes(o.kind)));
+  assert.equal(result.pulls.find((p) => p.number === 40).state, 'merging', 'its state follows');
+
+  // What GitHub refuses (an App that may not merge) is listed, with why.
+  result = await sweep(board({ refuse: true }), { now: NOW, limits: LIMITS, functions: noTick });
+  assert.match(result.overdue.find((o) => o.key === 'merge:40').line, /couldn't turn auto-merge on: graphql: Resource not accessible by integration/);
+
+  // reviewed.mjs does the same as it posts the status, within its two minutes.
+  gh = board();
+  const pr = (await gh.openPulls())[0];
+  const { line } = await status(gh, pr, { keepMerge: true });
+  assert.match(line, /^#40: success \(Reviewed ok\); auto-merge on$/);
+  assert.deepEqual((await status(board(), pr, {})).line, '#40: success (Reviewed ok)', 'not while a role runs it');
+});
