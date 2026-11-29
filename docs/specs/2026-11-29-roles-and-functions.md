@@ -353,17 +353,21 @@ Two commands are new:
 Every line gets `role`. A line that offers a job also gets `function`. `job`
 keeps today's values, so nothing that reads the lines today breaks.
 
-`queue` and `rank` are recorded for every role, not only `general`: they are
-the candidates of the function that offered the job. A line also gets
-`ready`, how many candidates each of the role's functions could take now
-(`{ "fix": 0, "review": 2, "resume": 0, "start": 5 }`). Like the queue, it is
-worked out only when `TICK_EVENTS_FILE` is set. Thanks to the snapshot it costs
-little.
+`queue` and `rank` keep their meaning, the work items the tick could start,
+because agent-runner's refill reads `queue.size` as the count of ready work.
+They are recorded for every role that runs `start` (the builder too), not only
+`general`. A line also gets `ready`: how many candidates each of the role's
+functions could take now, besides the job offered (`{ "fix": 0, "review": 2,
+"resume": 0, "start": 5 }`). Leaving the job's own item out keeps the count
+the same whether or not a client's memory has seen the claim. Like the queue,
+it is worked out only when `TICK_EVENTS_FILE` is set, and it reads through the
+snapshots the choice used, so it asks the tracker nothing more.
 
 In agent-runner, `tick_jobs_total` and `tick_job_seconds_total` cover every job
-kind a line has named, not a list written in the code. The known kinds still
-start at zero. They gain a `function` label. This fixes pm and architect jobs
-going uncounted.
+kind a line names, not a list written in the code; the known kinds still start
+at zero. Their labels stay as they are, so the dashboards keep working, and a
+new counter, `tick_function_jobs_total`, counts jobs by `function` and `task`.
+This fixes pm and architect jobs going uncounted.
 
 ## The sweep
 

@@ -1118,6 +1118,8 @@ test('every label the sweep creates has a description GitHub will accept', () =>
 });
 
 const NO_QUEUE = { queue: { size: 0, items: [] }, rank: null };
+// What a general tick's functions could take besides the job offered: nothing.
+const READY0 = { fix: 0, 'auto-merge': 0, review: 0, resume: 0, start: 0 };
 /** Run an agent.mjs command on fake clients and read back the one line it wrote to TICK_EVENTS_FILE, less its time. */
 async function tickEvent(clients, cmd, args = []) {
   const file = join(mkdtempSync(join(tmpdir(), 'tick-events-')), 'events.jsonl');
@@ -1137,15 +1139,15 @@ test('TICK_EVENTS_FILE: next writes the job it offered, with its title, and what
   const limited = (gh, left) => Object.assign(gh, { rateLimitRemaining: () => left });
   let { line } = await tickEvent([limited(fake({ issues: [issue(3)] }), 4900), limited(fake({ repo: agent }), 4870), limited(fake({ repo: 'o/r' }), null)], 'next');
   const three = { repo: home, number: 3, type: 'issue', title: 'Issue 3' };
-  assert.deepEqual(line, { v: 1, cmd: 'next', job: 'implement', ...three, claimed: [three], queue: { size: 1, items: [{ key: 3, repo: home, priority: 'none', unblocks: 0 }] }, rank: 1, rateLimitRemaining: 4870 });
+  assert.deepEqual(line, { v: 1, cmd: 'next', role: 'general', job: 'implement', function: 'start', ...three, claimed: [three], queue: { size: 1, items: [{ key: 3, repo: home, priority: 'none', unblocks: 0 }] }, rank: 1, ready: READY0, rateLimitRemaining: 4870 });
 
   // A PR's job is on the PR; a fix takes its lock, a review takes none, and --look takes nothing.
   const red = { sha20: [{ name: 'check', conclusion: 'failure' }] };
   ({ line } = await tickEvent([fake({ pulls: [pull(20, ['swarm/pr'])], checks: red })], 'next'));
   const twenty = { repo: home, number: 20, type: 'pull', title: 'PR 20' };
-  assert.deepEqual(line, { v: 1, cmd: 'next', job: 'fix', ...twenty, claimed: [twenty], ...NO_QUEUE, rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'next', role: 'general', job: 'fix', function: 'fix', ...twenty, claimed: [twenty], ...NO_QUEUE, ready: READY0, rateLimitRemaining: null });
   ({ line } = await tickEvent([fake({ issues: [issue(3)] }), fake({ repo: agent, pulls: [pull(13, ['swarm/pr'])] })], 'next'));
-  assert.deepEqual(line, { v: 1, cmd: 'next', job: 'review', repo: agent, number: 13, type: 'pull', title: 'PR 13', claimed: [], queue: { size: 1, items: [{ key: 3, repo: home, priority: 'none', unblocks: 0 }] }, rank: null, rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'next', role: 'general', job: 'review', function: 'review', repo: agent, number: 13, type: 'pull', title: 'PR 13', claimed: [], queue: { size: 1, items: [{ key: 3, repo: home, priority: 'none', unblocks: 0 }] }, rank: null, ready: { ...READY0, start: 1 }, rateLimitRemaining: null });
   const looked = fake({ issues: [issue(3)] });
   ({ line } = await tickEvent([looked], 'next', ['--look']));
   assert.deepEqual([line.job, line.number, line.claimed, looked.log], ['implement', 3, [], []]);
@@ -1160,7 +1162,7 @@ test('TICK_EVENTS_FILE: next writes the job it offered, with its title, and what
   // Nothing to do: why, and what was passed by in each repository.
   let out;
   ({ out, line } = await tickEvent([fake({ issues: [issue(4, ['couchy-ux/approved', 'swarm/focus', 'swarm/needs/design'])] }), fake({ repo: agent })], 'next'));
-  assert.deepEqual(line, { v: 1, cmd: 'next', job: 'none', claimed: [], why: out.why, skipped: [{ repo: home, issue: 4, why: out.repos[0].skipped[0].why }], ...NO_QUEUE, rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'next', role: 'general', job: 'none', claimed: [], why: out.why, skipped: [{ repo: home, issue: 4, why: out.repos[0].skipped[0].why }], ...NO_QUEUE, ready: READY0, rateLimitRemaining: null });
   assert.match(line.skipped[0].why, /needs design/);
 });
 
@@ -1238,14 +1240,14 @@ test('TICK_EVENTS_FILE: more and finish write what they released, with titles', 
   const mine = () => fake({ issues: [issue(1, ['couchy-ux/approved', 'swarm/agent/codex'])], pulls: [pull(50, ['swarm/pr', 'swarm/agent/codex'])] });
   const released = [{ repo: home, number: 1, type: 'issue', title: 'Issue 1' }, { repo: home, number: 50, type: 'pull', title: 'PR 50' }];
   let { out, line } = await tickEvent([mine()], 'more', [`--started=${new Date().toISOString()}`]);
-  assert.deepEqual(line, { v: 1, cmd: 'more', job: 'review', repo: home, number: 50, type: 'pull', title: 'PR 50', released, ...NO_QUEUE, rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'more', role: 'general', job: 'review', function: 'review', repo: home, number: 50, type: 'pull', title: 'PR 50', released, ...NO_QUEUE, ready: READY0, rateLimitRemaining: null });
   assert.deepEqual(out.released, ['getcouchy/couchy#1', 'getcouchy/couchy#50'], 'what it prints is unchanged');
   ({ line } = await tickEvent([fake({ issues: [issue(3)] })], 'more', [`--started=${new Date(Date.now() - 3_600_000).toISOString()}`]));
-  assert.deepEqual(line, { v: 1, cmd: 'more', job: 'none', released: [], why: '60 minutes into this tick (limit 20)', skipped: [], rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'more', role: 'general', job: 'none', released: [], why: '60 minutes into this tick (limit 20)', skipped: [], rateLimitRemaining: null });
 
   const agent = fake({ repo: 'getcouchy/couchy-agent', issues: [issue(12, ['couchy-ux/approved', 'swarm/agent/codex'])] });
   ({ out, line } = await tickEvent([mine(), agent], 'finish'));
-  assert.deepEqual(line, { v: 1, cmd: 'finish', released: [...released, { repo: 'getcouchy/couchy-agent', number: 12, type: 'issue', title: 'Issue 12' }], rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'finish', role: 'general', released: [...released, { repo: 'getcouchy/couchy-agent', number: 12, type: 'issue', title: 'Issue 12' }], rateLimitRemaining: null });
   assert.deepEqual(out, { finished: true, released: ['getcouchy/couchy#1', 'getcouchy/couchy#50', 'getcouchy/couchy-agent#12'] });
 });
 
@@ -1254,21 +1256,21 @@ test('TICK_EVENTS_FILE: claim and release write the item, typed and titled, and 
   const clients = () => [fake({ issues: [issue(3)] }), fake({ repo: agent, pulls: [pull(13, ['swarm/pr', 'swarm/agent/grok'], { pull_request: {} }), pull(14, ['swarm/pr', 'swarm/agent/codex'], { pull_request: {} })] })];
   let { out, line } = await tickEvent(clients(), 'claim', ['3']);
   const three = { repo: 'getcouchy/couchy', number: 3, type: 'issue', title: 'Issue 3' };
-  assert.deepEqual(line, { v: 1, cmd: 'claim', ...three, claimed: [three], rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'claim', role: 'general', ...three, claimed: [three], rateLimitRemaining: null });
   ({ out, line } = await tickEvent(clients(), 'claim', [`${agent}#13`]));
   assert.equal(out.claimed, false);
-  assert.deepEqual(line, { v: 1, cmd: 'claim', repo: agent, number: 13, type: 'pull', title: 'PR 13', claimed: [], lost: true, rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'claim', role: 'general', repo: agent, number: 13, type: 'pull', title: 'PR 13', claimed: [], lost: true, rateLimitRemaining: null });
 
   const both = clients();
   ({ out, line } = await tickEvent(both, 'release', [`${agent}#14`, 'blocked on #9']));
   const fourteen = { repo: agent, number: 14, type: 'pull', title: 'PR 14' };
-  assert.deepEqual(line, { v: 1, cmd: 'release', ...fourteen, released: [fourteen], rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'release', role: 'general', ...fourteen, released: [fourteen], rateLimitRemaining: null });
   assert.deepEqual(both[1].log, ['remove 14 swarm/agent/codex', 'comment 14']);
 
   // A title GitHub didn't give costs the field, not the line.
   ({ line } = await tickEvent([fake({ issues: [issue(3, undefined, { title: undefined })] })], 'claim', ['3']));
   const bare = { repo: 'getcouchy/couchy', number: 3, type: 'issue' };
-  assert.deepEqual(line, { v: 1, cmd: 'claim', ...bare, claimed: [bare], rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'claim', role: 'general', ...bare, claimed: [bare], rateLimitRemaining: null });
 });
 
 test('TICK_EVENTS_FILE: a pull request names its work item, and a work item its open pull requests', async () => {
@@ -1284,12 +1286,12 @@ test('TICK_EVENTS_FILE: a pull request names its work item, and a work item its 
   const seven = { repo: home, number: 7, type: 'issue', key: 'COUCHYUX-7', title: 'Issue COUCHYUX-7', pulls: [50, 51] };
   const fifty = { repo: home, number: 50, type: 'pull', title: 'PR 50', workItem: 'COUCHYUX-7' };
   let { line } = await tickEvent([gh()], 'finish');
-  assert.deepEqual(line, { v: 1, cmd: 'finish', released: [seven, fifty], rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'finish', role: 'general', released: [seven, fifty], rateLimitRemaining: null });
 
   // The command's own item carries it too; a PR that names no work item by key carries nothing.
   const one = { repo: home, number: 51, type: 'pull', title: 'PR 51', workItem: 'COUCHYUX-7' };
   ({ line } = await tickEvent([gh()], 'claim', ['51']));
-  assert.deepEqual(line, { v: 1, cmd: 'claim', ...one, claimed: [one], rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'claim', role: 'general', ...one, claimed: [one], rateLimitRemaining: null });
   ({ line } = await tickEvent([gh()], 'claim', ['52']));
   assert.deepEqual([line.workItem, line.pulls, line.claimed], [undefined, undefined, [{ repo: home, number: 52, type: 'pull', title: 'PR 52' }]]);
 
@@ -1297,7 +1299,7 @@ test('TICK_EVENTS_FILE: a pull request names its work item, and a work item its 
   const closed = Object.assign(gh(), { openPulls: async () => { throw new Error('403'); } });
   ({ line } = await tickEvent([closed], 'release', ['COUCHYUX-7']));
   const bare = { repo: home, number: 7, type: 'issue', key: 'COUCHYUX-7' };
-  assert.deepEqual(line, { v: 1, cmd: 'release', ...bare, released: [bare], rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'release', role: 'general', ...bare, released: [bare], rateLimitRemaining: null });
 });
 
 test('TICK_EVENTS_FILE unset: nothing is written or asked of GitHub; a failed write is not the command\'s', async () => {
@@ -1331,11 +1333,11 @@ test('needs-human and hold: the comment, then the label, then the line the runne
   assert.deepEqual(home.log, ['comment 3', 'add 3 swarm/needs-human'], 'the label pages with the latest comment, so it comes second');
   assert.equal(comments[3][0].body, 'Keep the old rows or drop them? I would keep them.\n\n<!-- agent: codex -->');
   assert.deepEqual(out, { repo: 'getcouchy/couchy', issue: 3, label: 'swarm/needs-human', commented: true, labelled: true });
-  assert.deepEqual(line, { v: 1, cmd: 'needs-human', repo: 'getcouchy/couchy', number: 3, type: 'issue', title: 'Issue 3', rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'needs-human', role: 'general', repo: 'getcouchy/couchy', number: 3, type: 'issue', title: 'Issue 3', rateLimitRemaining: null });
 
   ({ out, line } = await tickEvent([home, other], 'hold', [`${agent}#13`, 'Waits for #12 to merge.']));
   assert.deepEqual(other.log, ['comment 13', 'add 13 swarm/hold']);
-  assert.deepEqual(line, { v: 1, cmd: 'hold', repo: agent, number: 13, type: 'pull', title: 'PR 13', rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'hold', role: 'general', repo: agent, number: 13, type: 'pull', title: 'PR 13', rateLimitRemaining: null });
 
   // A step that fails stops it there, says how far it got, and writes nothing.
   const broken = (step) => Object.assign(fake({ issues: [issue(3)] }), { [step]: async () => { throw new Error(`${step}: 502`); } });

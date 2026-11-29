@@ -64,10 +64,13 @@ released and the handoffs it made (each with its repository, number, `issue`
 or `pull` and title; a work item also with its `key`, its number being its
 sequence number in Linear, and `pulls`, the open pull requests that close it or
 are part of it; a pull request also with `workItem`, the key its body closes or
-is part of), and the GitHub requests left on the token. A general tick's `next`
-and `more` lines also carry `queue`, the items it could have started (its size
-and the first 20, best first, with priority and how many open items each
-unblocks), and `rank`, where the job offered stood in it; a `more` line has
+is part of), and the GitHub requests left on the token. Every line has the
+tick's `role`, and one that offers a job the `function` that offered it. The
+`next` and `more` lines carry `ready`, how many candidates each of the role's
+functions could take besides the job offered; those of a role that starts work
+items (general, builder) also carry `queue`, the items it could have started
+(its size and the first 20, best first, with priority and how many open items
+each unblocks), and `rank`, where the job offered stood in it; a `more` line has
 `passed`, what the agent passed over this tick; every line has,
 when it is known, `swarm`, the commit of these tools, and, once Linear has said,
 `trackerComplexityRemaining`, what is left of its complexity budget. Every command

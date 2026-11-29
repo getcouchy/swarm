@@ -599,14 +599,18 @@ test('events: a work item carries its title from what the tracker read, a PR its
   const twelve = { repo: 'getcouchy/couchy', number: 12, type: 'issue', key: 'COU-12', title: 'Item 12' };
   const thirteen = { repo: 'getcouchy/couchy', number: 13, type: 'issue', key: 'COU-13', title: 'Item 13' };
   const pr = { repo: 'getcouchy/couchy', number: 57, type: 'pull', title: 'Fix login' };
-  assert.deepEqual(await line('claim', ['COU-12']), { cmd: 'claim', ...twelve, claimed: [twelve] });
-  assert.deepEqual(await line('release', ['COU-12']), { cmd: 'release', ...twelve, released: [twelve] });
-  assert.deepEqual(await line('finish', []), { cmd: 'finish', released: [thirteen, pr] });
+  assert.deepEqual(await line('claim', ['COU-12']), { cmd: 'claim', role: 'general', ...twelve, claimed: [twelve] });
+  assert.deepEqual(await line('release', ['COU-12']), { cmd: 'release', role: 'general', ...twelve, released: [twelve] });
+  assert.deepEqual(await line('finish', []), { cmd: 'finish', role: 'general', released: [thirteen, pr] });
   pulls.length = 0;
   fake.issues.splice(1);
   fake.issues[0].labelIds = [];
   fake.issues[0].stateId = 's-todo';
-  assert.deepEqual(await line('next', []), { cmd: 'next', job: 'implement', ...twelve, claimed: [twelve] });
+  // What it chose from is read through the snapshot the choice read: still no Linear call.
+  const { queue, rank, ready, ...next } = await line('next', []);
+  assert.deepEqual(next, { cmd: 'next', role: 'general', job: 'implement', function: 'start', ...twelve, claimed: [twelve] });
+  assert.deepEqual([queue.size, queue.items[0].key, rank], [1, 'COU-12', 1]);
+  assert.deepEqual(ready, { fix: 0, 'auto-merge': 0, review: 0, resume: 0, start: 0 });
 });
 
 test('descriptions are Markdown as Linear stores them: blockers read straight from them', () => {

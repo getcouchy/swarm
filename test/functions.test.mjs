@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { checkRoles, nextAcross, nextIn, roleFunctions, tickTimes } from '../lib/engine.mjs';
 import { config, loadConfig } from '../lib/config.mjs';
 import { snapshot } from '../lib/snapshot.mjs';
+import { run } from '../lib/commands.mjs';
 import { STAGES } from '../lib/workitems.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -164,4 +165,12 @@ test('across repositories: each function before the next, then weight, then the 
   // Equal weight: the earlier repository.
   job = await nextAcross([home(), repo({ name: 'o/r', pulls: [pull(21, ['swarm/pr'], { body: 'Closes #8' })], reviews: ok })], { me: 'codex', doClaim: false });
   assert.deepEqual([job.repo, job.job], ['getcouchy/couchy', 'merge']);
+});
+
+test("a line names the role and the function, and what each of the role's functions could take besides", async () => {
+  const { out, event } = await run('next', ['--look'], { clients: [board()], me: 'codex', can: new Set(), role: 'pm', ceiling: 45, minutes: 20, entry: 'agent.mjs' });
+  assert.deepEqual([out.job, out.function, out.issue], ['task-breakdown', 'breakdown', 6], 'the agent reads it too');
+  const line = await event();
+  assert.deepEqual([line.role, line.job, line.function, line.number, line.ready], ['pm', 'task-breakdown', 'breakdown', 6, { breakdown: 0 }]);
+  assert.equal('queue' in line, false, 'a role that starts no work item has no queue of them');
 });
