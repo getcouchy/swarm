@@ -14,6 +14,7 @@ import { claim, firstJob, focusOf, mayContinue, next, nextAcross, queueOf, relea
 import { run, UsageError, writeEvent } from '../lib/commands.mjs';
 import { report, reportAll, status } from '../reviewed.mjs';
 import { likelyWork, sync, toolsCommit, toolsStale } from '../lib/preflight.mjs';
+import { snapshot } from '../lib/snapshot.mjs';
 
 const NOW = Date.parse('2026-11-10T12:00:00Z');
 const ago = (h) => new Date(NOW - h * 3_600_000).toISOString();
@@ -1453,11 +1454,36 @@ test('TICK_EVENTS_FILE: next says where its offer ranked, and caps the queue at 
 });
 
 test('TICK_EVENTS_FILE: a queue that cannot be read costs its fields, not the line', async () => {
-  let reads = 0;
-  const gh = fake({ issues: [issue(3)] });
-  gh.openPulls = async () => { if (++reads > 1) throw new Error('GitHub is down'); return []; };
-  const { line } = await tickEvent([gh], 'next');
-  assert.deepEqual([line.job, line.number, 'queue' in line, 'rank' in line], ['implement', 3, false, false]);
+  // The queue reads through the same snapshot as the choice, so only what the
+  // queue alone reads can fail it: what waits on an item the agent passed over.
+  const gh = fake({ issues: [issue(3), issue(4)] });
+  const blocking = gh.blocking;
+  gh.blocking = async (i) => { if (i.number === 3) throw new Error('GitHub is down'); return blocking(i); };
+  const { line } = await tickEvent([gh], 'more', [`--started=${new Date().toISOString()}`, '--skip=3']);
+  assert.deepEqual([line.job, line.number, 'queue' in line, 'rank' in line], ['implement', 4, false, false]);
+});
+
+test('a snapshot reads each thing once per command, and a fresh one reads again', async () => {
+  const calls = [];
+  const gh = fake({ issues: [issue(3), issue(4)], pulls: [pull(20, ['swarm/pr'], { body: 'Closes #9' })] });
+  for (const name of ['openPulls', 'openIssues', 'checks', 'reviews', 'commit', 'requiredChecks', 'blockers']) {
+    const read = gh[name];
+    gh[name] = async (...args) => { calls.push(name); return read(...args); };
+  }
+  const view = snapshot(gh);
+  assert.equal(snapshot(view), view, 'a snapshot of a snapshot is the same one');
+  await next(view, { me: 'codex', doClaim: false });
+  await queueOf([view], { me: 'codex' });
+  const count = (name) => calls.filter((c) => c === name).length;
+  assert.deepEqual(['openPulls', 'checks', 'reviews', 'commit', 'requiredChecks'].map(count), [1, 1, 1, 1, 1]);
+  assert.equal(count('openIssues'), 2, 'all of them, and those labelled swarm/focus');
+  assert.equal(count('blockers'), 2, 'one per candidate');
+  await view.fresh().openPulls();
+  assert.equal(count('openPulls'), 2);
+  // Writes and the read a claim is decided on go to the client.
+  await view.addLabel(3, 'swarm/agent/codex');
+  assert.deepEqual(gh.log, ['add 3 swarm/agent/codex']);
+  assert.equal(providers(await view.issue(3))[0], 'codex');
 });
 
 test("TICK_EVENTS_FILE: a line carries the tools' commit when it is known", async () => {
