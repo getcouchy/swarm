@@ -1,0 +1,151 @@
+// node --test
+// The contract every function (lib/functions/) is held to, and what the engine
+// does with a role's functions, whatever they are.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { FUNCTIONS, assertFunction } from '../lib/functions/index.mjs';
+import { ROLE_TABLE, nextAcross, nextIn, roleFunctions } from '../lib/engine.mjs';
+import { snapshot } from '../lib/snapshot.mjs';
+import { STAGES } from '../lib/workitems.mjs';
+
+const ago = (h) => new Date(Date.now() - h * 3_600_000).toISOString();
+const L = (...names) => names.map((name) => ({ name }));
+const issue = (number, labels = ['swarm/focus'], extra = {}) => ({ number, title: `Issue ${number}`, state: 'open', stage: 'unstarted', labels: L(...labels), created_at: ago(100), updated_at: ago(100), ...extra });
+const pull = (number, labels, extra = {}) => ({ number, title: `PR ${number}`, labels: L(...labels), draft: false, body: '', head: { sha: `sha${number}`, ref: `b${number}` }, user: { login: 'owner' }, created_at: ago(1), ...extra });
+const verdict = (v) => ({ body: `<!-- agent: grok verdict: ${v} -->`, state: 'COMMENTED', user: { login: 'owner', type: 'User' }, submitted_at: ago(0.5), trusted: true });
+
+/** A repository that answers reads and refuses every write, unless `writes` lets it. */
+function repo({ name = 'getcouchy/couchy', issues = [], pulls = [], reviews = {}, checks = {}, writes = false } = {}) {
+  const log = [];
+  const find = (n) => [...issues, ...pulls].find((i) => i.number === n);
+  const write = (what) => async (n, label) => {
+    if (!writes) throw new Error(`${what} ${n}: a function wrote`);
+    log.push(`${what} ${n} ${label ?? ''}`.trim());
+    const i = find(n);
+    if (what === 'add' && !i.labels.some((l) => l.name === label)) i.labels.push({ name: label });
+    if (what === 'remove') i.labels = i.labels.filter((l) => l.name !== label);
+  };
+  return {
+    log,
+    repo: name,
+    openPulls: async () => pulls,
+    openIssues: async (labels = []) => issues.filter((i) => i.state === 'open' && labels.every((l) => i.labels.some((x) => x.name === l))),
+    subIssues: async () => [],
+    requiredChecks: async () => [],
+    checks: async (sha) => checks[sha] ?? [],
+    reviews: async (n) => reviews[n] ?? [],
+    commit: async () => ({ commit: { committer: { date: ago(1) } } }),
+    blockers: async () => [],
+    blocking: async () => [],
+    comments: async () => [],
+    issue: async (n) => structuredClone(find(n)),
+    addLabel: write('add'),
+    removeLabel: write('remove'),
+    setStage: write('stage'),
+    comment: write('comment'),
+    editComment: write('edit'),
+  };
+}
+
+// Something for every function to find.
+const board = (extra) => repo({
+  issues: [issue(1), issue(2), issue(3), issue(5, ['swarm/focus', 'swarm/needs/design']),
+    issue(6, ['swarm/task-breakdown'], { stage: 'backlog' }), issue(7, ['swarm/tech-design'], { stage: 'backlog' })],
+  pulls: [
+    pull(20, ['swarm/pr'], { body: 'Closes #9' }),
+    pull(21, ['swarm/pr'], { body: 'Closes #8' }),
+    pull(22, ['swarm/pr'], { body: 'Closes #2' }),
+    pull(23, ['swarm/pr'], { body: 'Part of #3', draft: true }),
+  ],
+  checks: { sha20: [{ name: 'check', conclusion: 'failure' }] },
+  reviews: { 21: [verdict('ok')] },
+  ...extra,
+});
+const ctx = (over = {}) => ({ me: 'codex', can: new Set(), wrote: new Set(), skip: new Set(), scope: 'all', ...over });
+
+test('every function keeps the contract: it reads, offers what it found, and writes nothing', async () => {
+  for (const fn of Object.values(FUNCTIONS)) {
+    assertFunction(fn);
+    if (fn.holds) assert.ok(fn.holds.every((s) => STAGES.includes(s)), fn.name);
+    const view = snapshot(board());
+    const candidates = await fn.candidates(view, ctx());
+    assert.ok(candidates.some((c) => c.why === null), `${fn.name} finds its work on the board`);
+    const firstSkipped = candidates.findIndex((c) => c.why !== null);
+    if (firstSkipped >= 0) assert.ok(candidates.slice(firstSkipped).every((c) => c.why !== null), `${fn.name}: what can be taken comes first`);
+    for (const c of candidates) {
+      assert.ok(typeof c.ref === 'number' || typeof c.ref === 'string', `${fn.name}: a ref`);
+      assert.ok(c.why === null || (typeof c.why === 'string' && c.why), `${fn.name}: why is null or says`);
+      if (c.why !== null) continue;
+      if (fn.locks && !c.mine) assert.equal(c.lock, c.ref, `${fn.name}: a locking function names what to lock`);
+      const job = await fn.offer(c, view, ctx());
+      assert.ok(fn.jobs.includes(job.job), `${fn.name} hands out ${job.job}`);
+      if (fn.locks) assert.ok(job.lock != null, `${fn.name}: its job carries its lock`);
+    }
+  }
+});
+
+test('the contract refuses a function that would break the engine', () => {
+  const good = { name: 'ping', jobs: ['ping'], on: 'pull', locks: false, passable: true, candidates: async () => [], offer: async () => ({}) };
+  assert.equal(assertFunction(good), good);
+  assert.throws(() => assertFunction({ ...good, name: 'Ping' }), /a name of lower-case/);
+  assert.throws(() => assertFunction({ ...good, on: 'issue' }), /on: 'pull' or 'item'/);
+  assert.throws(() => assertFunction({ ...good, locks: 'yes' }), /locks: true or false/);
+  assert.throws(() => assertFunction({ ...good, holds: ['todo'] }), /holds: stages/);
+  assert.throws(() => assertFunction({ ...good, offer: undefined }), /offer\(\)/);
+});
+
+test('every role names functions that exist, each once', () => {
+  for (const [role, { functions }] of Object.entries(ROLE_TABLE)) {
+    assert.equal(new Set(functions).size, functions.length, role);
+    assert.ok(roleFunctions(role).functions.every(Boolean), `${role}: ${functions.join(', ')}`);
+  }
+  assert.throws(() => roleFunctions('architekt'), /no such role: architekt/);
+});
+
+test('a role runs its functions in order, and a builder only what is in focus', async () => {
+  const roleJobs = async (role, over) => (await nextIn(board(over), { me: 'codex', role, doClaim: false })).job;
+  assert.equal(await roleJobs('general'), 'fix');
+  assert.equal(await roleJobs('pm'), 'task-breakdown');
+  assert.equal((await nextIn(board(), { me: 'codex', role: 'architect', doClaim: false })).kind, 'tech-design');
+  // PR 20 closes #9, which isn't in focus: a builder leaves it, and its merge, to the others.
+  assert.equal(await roleJobs('builder'), 'implement');
+  assert.equal((await nextIn(board(), { me: 'codex', role: 'builder', doClaim: false })).pull, 23);
+});
+
+test('a new function and role need nothing of the engine', async () => {
+  const ping = assertFunction({
+    name: 'ping', jobs: ['ping'], on: 'pull', locks: true, passable: true,
+    candidates: async (view) => (await view.openPulls()).map((p) => ({ ref: p.number, why: p.draft ? 'a draft' : null, focus: null, lock: p.number })),
+    offer: async (c) => ({ job: 'ping', pull: c.ref, lock: c.ref }),
+    idle: () => 'nothing to ping',
+  });
+  FUNCTIONS.ping = ping;
+  ROLE_TABLE.pinger = { functions: ['ping'] };
+  try {
+    const gh = repo({ pulls: [pull(30, ['swarm/pr'], { draft: true }), pull(31, ['swarm/pr'])], writes: true });
+    const job = await nextIn(gh, { me: 'codex', role: 'pinger' });
+    assert.deepEqual([job.job, job.pull, job.claimed], ['ping', 31, true]);
+    assert.deepEqual(gh.log, ['add 31 swarm/agent/codex']);
+    const none = await nextIn(repo({ pulls: [pull(30, ['swarm/pr'], { draft: true })] }), { me: 'codex', role: 'pinger' });
+    assert.deepEqual(none, { job: 'none', why: 'nothing to ping', skipped: [{ issue: 30, why: 'a draft' }] });
+  } finally {
+    delete FUNCTIONS.ping;
+    delete ROLE_TABLE.pinger;
+  }
+});
+
+test('across repositories: each function before the next, then weight, then the earlier repository', async () => {
+  const ok = { 21: [verdict('ok')] };
+  // The home repository has a PR to merge; the other one a PR to take auto-merge off.
+  const home = () => repo({ pulls: [pull(21, ['swarm/pr'], { body: 'Closes #8' })], reviews: ok });
+  const other = () => repo({ name: 'getcouchy/couchy-agent', pulls: [pull(21, ['swarm/pr', 'swarm/hold'], { body: 'Closes #8', auto_merge: {} })], reviews: ok });
+  let job = await nextAcross([home(), other()], { me: 'codex', doClaim: false });
+  assert.deepEqual([job.repo, job.job], ['getcouchy/couchy-agent', 'hold'], 'taking auto-merge off weighs more');
+  // A fix anywhere comes before either.
+  const red = repo({ name: 'o/r', pulls: [pull(5, ['swarm/pr'])], checks: { sha5: [{ name: 'check', conclusion: 'failure' }] } });
+  job = await nextAcross([home(), other(), red], { me: 'codex', doClaim: false });
+  assert.deepEqual([job.repo, job.job], ['o/r', 'fix']);
+  // Equal weight: the earlier repository.
+  job = await nextAcross([home(), repo({ name: 'o/r', pulls: [pull(21, ['swarm/pr'], { body: 'Closes #8' })], reviews: ok })], { me: 'codex', doClaim: false });
+  assert.deepEqual([job.repo, job.job], ['getcouchy/couchy', 'merge']);
+});

@@ -306,18 +306,25 @@ next(role, clients, ctx):
   heartbeat, if role.heartbeat
   for each function of role.functions, in order:
     for each repository: candidates = fn.candidates(snapshot(repo), ctx)
-      drop what --skip names; with scope focus, drop those with focus null;
-      with --item, keep only that ref
-    takeable = each repository's first candidate with why === null
-    while takeable is not empty:
+      (ctx carries --skip, --wrote and the role's scope; the function applies them)
+    of each repository's first candidate with why === null:
       pick the highest weight, then the earlier repository (the home one first)
-      job = fn.offer(candidate)
-      if fn.locks and not candidate.mine and claiming:
-        claim(); if lost: mark it taken, move to that repository's next, at most three losses
-      fn.claimed?.(job)
-      return job, with `then`, `pass` (only if fn.passable) and `minutesToCeiling`
-  return none, with every function's skipped candidates and why
+    if fn.locks and not candidate.mine and claiming:
+      claim(candidate.lock); if lost: read every repository again, three times at most
+    return fn.offer(candidate), with `repo`
+  return none: per repository, the last function's idle() and every candidate's why
 ```
+
+The command around it adds `then`, `pass` (only if the function is
+`passable`) and `minutesToCeiling`, as today. In one repository (`next(gh)`, as
+the tests call it), a lost claim moves on to the next candidate instead, as
+it does today.
+
+Each function applies `--skip` and the scope itself, rather than the engine
+dropping candidates after the fact. That keeps two things as they are today. A
+builder never reads the checks and reviews of a PR out of focus. And each
+function decides whether something passed over is listed (`start` says "you
+passed over it") or left out silently (`fix`).
 
 This keeps today's order exactly. Each function comes before the next one
 whatever the repository. Within a function, a repository's own order decides
