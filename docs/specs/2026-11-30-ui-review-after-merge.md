@@ -360,7 +360,22 @@ Each step is a pull request of its own.
 4. **Pre-prod takes it** (getcouchy/couchy). `preprod-tag.sh`, once the queue
    is under a day old, so the 55 items waiting today don't pin pre-prod to
    last week.
-5. **Failed work comes first** (this repository). `start`'s order.
+5. **Failed work comes first** (this repository). `start`'s order. Built,
+   with these choices:
+   - **An item is back from QA** when it carries the `fail` label, or the
+     sweep holds a record for it (step 3) and it is in Todo or In Progress
+     again. So the owner's own send-back counts, and telling costs one read
+     of the desk's comments for each repository in a command, not a read of
+     every ready item's links. A desk that can't be read leaves the label to
+     say.
+   - **It is taken in focus or not**, by every role that runs `start`, since
+     `start` takes nothing else outside focus. Among several, the usual
+     order decides: priority, what waits on it, age.
+   - **Across repositories** one that came back anywhere comes before new
+     work in the home repository.
+   - **The queue a line records** counts them, first, so agent-runner's
+     refill starts runs for them; and the desk's "Waiting for an agent"
+     lists one that nobody has taken.
 
 ## Decisions
 

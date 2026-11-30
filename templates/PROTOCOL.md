@@ -641,7 +641,17 @@ Step {{step:start}} starts only work in focus, in this order:
 3. **Age**: equal on both, the oldest. A part is as old as the item it is part
    of, so finishing comes before starting.
 
-When nothing in focus can be claimed (all held, blocked, or needing what you
+{{#if role.ui}}
+**A work item that came back from {{state.qa}} comes before all of these**, whether or
+not it is in focus, and for a builder too. It is one a ui-review failed (it
+carries the `fail` label of the `{{ui.verdicts}}` group), or one whose pull
+request merged and which is in Todo or In Progress again, whoever sent it
+back. What it shipped is on `{{base}}` and failed there, and it holds the
+verified commit ("UI ticks") until its fix is walked. Among several, the
+order above decides.
+
+{{/if}}
+When nothing in focus{{#if role.ui}} or back from {{state.qa}}{{/if}} can be claimed (all held, blocked, or needing what you
 lack), start nothing. Focus changes nothing in {{step-range:fix:review}}: PRs that need
 work{{#if merge.byTicks}}, auto-merge{{/if}} and reviews still come first, in or out of focus. Only the
 owner plans the sprint, sets priorities, and adds or removes the label.
