@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { METRICS, push, pushRun, registry } from '../lib/metrics.ts';
-import type { Untyped } from '../lib/untyped.ts';
+import type { Untyped } from './untyped.ts';
 
 test('docs/metrics.md lists exactly the defined metrics', () => {
   const doc = readFileSync(new URL('../docs/metrics.md', import.meta.url), 'utf8');

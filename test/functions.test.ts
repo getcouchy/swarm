@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FUNCTIONS as REGISTRY, assertFunction, functionCommands as commandsOf } from '../lib/functions/index.ts';
 import { ITEM_COMMANDS } from '../lib/breakdown.ts';
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -13,9 +13,11 @@ import { fileURLToPath } from 'node:url';
 import { checkRoles, functionsInUse, nextAcross as nextAcrossOf, nextIn as nextInOf, roleFunctions, tickTimes } from '../lib/engine.ts';
 import { config, loadConfig } from '../lib/config.ts';
 import { snapshot } from '../lib/snapshot.ts';
-import { USAGE, run } from '../lib/commands.ts';
+import { USAGE, run as runOf } from '../lib/commands.ts';
 import { STAGES } from '../lib/workitems.ts';
-import type { Untyped } from '../lib/untyped.ts';
+import type { Untyped } from './untyped.ts';
+// The tests hand run() fakes and partial contexts, and read whatever it prints, so it is loose here.
+const run = runOf as (...args: Untyped[]) => Promise<Untyped>;
 // The tests hand the engine fakes and read whichever job comes back, so its entry points are loose here.
 const nextIn = nextInOf as (...args: Untyped[]) => Promise<Untyped>;
 const nextAcross = nextAcrossOf as (...args: Untyped[]) => Promise<Untyped>;
@@ -108,6 +110,26 @@ test('every function keeps the contract: it reads, offers what it found, and wri
     const late = await fn.overdue?.(view, { now: Date.now() + 1000 * 3_600_000, limits: { ready: 4, review: 4, uiReview: 12, fix: 2, hold: 24 }, released: new Set() }) ?? [];
     for (const o of late) assert.ok(o.section && o.line && /^[a-z-]+:/.test(o.key), `${fn.name}: ${JSON.stringify(o)}`);
   }
+});
+
+// `satisfies` checks a candidate's offer() against its job type only for the fields that type lists: an
+// offer whose return type is inferred compiles with a misspelt field (`reviewOnyl: true`). So each offer
+// says the job it returns, or calls a function of the same file that does (docs/specs/2026-11-30-typescript.md,
+// "Functions"). A test, not a lint rule: npm test needs nothing installed.
+test('every offer names the job type it returns, so a misspelt field fails to compile', () => {
+  const dir = fileURLToPath(new URL('../lib/functions/', import.meta.url));
+  let offers = 0;
+  for (const file of readdirSync(dir).filter((f) => f.endsWith('.ts'))) {
+    const src = readFileSync(join(dir, file), 'utf8');
+    for (const m of src.matchAll(/\boffer: (?:async )?\(\)(: Promise<\w+>)? => (\w+)?/g)) {
+      offers += 1;
+      if (m[1]) continue;
+      const callee = m[2];
+      const typed = callee && new RegExp(String.raw`(?:function ${callee}|const ${callee} = async )\([^)]*\): Promise<\w+>`).test(src);
+      assert.ok(typed, `${file}: "${m[0]}…" returns a job of no named type: write offer: async (): Promise<TheOffer> => …`);
+    }
+  }
+  assert.ok(offers >= 8, `found only ${offers} offers: the pattern no longer matches how they are written`);
 });
 
 test('the contract refuses a function that would break the engine', () => {

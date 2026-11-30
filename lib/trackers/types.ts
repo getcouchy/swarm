@@ -3,7 +3,12 @@
 // is the one adapter, lib/linear.ts until step 6 moves it under trackers/.
 
 import type { Key, RepoName } from '../refs.ts';
-/** Where a work item is. `qa` is its own stage whatever the tracker calls it: its PR has merged. */
+/**
+ * Where a work item is. `qa` is its own stage whatever the tracker files it under: its PR has
+ * merged, so no agent takes it, and it blocks nothing. `needs-human` is too: it waits on a person
+ * (an agent's needs-human), so no agent takes it until the owner moves it on; it is open, and blocks
+ * what waits on it.
+ */
 export const STAGES = ['backlog', 'unstarted', 'started', 'needs-human', 'qa', 'completed', 'cancelled'] as const;
 export const PRIORITIES = ['urgent', 'high', 'medium', 'low', 'none'] as const;
 export type Stage = (typeof STAGES)[number];
@@ -16,22 +21,24 @@ export interface WorkItem {
   id: string;                  // the tracker's own id
   title: string;
   body: string;                // the description, as Markdown
-  labels: { name: string; retired?: true }[];
+  labels: { name: string; retired?: true }[];   // `retired`: the tracker no longer gives this label to an item
   stage: Stage;
-  state: 'open' | 'closed';
+  state: 'open' | 'closed';     // closed in `completed`, `cancelled` and `qa` (but a technical design in `qa` is open)
   priority: Priority;
   repo: string;                // owner/name
   aliases: (string | number)[]; // what PRs and descriptions may still call it (moved.json): old keys, and an old GitHub issue's number
-  parent: string | null;       // the tracker's ids
-  project: string | null;
-  cycle: string | null;
+  parent: string | null;       // the parent item's `id`
+  project: string | null;      // the tracker's id for the project (the epic) it is in
+  cycle: string | null;        // the tracker's id for the cycle it is in, current or not
   sprint: boolean;             // in the team's current cycle
   created_at: string;
   updated_at: string;
   html_url: string;
 }
 
+/** `body` is Markdown; the protocol's `<!-- … -->` markers survive in it. */
 export interface Comment { id: string; body: string; created_at: string; updated_at: string }
+/** An item on the other end of a relation. */
 export interface Related { key: string; open: boolean }
 export interface LabelEvent { event: 'labeled' | 'unlabeled'; label: { name: string }; created_at: string }
 
@@ -47,31 +54,31 @@ export interface NewItem {
 
 /** One tracker's API. providerContract (test/linear.test.ts) holds every adapter to it. */
 export interface WorkItemProvider {
-  readonly name: string;
-  readonly repo: string;
-  readonly dryRun: boolean;
-  owns(key: string): boolean;
-  all(): Promise<WorkItem[]>;
+  readonly name: string;                            // `linear`
+  readonly repo: string;                            // the repository this client serves
+  readonly dryRun: boolean;                         // writes are logged, not made
+  owns(key: string): boolean;                       // whether a key is one of this tracker's
+  all(): Promise<WorkItem[]>;                       // every open-or-closed item it holds for any repository, read once
   get(key: Key): Promise<WorkItem | null>;          // never cached: claims are decided on it
-  seen(key: Key): WorkItem | null;
-  addLabel(key: Key, name: string): Promise<void>;  // throws LabelGroupTaken
-  removeLabel(key: Key, name: string): Promise<void>;
-  setStage(key: Key, stage: Stage): Promise<Stage>;
-  comments(key: Key): Promise<Comment[]>;
+  seen(key: Key): WorkItem | null;                  // as this client last had it, without asking
+  addLabel(key: Key, name: string): Promise<void>;  // no-op when present; throws LabelGroupTaken for a group that takes one
+  removeLabel(key: Key, name: string): Promise<void>;   // no-op when absent
+  setStage(key: Key, stage: Stage): Promise<Stage>;     // where it is now: `completed` for `qa` without a Review state
+  comments(key: Key): Promise<Comment[]>;               // oldest first
   comment(key: Key, md: string): Promise<Comment | null>;
   ownsComment(id: string): boolean;
   editComment(id: string, md: string): Promise<void>;
   labelEvents(key: Key): Promise<LabelEvent[]>;
   relations(key: Key): Promise<{ blockedBy: Related[]; blocking: Related[] }>;
   relate(key: Key, kind: 'blocked_by' | 'blocking' | 'relates_to', keys: Key[]): Promise<void>;
-  addLink(key: Key, url: string, title: string): Promise<boolean>;
-  links(key: Key): Promise<{ url: string; title: string }[]>;
-  create(item: NewItem): Promise<WorkItem | null>;   // always in Backlog
+  addLink(key: Key, url: string, title: string): Promise<boolean>;   // false when already linked
+  links(key: Key): Promise<{ url: string; title: string }[]>;        // what is linked to it (its PRs), uploads aside
+  create(item: NewItem): Promise<WorkItem | null>;   // always in Backlog; `project` and `cycle` are ids as a WorkItem carries them
   update(key: Key, change: { title?: string; body?: string }): Promise<void>;
-  attachments(key: Key): Promise<{ id: string; name: string; type: string; size: number | null }[]>;
+  attachments(key: Key): Promise<{ id: string; name: string; type: string; size: number | null }[]>;   // uploaded files only
   attach(key: Key, file: { name: string; type: string; bytes: Uint8Array }): Promise<{ id: string; name: string } | null>;
   attachmentUrl(key: Key, id: string): Promise<string | null>;   // null when the item has no such attachment
-  download(url: string): Promise<{ type: string; bytes: Buffer }>;
+  download(url: string): Promise<{ type: string; bytes: Buffer }>;   // with this client's credentials, for the tracker's own URLs
   webUrl(key: Key): string;
   rateLimitRemaining(): number | null;
   complexityRemaining?(): number | null;

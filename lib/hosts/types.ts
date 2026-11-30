@@ -20,6 +20,7 @@ export interface PullRequest {
   created_at: string;
   merged_at: string | null;
   merge_commit_sha?: string | null;
+  state: 'open' | 'closed';
   html_url: string;
 }
 
@@ -63,6 +64,9 @@ export interface CommitStatus {
   target_url?: string;
 }
 
+/** A status as the host lists it: who posted it, too. */
+export interface PostedStatus extends CommitStatus { creator?: { login: string } | null }
+
 /** A comment on an issue or pull request, as the host has it. */
 export interface HostComment { id: number; body: string; user: { login: string } | null; created_at: string }
 
@@ -90,7 +94,7 @@ export interface CodeHost {
   /** How `head` stands to `base`. A commit the host doesn't know is a 404. */
   compare(base: string, head: string): Promise<{ status: 'ahead' | 'behind' | 'identical' | 'diverged'; ahead_by: number; behind_by: number }>;
   contains(head: string, base: string): Promise<boolean>;
-  statuses(sha: string): Promise<CommitStatus[]>;
+  statuses(sha: string): Promise<PostedStatus[]>;
   setStatus(sha: string, status: CommitStatus): Promise<unknown>;
   requiredChecks(branch?: string): Promise<string[]>;
   enableAutoMerge(pr: PullRequest, method?: MergeMethod): Promise<unknown>;   // by number once the adapter keeps ids (step 6)

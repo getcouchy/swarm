@@ -21,7 +21,7 @@ import { isEntry } from './lib/entry.ts';
 export async function main(argv: string[], { self }: { self: URL } = { self: new URL(import.meta.url) }) {
   const [flag, name] = argv;
   if (flag === '--print') {
-    if (!DOCUMENTS.includes(name)) {
+    if (!name || !DOCUMENTS.includes(name)) {
       console.error(`render.mjs --print <${DOCUMENTS.join(' | ')}>`);
       process.exit(2);
     }

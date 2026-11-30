@@ -20,7 +20,7 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
   try {
     md = readFileSync(path, 'utf8');
   } catch (e) {
-    console.error(`${path}: ${e.message}`);
+    console.error(`${path}: ${(e as Error).message}`);
     process.exit(2);
   }
   const report = reportDesign(path, md);

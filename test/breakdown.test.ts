@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { BreakdownUsage, breakdownCommand, titled } from '../lib/breakdown.ts';
-import type { Untyped } from '../lib/untyped.ts';
+import type { Untyped } from './untyped.ts';
 
 const DESIGN = readFileSync(new URL('fixtures/design.md', import.meta.url), 'utf8');
 

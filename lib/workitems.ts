@@ -22,75 +22,7 @@ type AnyRef = number | string;
 import { isKey } from './refs.ts';
 import { STAGES } from './trackers/types.ts';
 
-/**
- * @typedef {'backlog' | 'unstarted' | 'started' | 'needs-human' | 'qa' | 'completed' | 'cancelled'} Stage
- *   Where a work item is. `qa` is its own stage whatever the tracker files it
- *   under: its PR has merged, so no agent takes it, and it blocks nothing.
- *   `needs-human` is too: it waits on a person (an agent's needs-human), so no
- *   agent takes it until the owner moves it on; it is open, and blocks what
- *   waits on it.
- *
- * @typedef {'urgent' | 'high' | 'medium' | 'low' | 'none'} Priority
- *
- * @typedef {object} WorkItem A work item, shaped like the GitHub issue the rules read.
- * @property {string} number    its key, as for `key`: that is how a ref tells a work item from a PR number
- * @property {string} key       `ABC-12`
- * @property {string} id        the tracker's own id
- * @property {string} title
- * @property {string} body      the description, as Markdown
- * @property {{ name: string, retired?: boolean }[]} labels   `retired`: the tracker no longer gives this label to an item
- * @property {Stage} stage
- * @property {'open' | 'closed'} state   closed in `completed`, `cancelled` and `qa` (but a technical design in `qa` is open)
- * @property {Priority} priority
- * @property {string} repo      the repository it belongs to (`owner/name`)
- * @property {(string | number)[]} aliases  what PRs and descriptions may still call it (moved.json)
- * @property {string | null} parent  the parent item's `id`
- * @property {string | null} project  the tracker's id for the project (the epic) it is in
- * @property {string | null} cycle    the tracker's id for the cycle it is in, current or not
- * @property {boolean} sprint   whether it is in the team's current cycle
- * @property {string} created_at
- * @property {string} updated_at
- * @property {string} html_url
- *
- * @typedef {object} Comment
- * @property {string} id
- * @property {string} body      Markdown; the protocol's `<!-- … -->` markers survive in it
- * @property {string} created_at
- * @property {string} updated_at
- *
- * @typedef {object} Related   An item on the other end of a relation.
- * @property {string} key
- * @property {boolean} open
- *
- * @typedef {object} WorkItemProvider
- * @property {string} name        `linear`
- * @property {string} repo        the repository this client serves
- * @property {boolean} dryRun     writes are logged, not made
- * @property {(key: string) => boolean} owns   whether a key is one of this tracker's
- * @property {() => Promise<WorkItem[]>} all   every open-or-closed item the tracker holds for any repository, read once
- * @property {(key: string) => Promise<WorkItem | null>} get   the item as the tracker has it now, never cached: claims are decided on it
- * @property {(key: string) => WorkItem | null} seen   the item as this client last had it, without asking
- * @property {(key: string, name: string) => Promise<void>} addLabel      no-op when present; throws LabelGroupTaken when a group that takes one label already has another
- * @property {(key: string, name: string) => Promise<void>} removeLabel   no-op when absent
- * @property {(key: string, stage: Stage) => Promise<Stage>} setStage     returns where it is now (`completed` for `qa` without a Review state)
- * @property {(key: string) => Promise<Comment[]>} comments   oldest first
- * @property {(key: string, md: string) => Promise<Comment | null>} comment
- * @property {(id: string) => boolean} ownsComment
- * @property {(id: string, md: string) => Promise<void>} editComment
- * @property {(key: string) => Promise<{ event: 'labeled' | 'unlabeled', label: { name: string }, created_at: string }[]>} labelEvents
- * @property {(key: string) => Promise<{ blockedBy: Related[], blocking: Related[] }>} relations
- * @property {(key: string, kind: 'blocked_by' | 'blocking' | 'relates_to', keys: string[]) => Promise<void>} relate
- * @property {(key: string, url: string, title: string) => Promise<boolean>} addLink   false when already linked
- * @property {(key: string) => Promise<{ url: string, title: string }[]>} links   what is linked to it (its PRs), uploads aside
- * @property {(item: { title: string, body: string, labels?: string[], parent?: string | null, priority?: Priority | null, project?: string | null, cycle?: string | null }) => Promise<WorkItem | null>} create   always in Backlog; `project` and `cycle` are ids as a WorkItem carries them
- * @property {(key: string, change: { title?: string, body?: string }) => Promise<void>} update
- * @property {(key: string) => Promise<{ id: string, name: string, type: string, size: number | null }[]>} attachments   uploaded files only
- * @property {(key: string, file: { name: string, type: string, bytes: Uint8Array }) => Promise<{ id: string, name: string } | null>} attach
- * @property {(key: string, id: string) => Promise<string>} attachmentUrl
- * @property {(url: string) => Promise<{ type: string, bytes: Buffer }>} download   with this client's credentials for the tracker's own URLs
- * @property {(key: string) => string} webUrl
- * @property {() => number | null} rateLimitRemaining
- */
+// A work item, its comments and the provider's interface are types in trackers/types.ts.
 
 /** Every method and field a provider has; providerContract checks each. */
 export const PROVIDER_METHODS: readonly (keyof WorkItemProvider)[] = [
@@ -286,6 +218,9 @@ export function workItems(provider: WorkItemProvider, { map = moved() }: { map?:
  */
 /** What the protocol decides over a tracker's items, for one repository (workItems()). */
 export type WorkItems = ReturnType<typeof workItems>;
+
+/** The join tracker() makes: a Client, and the host's own label and issue methods besides (the sweep's). */
+export type Tracker = ReturnType<typeof tracker>;
 
 export function tracker(gh: CodeHost, provider: WorkItemProvider, { map = moved() }: { map?: MovedMap } = {}) {
   const items = workItems(provider, { map });

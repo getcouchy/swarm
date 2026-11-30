@@ -60,7 +60,7 @@ export interface Client extends ClientReads {
   removeLabel(ref: Ref, name: string): Promise<unknown>;
   comment(ref: Ref, body: string): Promise<unknown>;
   editComment(id: string | number, body: string): Promise<unknown>;
-  setStage?(key: Key, stage: Stage): Promise<Stage>;
+  setStage(key: Key, stage: Stage): Promise<Stage>;
   createReview(n: number, body: string): Promise<unknown>;
   setStatus(sha: string, status: CommitStatus): Promise<unknown>;
   enableAutoMerge(pr: PullRequest, method?: MergeMethod): Promise<unknown>;   // by number from step 6, when the adapter keeps ids

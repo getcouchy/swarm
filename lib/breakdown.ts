@@ -55,7 +55,7 @@ export const SUBMIT = inputs({
   design: { kind: 'file', hint: 'tech-design.md' },
 });
 
-export const ITEM_COMMANDS = ['show', 'images', 'describe', 'create', 'blocked-by', 'labels', 'attach', 'submit'];
+export const ITEM_COMMANDS: (keyof typeof USAGES)[] = ['show', 'images', 'describe', 'create', 'blocked-by', 'labels', 'attach', 'submit'];
 
 export const BREAKDOWN_COMMANDS = Object.keys(USAGES);
 export const BREAKDOWN_USAGE = Object.values(USAGES).join(' | ');
@@ -355,9 +355,9 @@ export async function breakdownCommand(
     if (requestKind(design) !== 'tech-design') throw new BreakdownUsage(`${designKey} is not a technical design (no ${TECH_DESIGN}): pass the one ${key} was filed from.`);
     await client.comment(designKey, `A pm tick could not file this design's entries as written (${key}):\n\n${text}\n\nPush the fix in a pull request that edits the design. When it merges, ${key} goes back to Todo for a pm tick.\n\n<!-- agent: ${me} -->`);
     // Todo is where an architect tick takes it from (ARCHITECT.md, "When the work item comes back").
-    await client.setStage!(designKey, 'unstarted');
+    await client.setStage(designKey, 'unstarted');
     await client.comment(key, `Sent back to the architect on ${designKey}:\n\n${text}\n\nThis item waits in In Progress, where no pm tick takes it; the merge of the fixed design moves it back to Todo.\n\n<!-- agent: ${me} -->`);
-    const stage = await client.setStage!(key, 'started');
+    const stage = await client.setStage(key, 'started');
     await client.removeLabel(key, AGENT_PREFIX + me);
     return { key, returnedTo: designKey, stage, released: [key] };
   }
@@ -375,7 +375,7 @@ export async function breakdownCommand(
       if (others.length || !split.length) throw new BreakdownUsage(`${split.length ? `${others.join(', ')}: not a sub-issue of ${key}` : '--split needs the keys of its sub-issues'} (agent.mjs create ${key} <file.md> --sub makes one).`);
       await client.comment(key, `${text}\n\nSplit into ${split.join(', ')}.\n\n<!-- agent: ${me} -->`);
       // All of them at once, after the last is made: until then one in Backlog keeps the item from counting as finished.
-      for (const p of parts as WorkItem[]) if (p.stage === 'backlog') await client.setStage!(p.key, 'unstarted'); // each a sub-issue, checked above
+      for (const p of parts as WorkItem[]) if (p.stage === 'backlog') await client.setStage(p.key, 'unstarted'); // each a sub-issue, checked above
       await client.removeLabel(key, AGENT_PREFIX + me);
       return { key, submitted: true, split, released: [key], then: `Claim the part you build now, e.g. agent.mjs claim ${split[0]}; its PR says "Closes <its key> (part of ${key})".` };
     }
@@ -388,7 +388,7 @@ export async function breakdownCommand(
       checkDesignFile(opt(args, 'design'), readFile);
       await client.comment(key, `${text}\n\n<!-- agent: ${me} -->`);
       // It keeps its label: Review is what stops another architect tick taking it, until Linear closes it with the design's PR.
-      const stage = item.state === 'closed' ? item.stage : await client.setStage!(key, 'qa');
+      const stage = item.state === 'closed' ? item.stage : await client.setStage(key, 'qa');
       await client.removeLabel(key, AGENT_PREFIX + me);
       return { key, submitted: true, stage, released: [key] };
     }
@@ -413,13 +413,13 @@ export async function breakdownCommand(
     await client.comment(key, `${text}\n\n${filed.length ? `Filed: ${slices.join(', ')}.` : `Closed: ${slices.join(', ')} replace it.`}${moved}\n\n<!-- agent: ${me} -->`);
     if (filed.length) {
       // It keeps its label, so it is Done before the lock comes off: no other tick files them again.
-      await client.setStage!(key, 'completed');
+      await client.setStage(key, 'completed');
       await client.removeLabel(key, AGENT_PREFIX + me);
       return { key, submitted: true, closed: true, filed, waiting, waitOn: last, released: [key] };
     }
     await request();
     await client.removeLabel(key, AGENT_PREFIX + me);
-    await client.setStage!(key, 'cancelled');
+    await client.setStage(key, 'cancelled');
     return { key, submitted: true, closed: true, replacedBy: slices, waiting, waitOn: last, released: [key] };
   }
   throw new BreakdownUsage(`Unknown command ${cmd}.`);

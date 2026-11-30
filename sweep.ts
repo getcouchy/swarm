@@ -34,15 +34,42 @@ import {
   heartbeatId, isReady, isReviewOnly, isReviewable, isSwarmPull, pullState, lockLapsed, hoursSince, labelNames, linkedPulls, blockGraph, downstream,
   linkedTo, needsQA, openParents, partOfIssues, providers, refText, uiVerdict, uiVerdictLabels, whyNotClaimable, lastVerdict,
 } from './lib/rules.ts';
-import type { Untyped } from './lib/untyped.ts';
-import type { Ref } from './lib/refs.ts';
+import type { LabelLike } from './lib/rules.ts';
+import type { Key, Ref } from './lib/refs.ts';
+import type { Tracker } from './lib/workitems.ts';
+import type { Comment, WorkItem } from './lib/trackers/types.ts';
+import type { PullRequest } from './lib/hosts/types.ts';
+import type { DeskLine, Limits, SwarmFunction } from './lib/functions/types.ts';
+import type { Registry } from './lib/metrics.ts';
+import type { Merge, Verified, Waiting } from './lib/verified.ts';
 import { isEntry } from './lib/entry.ts';
+
+/** A line of the desk, with what the metrics read of it: its key's prefix, the item, who it is with, and when its wait began. */
+export interface Overdue extends Pick<DeskLine, 'section' | 'key' | 'line'> { kind: string; number: Ref | null; agent: string | null; since: string | null }
+/**
+ * What the sweep runs over: a tracker's join, or a code host's alone, whose desk is an issue there and
+ * which has no work items to find (`findIssue`, the sign of a tracker, then missing).
+ */
+export type SweepGh = Omit<Tracker, 'findIssue'> & Partial<Pick<Tracker, 'findIssue'>>;
+/** A lock still on after this run. */
+export interface Lock { number: Ref; agent: string; type: 'issue' | 'pull'; since: string | null }
+/** What carries swarm/needs-human (a work item: the Needs Human state) and swarm/hold this run. */
+export interface Labelled { needsHuman: { number: Ref; type: 'issue' | 'pull'; agent: string }[]; hold: { number: number; agent: string }[] }
+/** The totals behind swarm_needs_human_total and swarm_hold_total, and which items carried each label at the last run. */
+export interface Counters { needsHuman: Record<string, number>; hold: Record<string, number>; labelled: { needsHuman: Ref[]; hold: Ref[] } }
+export type SweepResult = Awaited<ReturnType<typeof sweep>>;
+
+const nameOf = (l: LabelLike) => (typeof l === 'string' ? l : l.name);
+/** Take a label off an item as this run read it, so what runs after sees it gone. */
+const dropLabel = (item: { labels: LabelLike[] }, name: string) => {
+  item.labels = item.labels.filter((l) => canonical(nameOf(l)) !== name);
+};
 
 // The labels the swarm puts on pull requests. GitHub refuses a label
 // description over 100 characters, and a refused label fails the sweep, so
 // the tests hold these to that. Work items' labels are made in the tracker as they
 // are first used.
-export const LABELS = [
+export const LABELS: [string, string, string][] = [
   [`${AGENT_PREFIX}claude`, '5319e7', 'A Claude agent is working on this right now. A lock, not ownership; see PROTOCOL.md.'],
   [`${AGENT_PREFIX}codex`, '5319e7', 'A Codex agent is working on this right now. A lock, not ownership; see PROTOCOL.md.'],
   [`${AGENT_PREFIX}grok`, '5319e7', 'A Grok agent is working on this right now. A lock, not ownership; see PROTOCOL.md.'],
@@ -61,9 +88,9 @@ export const LABELS = [
  * straggler an agent added from memory or an old checkout: each open item is
  * moved across. Returns the lines to report.
  */
-export async function migrateLabels(gh) {
+export async function migrateLabels(gh: Pick<Tracker, 'labels' | 'renameLabel' | 'labelled' | 'addLabel' | 'removeLabel'>): Promise<string[]> {
   const names = (await gh.labels()).map((l) => l.name);
-  const moved = [];
+  const moved: string[] = [];
   for (const old of names.filter((n) => canonical(n) !== n)) {
     const now = canonical(old);
     if (!names.includes(now)) {
@@ -87,18 +114,18 @@ export async function migrateLabels(gh) {
  * updated in place. The PR label stays: GitHub has no states. A tracker
  * without the state keeps the label, and says so. Returns the lines to report.
  */
-export async function moveHandedOff(gh, issues) {
-  const lines = [];
+export async function moveHandedOff(gh: Pick<Tracker, 'setStage' | 'removeLabel'>, issues: WorkItem[]): Promise<string[]> {
+  const lines: string[] = [];
   for (const item of issues.filter((i) => labelNames(i).includes(NEEDS_HUMAN))) {
     if (item.stage !== 'needs-human') {
       try {
         item.stage = await gh.setStage(item.number, 'needs-human');
       } catch (e) {
-        return [...lines, `${refText(item.number)} and the rest keep \`${NEEDS_HUMAN}\`: ${e.message}.`];
+        return [...lines, `${refText(item.number)} and the rest keep \`${NEEDS_HUMAN}\`: ${(e as Error).message}.`];
       }
     }
     await gh.removeLabel(item.number, NEEDS_HUMAN);
-    item.labels = item.labels.filter((l) => canonical(l.name ?? l) !== NEEDS_HUMAN);
+    dropLabel(item, NEEDS_HUMAN);
     lines.push(`${refText(item.number)}: \`${NEEDS_HUMAN}\` is now the Needs Human state.`);
   }
   return lines;
@@ -116,7 +143,7 @@ const REMEMBER_HOURS = 24;
  * Linear's labels were regrouped) the open work item titled "Agent desk",
  * which gets the label back, so no second desk is made.
  */
-export async function findDesk(gh, issues) {
+export async function findDesk(gh: Pick<SweepGh, 'findIssue' | 'addLabel'>, issues: WorkItem[]): Promise<WorkItem | null> {
   const labelled = issues.find((i) => labelNames(i).includes(DESK));
   if (labelled || !gh.findIssue) return labelled ?? null;
   const titled = issues.find((i) => i.title.trim().toLowerCase() === 'agent desk');
@@ -140,17 +167,20 @@ export async function findDesk(gh, issues) {
  *   fixedCounts  { lock_lapsed, lock_doubled }
  *   labelled     { needsHuman: [{ number, type, agent }], hold: [{ number, agent }] }
  */
-export async function sweep(gh, { now = Date.now(), limits, functions = functionsInUse(), keepMerge = toolsKeepAutoMerge() }) {
-  const fixed = [];
-  const overdue = [];
-  const flag = (section, key, line, { number = null, agent = '', since = null }: Untyped = {}) =>
-    overdue.push({ section, key, line, kind: key.split(':')[0], number, agent, since });
-  const typeOf = (item) => (item.pull_request || item.head ? 'pull' : 'issue');
-  let locks = [];
-  const fixedCounts: Untyped = { lock_lapsed: 0, lock_doubled: 0 };
-  const states = new Map(); // PR number -> its state, where a loop below worked it out
+export async function sweep(
+  gh: SweepGh,
+  { now = Date.now(), limits, functions = functionsInUse(), keepMerge = toolsKeepAutoMerge() }: { now?: number; limits: Limits; functions?: SwarmFunction[]; keepMerge?: boolean },
+) {
+  const fixed: string[] = [];
+  const overdue: Overdue[] = [];
+  const flag = (section: string, key: string, line: string, { number = null, agent = '', since = null }: { number?: Ref | null; agent?: string | null; since?: string | null } = {}) =>
+    overdue.push({ section, key, line, kind: key.split(':')[0]!, number, agent, since });
+  const typeOf = (item: WorkItem | PullRequest): 'pull' | 'issue' => (('pull_request' in item && item.pull_request) || ('head' in item && item.head) ? 'pull' : 'issue');
+  let locks: Lock[] = [];
+  const fixedCounts: Record<string, number> = { lock_lapsed: 0, lock_doubled: 0 };
+  const states = new Map<number, string>(); // PR number -> its state, where a loop below worked it out
 
-  const [issues, pulls, inReview] = await Promise.all([gh.openIssues(), gh.openPulls(), gh.inQA?.() ?? []]);
+  const [issues, pulls, inReview] = await Promise.all([gh.openIssues(), gh.openPulls(), gh.inQA?.() ?? ([] as WorkItem[])]);
   // The functions read through a snapshot of these same lists, which the run
   // changes in place as it frees locks and labels PRs: they see what it did.
   const view = snapshot(gh, { openIssues: issues, openPulls: pulls, inQA: inReview });
@@ -171,7 +201,7 @@ export async function sweep(gh, { now = Date.now(), limits, functions = function
 
   // Locks that outlived any tick: the agent crashed, ran dry or forgot. The
   // label comes off, on an issue or a PR, and the work is anyone's again.
-  for (const item of [...lockable, ...pulls].filter((i) => providers(i).length)) {
+  for (const item of [...lockable, ...pulls].filter((i) => providers(i).length) as (WorkItem | PullRequest)[]) {
     const events = await gh.events(item.number);
     for (const holder of providers(item)) {
       // The item's history doesn't always say when: a tracker can fold what happens in an item's first
@@ -182,11 +212,11 @@ export async function sweep(gh, { now = Date.now(), limits, functions = function
         locks.push({ number: item.number, agent: holder, type: typeOf(item), since: lockedAt });
         continue;
       }
-      fixedCounts.lock_lapsed += 1;
+      fixedCounts.lock_lapsed! += 1;
       await gh.removeLabel(item.number, AGENT_PREFIX + holder);
       fixed.push(`${refText(item.number)}: ${holder}'s lock had been on for over ${limits.claim} minutes; removed.`);
-      item.labels = item.labels.filter((l) => canonical(l.name ?? l) !== AGENT_PREFIX + holder);
-      if (!item.pull_request && !item.head) released.add(item.number);
+      dropLabel(item, AGENT_PREFIX + holder);
+      if (typeOf(item) === 'issue') released.add(item.number);
     }
   }
   // A lock on a closed pull request: it merged under its agent, whose run then died before taking it off.
@@ -202,7 +232,7 @@ export async function sweep(gh, { now = Date.now(), limits, functions = function
     for (const loser of held.filter((p) => p !== claimWinner(issue))) {
       await gh.removeLabel(issue.number, AGENT_PREFIX + loser);
       fixed.push(`${refText(issue.number)}: ${held.join(' and ')} both held it; ${claimWinner(issue)} keeps it.`);
-      fixedCounts.lock_doubled += 1;
+      fixedCounts.lock_doubled! += 1;
       locks = locks.filter((l) => !(l.number === issue.number && l.agent === loser));
     }
     const holder = claimWinner(issue);
@@ -230,7 +260,7 @@ export async function sweep(gh, { now = Date.now(), limits, functions = function
   // on and off itself, by the same rules (automerge.ts). What it changed goes to
   // the log and the metrics, not the desk; what GitHub wouldn't let it change
   // is listed there, as a tick's leaving it was.
-  const merges = [];
+  const merges: string[] = [];
   if (keepMerge) {
     Object.assign(fixedCounts, { auto_merge_on: 0, auto_merge_off: 0 });
     for (const pr of pulls.filter((p) => isSwarmPull(p) && (!p.draft || p.auto_merge))) {
@@ -241,7 +271,7 @@ export async function sweep(gh, { now = Date.now(), limits, functions = function
       const item = { number: pr.number, agent: agentOf(pr) };
       if (kept.did) {
         merges.push(`${refText(pr.number)}: auto-merge ${kept.did}: ${kept.why}.`);
-        fixedCounts[`auto_merge_${kept.did}`] += 1;
+        fixedCounts[`auto_merge_${kept.did}`]! += 1; // each set to 0 above
       } else if (kept.failed === 'off') {
         flag('Pull requests set to merge that should not be', `held:${pr.number}`, `${refText(pr.number)} (${author}) has auto-merge on, but ${kept.why}; the sweep couldn't turn it off: ${kept.error}.`, item);
       } else {
@@ -280,14 +310,14 @@ export async function sweep(gh, { now = Date.now(), limits, functions = function
 
   // Anything an agent handed to a person, with the work it holds up: a PR
   // labelled swarm/needs-human, a work item in Needs Human.
-  const labelled = { needsHuman: [], hold: [] };
+  const labelled: Labelled = { needsHuman: [], hold: [] };
   const blocks = blockGraph(issues);
-  const handedOff = (i) => (typeOf(i) === 'issue' && gh.findIssue ? i.stage === 'needs-human' : labelNames(i).includes(NEEDS_HUMAN));
-  for (const item of [...issues, ...pulls].filter(handedOff)) {
-    const since = item.stage === 'needs-human' ? item.updated_at ?? item.created_at
+  const handedOff = (i: WorkItem | PullRequest) => (typeOf(i) === 'issue' && gh.findIssue ? 'stage' in i && i.stage === 'needs-human' : labelNames(i).includes(NEEDS_HUMAN));
+  for (const item of [...issues, ...pulls].filter(handedOff) as (WorkItem | PullRequest)[]) {
+    const since = 'stage' in item && item.stage === 'needs-human' ? item.updated_at ?? item.created_at
       : lastLabeled(await gh.events(item.number), (n) => n === NEEDS_HUMAN) ?? item.created_at;
-    const inFocus = (n) => Boolean(focused.of(issues.find((i) => i.number === n) ?? { number: n }));
-    const held = typeOf(item) === 'issue' ? holdsUp(blocks, item, (await gh.blocking?.(item)) ?? [], inFocus) : '';
+    const inFocus = (n: Ref) => Boolean(focused.of(issues.find((i) => i.number === n) ?? { number: n }));
+    const held = 'stage' in item ? holdsUp(blocks, item, (await gh.blocking?.(item)) ?? [], inFocus) : '';
     flag('Needs you', `human:${item.number}`, `${refText(item.number)} ${item.title}${held}`, { number: item.number, agent: agentOf(item), since });
     labelled.needsHuman.push({ number: item.number, type: typeOf(item), agent: agentOf(item) });
   }
@@ -303,18 +333,19 @@ export async function sweep(gh, { now = Date.now(), limits, functions = function
 
   // Agents that stopped ticking.
   const desk = await findDesk(gh, issues);
-  const heartbeats = [];
-  let stateComment = null;
+  const heartbeats: { agent: string; at: string }[] = [];
+  let stateComment: Comment | null = null;
   if (desk) {
-    for (const c of await gh.comments(desk.number)) {
+    // The desk is a work item, so its comments are the tracker's.
+    for (const c of (await gh.comments(desk.number)) as Comment[]) {
       const id = heartbeatId(c);
       if (id) heartbeats.push({ agent: id, at: c.updated_at });
       if (STATE.test(c.body ?? '')) stateComment = c;
     }
   }
   // An agent can have left more than one heartbeat comment; its newest is when it last ticked, and it gets one line.
-  const newest = new Map();
-  for (const h of heartbeats) if (!newest.has(h.agent) || Date.parse(h.at) > Date.parse(newest.get(h.agent))) newest.set(h.agent, h.at);
+  const newest = new Map<string, string>();
+  for (const h of heartbeats) if (!newest.has(h.agent) || Date.parse(h.at) > Date.parse(newest.get(h.agent)!)) newest.set(h.agent, h.at);
   for (const [id, at] of newest) {
     if (hoursSince(at, now) > limits.heartbeat) {
       flag('Agents not ticking', `quiet:${id}`, `\`${id}\` last ticked ${age(hoursSince(at, now))} ago. Check its scheduled task, or delete its comment below if it is retired.`, { agent: id, since: at });
@@ -322,8 +353,8 @@ export async function sweep(gh, { now = Date.now(), limits, functions = function
   }
 
   // A ready work item is locked or free to take. Blockers aren't asked about here: that would cost a request per item.
-  const issueStates = issues.filter(isReady).flatMap((i) => {
-    if (providers(i).length) return [{ number: i.number, state: 'locked', agent: claimWinner(i) }];
+  const issueStates = issues.filter(isReady).flatMap((i): { number: Ref; state: 'locked' | 'claimable'; agent: string }[] => {
+    if (providers(i).length) return [{ number: i.number, state: 'locked', agent: claimWinner(i)! }]; // held, so it has a winner
     return whyNotClaimable(i, ctx) ? [] : [{ number: i.number, state: 'claimable', agent: '' }];
   });
   const pullStates = pulls.filter(isReviewable)
@@ -332,7 +363,9 @@ export async function sweep(gh, { now = Date.now(), limits, functions = function
   const { lines: followed, linked: linkedPairs, merged } = await followPulls(gh, { pulls: pulls.filter((p) => !handsOff(p)), stored, now });
   // The verified commit, where some role's function walks merged work: without one, nothing ever gives a verdict.
   const walked = functions.some((f) => f.holds?.includes('qa'));
-  const { waiting, verified, lines: verifiedLines } = walked && gh.findIssue ? await trackVerified(gh, { stored, merges: merged, now }) : { waiting: {}, verified: null, lines: [] };
+  const { waiting, verified, lines: verifiedLines } = walked && gh.findIssue
+    ? await trackVerified(gh, { stored, merges: merged, now })
+    : { waiting: {} as Record<Key, Waiting>, verified: null as Verified | null, lines: [] as string[] };
   return { fixed, overdue, desk, stateComment, pulls: pullStates, issues: issueStates, locks, heartbeats, fixedCounts, labelled, followed, linked: linkedPairs, merges, waiting, verified, verifiedLines };
 }
 
@@ -348,7 +381,7 @@ const LINKED = /<!-- swarm-linked: (.*?) -->/s;
  * whose "Blocked by" line or tracker relation names it, those in focus marked,
  * and a count of what waits further down. '' when nothing does.
  */
-export function holdsUp(blocks, item, blocking, inFocus) {
+export function holdsUp(blocks: Map<Ref, Set<Ref>>, item: Pick<WorkItem, 'number'>, blocking: Ref[], inFocus: (n: Ref) => boolean): string {
   const direct = [...new Set([...(blocks.get(item.number) ?? []), ...blocking])];
   if (!direct.length) return '';
   const further = downstream(blocks, item.number, blocking).size - direct.length;
@@ -356,14 +389,14 @@ export function holdsUp(blocks, item, blocking, inFocus) {
   return `. Holds up ${named}${further > 0 ? `, and ${further} more further down` : ''}.`;
 }
 
-const deskState = (desk, stateComment) => [desk?.body ?? '', stateComment?.body ?? ''].join('\n');
-const isMarker = (line) => /^<!-- (agent-desk-state|swarm-[a-z]+): /.test(line);
+const deskState = (desk: { body?: string | null } | null | undefined, stateComment: { body?: string | null } | null | undefined) => [desk?.body ?? '', stateComment?.body ?? ''].join('\n');
+const isMarker = (line: string) => /^<!-- (agent-desk-state|swarm-[a-z]+): /.test(line);
 
 /** The `item<pr` pairs already linked in the tracker, kept in the desk so each link is added once. */
-export function readLinked(body) {
+export function readLinked(body: string | null | undefined): string[] {
   try {
-    const list = JSON.parse(LINKED.exec(body ?? '')[1]);
-    return Array.isArray(list) ? list.filter((x) => typeof x === 'string') : [];
+    const list: unknown = JSON.parse(LINKED.exec(body ?? '')![1]!);
+    return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : [];
   } catch {
     return [];
   }
@@ -385,13 +418,18 @@ export function readLinked(body) {
  * the pairs recorded so far, and `merged`: the merges it followed into Review
  * this run, [{ key, pull, sha, at }], for the verified commit (verified.ts).
  */
-export async function followPulls(gh, { pulls, stored = '', now = Date.now() }) {
+export async function followPulls(
+  gh: SweepGh,
+  { pulls, stored = '', now = Date.now() }: { pulls: PullRequest[]; stored?: string; now?: number },
+): Promise<{ lines: string[]; linked: string[]; merged: Merge[] }> {
   if (!gh.findIssue) return { lines: [], linked: [], merged: [] };
+  const find = gh.findIssue;
   const seen = new Set(readLinked(stored));
-  const lines = [];
-  const merged = [];
-  const intoReview = (item, pr) => merged.push({ key: item.number, pull: pr.number, sha: pr.merge_commit_sha ?? null, at: pr.merged_at });
-  const link = async (item, pr) => {
+  const lines: string[] = [];
+  const merged: Merge[] = [];
+  // Only a merged PR goes into Review.
+  const intoReview = (item: WorkItem, pr: PullRequest) => merged.push({ key: item.number, pull: pr.number, sha: pr.merge_commit_sha ?? null, at: pr.merged_at! });
+  const link = async (item: WorkItem, pr: PullRequest) => {
     const pair = `${item.number}<${pr.number}`;
     if (seen.has(pair)) return;
     await gh.addLink(item.number, pr.html_url, `PR #${pr.number}: ${pr.title}`);
@@ -399,7 +437,7 @@ export async function followPulls(gh, { pulls, stored = '', now = Date.now() }) 
   };
   for (const pr of pulls) {
     for (const ref of new Set([...closingIssues(pr.body), ...partOfIssues(pr.body)])) {
-      const item = await gh.findIssue(ref);
+      const item = await find(ref);
       if (!item || item.state !== 'open') continue;
       if (item.stage === 'unstarted') {
         await gh.setStage(item.number, 'started');
@@ -411,9 +449,10 @@ export async function followPulls(gh, { pulls, stored = '', now = Date.now() }) 
   for (const pr of await gh.closedPulls()) {
     if (!pr.merged_at || hoursSince(pr.merged_at, now) > 48) continue;
     for (const ref of closingIssues(pr.body)) {
-      const item = await gh.findIssue(ref);
-      const moved = item && `${item.number}>${pr.number}`;
-      if (!item || seen.has(moved)) continue;
+      const item = await find(ref);
+      if (!item) continue;
+      const moved = `${item.number}>${pr.number}`;
+      if (seen.has(moved)) continue;
       if (item.state !== 'open') {
         // In Review already: the tracker's own link to GitHub, or a person, moved it before this run saw the merge.
         if (item.stage !== 'qa') continue;
@@ -443,11 +482,11 @@ export async function followPulls(gh, { pulls, stored = '', now = Date.now() }) 
  * item waits for a walk again. `item` is updated in place. Returns the lines
  * to log.
  */
-async function unwalk(gh, item, why) {
-  const lines = [];
+async function unwalk(gh: Pick<Tracker, 'removeLabel'>, item: WorkItem, why: string): Promise<string[]> {
+  const lines: string[] = [];
   for (const name of uiVerdictLabels(item)) {
     await gh.removeLabel(item.number, name);
-    item.labels = item.labels.filter((l) => canonical(l.name ?? l) !== name);
+    dropLabel(item, name);
     lines.push(`${item.number}: \`${name}\` taken off: ${why} since that verdict.`);
   }
   return lines;
@@ -461,8 +500,8 @@ async function unwalk(gh, item, why) {
  * it has new ones. It doesn't matter who closed the last: Linear's own GitHub
  * integration usually does, before the sweep sees the merge.
  */
-async function finishSplit(gh, { pulls, seen }) {
-  const lines = [];
+async function finishSplit(gh: SweepGh, { pulls, seen }: { pulls: PullRequest[]; seen: Set<string> }): Promise<string[]> {
+  const lines: string[] = [];
   const linked = linkedPulls(pulls);
   const open = await gh.openIssues();
   for (const item of open.filter((i) => i.stage === 'started' && !handsOff(i) && !providers(i).length && !linkedTo(linked, i).length)) {
@@ -489,11 +528,11 @@ const COUNTERS = /<!-- swarm-counters: (.*?) -->/s;
  * nothing to read: no marker yet, or one somebody broke by hand (JSON that
  * doesn't parse, or totals that aren't whole numbers).
  */
-export function readCounters(body) {
-  const totals = (t) => t && typeof t === 'object' && !Array.isArray(t) && Object.values<Untyped>(t).every((v) => Number.isSafeInteger(v) && v >= 0);
-  const numbers = (list) => Array.isArray(list) && list.every(Number.isSafeInteger);
+export function readCounters(body: string | null | undefined): Counters & { fresh: boolean } {
+  const totals = (t: unknown) => t && typeof t === 'object' && !Array.isArray(t) && Object.values(t).every((v) => Number.isSafeInteger(v) && v >= 0);
+  const numbers = (list: unknown) => Array.isArray(list) && list.every(Number.isSafeInteger);
   try {
-    const c = JSON.parse(COUNTERS.exec(body ?? '')[1]);
+    const c = JSON.parse(COUNTERS.exec(body ?? '')![1]!);
     if (!totals(c.needsHuman) || !totals(c.hold) || !numbers(c.labelled.needsHuman) || !numbers(c.labelled.hold)) throw new Error('not the shape countLabelled writes');
     return {
       needsHuman: { ...c.needsHuman }, hold: { ...c.hold },
@@ -511,20 +550,29 @@ export function readCounters(body) {
  * fresh start only records who carries the labels: counting them would read
  * as that many handoffs in one run.
  */
-export function countLabelled(prev, labelled) {
-  const next = { needsHuman: { ...prev.needsHuman }, hold: { ...prev.hold }, labelled: { needsHuman: [], hold: [] } };
-  const keyOf = { needsHuman: (i) => `${i.type}|${i.agent}`, hold: (i) => i.agent };
-  for (const label of ['needsHuman', 'hold']) {
+export function countLabelled(prev: Counters & { fresh?: boolean }, labelled: Labelled): Counters {
+  const next: Counters = { needsHuman: { ...prev.needsHuman }, hold: { ...prev.hold }, labelled: { needsHuman: [], hold: [] } };
+  const count = <K extends keyof Labelled>(label: K, keyOf: (i: Labelled[K][number]) => string) => {
     for (const item of labelled[label]) {
       if (prev.fresh || prev.labelled[label].includes(item.number)) continue;
-      next[label][keyOf[label](item)] = (next[label][keyOf[label](item)] ?? 0) + 1;
+      const totals: Record<string, number> = next[label];
+      totals[keyOf(item)] = (totals[keyOf(item)] ?? 0) + 1;
     }
-    next.labelled[label] = labelled[label].map((i) => i.number).sort((a, b) => a - b);
-  }
+    next.labelled[label] = labelled[label].map((i) => i.number).sort((a, b) => (a as number) - (b as number));
+  };
+  count('needsHuman', (i) => `${i.type}|${i.agent}`);
+  count('hold', (i) => i.agent);
   return next;
 }
 
-export function deskBody(overdue, now, counters?, { comments = true, linked = [], recent = {}, waiting = null, verified = null }: Untyped = {}) {
+export function deskBody(
+  overdue: Pick<Overdue, 'section' | 'key' | 'line'>[],
+  now: number,
+  counters?: Counters,
+  { comments = true, linked = [], recent = {}, waiting = null, verified = null }: {
+    comments?: boolean; linked?: string[]; recent?: Record<string, string>; waiting?: Record<Key, Waiting> | null; verified?: Verified | null;
+  } = {},
+): string {
   const sections = [...new Set(overdue.map((o) => o.section))];
   return [
     'What the agents (Claude, Codex, Grok…) are behind on, rewritten by every run of the Agent sweep (see `PROTOCOL.md` in ' + (config.toolsRepo ?? 'the swarm\'s tools') + '). ' +
@@ -550,20 +598,27 @@ export function deskBody(overdue, now, counters?, { comments = true, linked = []
  * once with what is newly overdue and what the sweep fixed. Returns the
  * counters it wrote into the body.
  */
-export async function writeDesk(gh, { desk, stateComment = null, overdue, fixed, labelled = { needsHuman: [], hold: [] }, linked = [], waiting = null, verified = null, now = Date.now(), comments = true }) {
+export async function writeDesk(
+  gh: SweepGh,
+  { desk, stateComment = null, overdue, fixed, labelled = { needsHuman: [], hold: [] }, linked = [], waiting = null, verified = null, now = Date.now(), comments = true }: {
+    desk: WorkItem | null; stateComment?: { id: string | number; body?: string | null } | null; overdue: Pick<Overdue, 'section' | 'key' | 'line'>[];
+    fixed: string[]; labelled?: Labelled; linked?: string[];
+    waiting?: Record<Key, Waiting> | null; verified?: Verified | null; now?: number; comments?: boolean;
+  },
+): Promise<Counters> {
   const stored = deskState(desk, stateComment);
   const counters = countLabelled(readCounters(stored), labelled);
-  const read = (re, empty) => {
+  const read = (re: RegExp, empty: string) => {
     try {
       return JSON.parse(re.exec(stored)?.[1] ?? empty);
     } catch {
       return JSON.parse(empty); // someone edited it by hand; treat everything as new
     }
   };
-  const seen = read(STATE, '[]');
+  const seen: string[] = read(STATE, '[]');
   // When each item was last overdue, kept a day: one that drops off for a run or two isn't announced again.
   const recent = Object.fromEntries(Object.entries<string>(read(RECENT, '{}')).filter(([, at]) => hoursSince(at, now) < REMEMBER_HOURS));
-  const fresh = overdue.filter((o) => ANNOUNCED.has(o.key.split(':')[0]) && !seen.includes(o.key) && !(o.key in recent));
+  const fresh = overdue.filter((o) => ANNOUNCED.has(o.key.split(':')[0]!) && !seen.includes(o.key) && !(o.key in recent));
   for (const o of overdue) recent[o.key] = new Date(now).toISOString();
   const body = deskBody(overdue, now, counters, { comments, linked, recent, waiting, verified });
   // On a work item the markers go in a comment of their own; a GitHub issue keeps them in its body.
@@ -595,23 +650,28 @@ export async function writeDesk(gh, { desk, stateComment = null, overdue, fixed,
  * from writeDesk(), `migrated` the number of labels migrateLabels() moved.
  * Limits go out in seconds whatever unit they came in.
  */
-export function sweepMetrics(reg, { result, counters, migrated = 0, limits, now = Date.now(), startedAt = now, rateLimit = null }) {
-  const seconds = (since) => (since ? (now - Date.parse(since)) / 1000 : 0);
-  const n = (number) => (number == null ? '' : String(number));
+export function sweepMetrics(
+  reg: Registry,
+  { result, counters, migrated = 0, limits, now = Date.now(), startedAt = now, rateLimit = null }: {
+    result: SweepResult; counters: Pick<Counters, 'needsHuman' | 'hold'>; migrated?: number; limits: Limits; now?: number; startedAt?: number; rateLimit?: number | null;
+  },
+): void {
+  const seconds = (since: string | null | undefined) => (since ? (now - Date.parse(since)) / 1000 : 0);
+  const n = (number: Ref | null | undefined) => (number == null ? '' : String(number));
   // An agent can have left more than one heartbeat comment; its newest is when it last ticked.
-  const ticked = new Map();
+  const ticked = new Map<string, number>();
   for (const h of result.heartbeats) ticked.set(h.agent, Math.max(ticked.get(h.agent) ?? 0, Date.parse(h.at) / 1000));
   for (const [agent, at] of ticked) reg.set('swarm_agent_last_tick_timestamp_seconds', { agent }, at);
   for (const p of result.pulls) reg.set('swarm_pulls', { number: n(p.number), state: p.state, agent: p.agent }, 1);
   for (const i of result.issues) reg.set('swarm_issues', { number: n(i.number), state: i.state, agent: i.agent }, 1);
   for (const l of result.locks) reg.set('swarm_lock_age_seconds', { number: n(l.number), agent: l.agent, type: l.type }, seconds(l.since));
   for (const o of result.overdue) reg.set('swarm_overdue_age_seconds', { number: n(o.number), kind: o.kind, agent: o.agent }, seconds(o.since));
-  for (const [limit, value] of Object.entries<Untyped>(limits)) reg.set('swarm_limit_seconds', { limit }, value * (limit === 'claim' ? 60 : 3600));
+  for (const [limit, value] of Object.entries(limits)) reg.set('swarm_limit_seconds', { limit }, value * (limit === 'claim' ? 60 : 3600));
   for (const [action, count] of Object.entries({ ...result.fixedCounts, label_migrated: migrated })) reg.set('swarm_sweep_fixed', { action }, count);
   // Where some role walks merged work: how far the verified commit is behind, and what holds it.
   if (result.verified) {
     reg.set('swarm_verified_behind', {}, result.verified.behind);
-    for (const why of ['not walked', 'failed', 'fix not walked']) reg.set('swarm_verified_held_by', { why }, result.verified.counts?.[why] ?? 0);
+    for (const why of ['not walked', 'failed', 'fix not walked'] as const) reg.set('swarm_verified_held_by', { why }, result.verified.counts?.[why] ?? 0);
   }
   // increase() reads nothing from a series that first appears at 1, so each
   // agent this run saw (and '', an item with nobody on it) has its counters
@@ -635,7 +695,7 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
   const startedAt = Date.now();
   checkRoles(); // a role that runs a function there isn't stops the sweep, as it stops every agent.mjs command
   // The settings' `sweep`, unless the job's own variable says otherwise.
-  const hours = (name, dflt) => Number(process.env[name] || dflt);
+  const hours = (name: string, dflt: string | number) => Number(process.env[name] || dflt);
   const github = fromEnv();
   const gh = tracker(github, await providerFromEnv(github.repo));
   // Old names first, so ensureLabel doesn't create today's label beside one that only needs renaming.
@@ -661,7 +721,7 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
   // DESK_COMMENTS=false: the desk's body is still rewritten, but nothing is commented.
   const counters = await writeDesk(gh, { ...result, comments: process.env.DESK_COMMENTS !== 'false' });
   // Last, and never fatal: the sweep's own work is done by now.
-  const fill = (reg) => sweepMetrics(reg, { result, counters, migrated: renamed.length, limits, startedAt, rateLimit: gh.rateLimitRemaining() });
+  const fill = (reg: Registry) => sweepMetrics(reg, { result, counters, migrated: renamed.length, limits, startedAt, rateLimit: gh.rateLimitRemaining() });
   if (await pushRun({ fill, job: 'swarm_sweep', repository: gh.repo })) console.log('Pushed metrics.');
   console.log(`${result.fixed.length} fixed, ${result.overdue.length} overdue.`);
 }

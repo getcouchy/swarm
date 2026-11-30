@@ -5,7 +5,6 @@
 
 import { BreakdownUsage, SUBMIT, breakdownCommand } from '../breakdown.ts';
 import { completion } from '../args.ts';
-import type { Untyped } from '../untyped.ts';
 import { hoursSince, labelNames, providers, refText, requestKind, whyNotBreakdown } from '../rules.ts';
 import { FunctionUsage } from './usage.ts';
 import { PASSED, board, passedOver, startOrder, url } from '../work.ts';
@@ -46,7 +45,7 @@ export function requestFunction({ name, summary, kinds, holds, idle, commands = 
     // SUBMIT declares what it takes; submit itself still checks it, in the order it always has (holding first).
     complete: completion(SUBMIT, async (ref, _values, ctx, args) => {
       try {
-        return await breakdownCommand('submit', [String(ref), ...args.filter((a) => !a.startsWith('--as=')).filter((a) => a !== String(ref))], ctx as Untyped);
+        return await breakdownCommand('submit', [String(ref), ...args.filter((a) => !a.startsWith('--as=')).filter((a) => a !== String(ref))], ctx);
       } catch (e) {
         throw e instanceof BreakdownUsage ? new FunctionUsage(e.message) : e;
       }

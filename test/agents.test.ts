@@ -8,22 +8,29 @@ import {
   agentFromLogin, agentOf, refText, markerIn, verdictMarker, lastVerdict, needsReview, whyNotMerge, verdictGate, labelNames, checkToWaitFor, bodyBlockers, claimWinner, closingIssues, fixReasons, independentReviews, canonical, lockLapsed, openParents, pullState, isReviewOnly, isSwarmPull, oldName, providers, linkedPulls, reviewedStatus, requestKind, whyNotClaimable, whyNotBreakdown,
 } from '../lib/rules.ts';
 import { client as githubClient } from '../lib/github.ts';
-import { LABELS, countLabelled, deskBody, migrateLabels, readCounters, sweep, sweepMetrics, writeDesk } from '../sweep.ts';
+import { LABELS, countLabelled as countLabelledOf, deskBody, migrateLabels as migrateLabelsOf, readCounters, sweep, sweepMetrics as sweepMetricsOf, writeDesk } from '../sweep.ts';
 import { registry } from '../lib/metrics.ts';
 import { claim, firstJob as firstJobOf, focusOf, mayContinue, next as nextOf, nextAcross as nextAcrossOf, queueOf, releaseAll, returnedFrom } from '../lib/tick.ts';
-import { run, UsageError, writeEvent } from '../lib/commands.ts';
+import { run as runOf, UsageError, writeEvent } from '../lib/commands.ts';
 import { timeCommand } from '../lib/timing.ts';
 import type { EventLine } from '../lib/events.ts';
-import { report, reportAll, status } from '../reviewed.ts';
+import { report as reportOf, reportAll, status } from '../reviewed.ts';
 import { likelyWork, sync, toolsCommit, toolsStale } from '../lib/preflight.ts';
 import { snapshot } from '../lib/snapshot.ts';
 import { config } from '../lib/config.ts';
 import { FUNCTIONS as REGISTRY } from '../lib/functions/index.ts';
-import type { Untyped } from '../lib/untyped.ts';
+import type { Untyped } from './untyped.ts';
+// The tests hand the sweep fakes and partial results, so these are loose here.
+const countLabelled = countLabelledOf as (...args: Untyped[]) => Untyped;
+const migrateLabels = migrateLabelsOf as (...args: Untyped[]) => Untyped;
+const sweepMetrics = sweepMetricsOf as (...args: Untyped[]) => Untyped;
+// The tests hand run() fakes and partial contexts, and read whatever it prints, so it is loose here.
+const run = runOf as (...args: Untyped[]) => Promise<Untyped>;
 // The tests hand the engine fakes and read whichever job comes back, so its entry points are loose here.
 const firstJob = firstJobOf as (...args: Untyped[]) => Promise<Untyped>;
 const next = nextOf as (...args: Untyped[]) => Promise<Untyped>;
 const nextAcross = nextAcrossOf as (...args: Untyped[]) => Promise<Untyped>;
+const report = reportOf as (...args: Untyped[]) => Promise<string>;
 // The tests hand the functions fakes: a view with only the reads one makes, a ctx with only what it reads.
 const FUNCTIONS: Record<string, Untyped> = REGISTRY;
 

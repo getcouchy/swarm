@@ -5,8 +5,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readVerified, readWaiting, trackVerified, verifiedLine, verifiedMarkers } from '../lib/verified.ts';
 import { deskBody } from '../sweep.ts';
-import { run } from '../lib/commands.ts';
-import type { Untyped } from '../lib/untyped.ts';
+import { run as runOf } from '../lib/commands.ts';
+import type { Untyped } from './untyped.ts';
+// The tests hand run() fakes and partial contexts, and read whatever it prints, so it is loose here.
+const run = runOf as (...args: Untyped[]) => Promise<Untyped>;
 
 const NOW = Date.parse('2026-11-30T12:00:00Z');
 const ago = (h) => new Date(NOW - h * 3_600_000).toISOString();

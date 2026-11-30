@@ -32,7 +32,7 @@ export async function claim(gh: Client, number: Ref, me: string): Promise<boolea
   const after = await gh.issue(number);
   if (claimWinner(after!) === me) {
     // The board shows a claimed work item as In Progress; breaking it down is not building it.
-    if (isKey(number) && (after as WorkItem).stage === 'unstarted' && !requestKind(after!)) await gh.setStage!(number, 'started');
+    if (isKey(number) && (after as WorkItem).stage === 'unstarted' && !requestKind(after!)) await gh.setStage(number, 'started');
     return true;
   }
   await gh.removeLabel(number, AGENT_PREFIX + me);
