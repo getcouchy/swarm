@@ -1,7 +1,7 @@
 # UI review after the merge
 
 2026-11-30. Proposed, not yet approved: "Decisions", at the end, lists what
-Eric still has to choose, each with a recommendation. It changes step 9 of
+Eric still has to choose, each with a recommendation, and what he has chosen. It changes step 9 of
 [Roles and functions](2026-11-29-roles-and-functions.md) (ui-review). Most of
 it is this repository's; two sections are getcouchy/couchy's and one is
 getcouchy/agent-runner's.
@@ -259,8 +259,10 @@ follows PROTOCOL.md, "The exceptions". The owner asked for it.
 
 ## getcouchy/agent-runner
 
-`ticks.yaml` decides how many `role: ui` ticks run and how often. Start with
-one, and add more from what step 2 of the rollout measures.
+`ticks.yaml` decides how many `role: ui` ticks run and how often. Two run
+from the start (decision 5), each with a name and label of its own
+(`claude-ui-1`, `claude-ui-2`). Change the number from what step 2 of the
+rollout measures.
 
 ## What was considered
 
@@ -305,7 +307,7 @@ Each step is a pull request of its own.
    exceptions"). The function, its template, its tests, the settings, and the
    pre-merge gate's removal. The sweep's two desk sections.
 2. **The walk in a tick** (getcouchy/couchy). `AGENTS.md` and the skill. Then
-   one ui tick runs for two days. Measure the items walked per tick, and read
+   two ui ticks run for two days. Measure the items walked per tick, and read
    every `fail` by hand to see how often it is right.
 3. **The verified commit** (this repository). `agent.mjs verified` and the
    desk line. Nothing reads it yet.
@@ -316,7 +318,7 @@ Each step is a pull request of its own.
 
 ## Decisions
 
-For Eric. Each has a recommendation.
+For Eric. Each open one has a recommendation.
 
 1. **Does the pre-merge gate go?** Recommended: yes. It has never run, a
    function works on pull requests or on work items and not both, and a
@@ -334,5 +336,5 @@ For Eric. Each has a recommendation.
 4. **Does work that came back from QA come before new work, for builders
    too?** Recommended: yes. It is the only thing that keeps one failure from
    holding the verified commit for days.
-5. **How many ui ticks, and how long?** Recommended: one, at 60 minutes, until
-   step 2's numbers say otherwise.
+5. **How many ui ticks, and how long?** Decided by Eric, 2026-11-30: two. At
+   60 minutes each, until step 2's numbers say otherwise.
