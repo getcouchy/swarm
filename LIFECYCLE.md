@@ -36,7 +36,7 @@ card, and QA. Nothing else waits on the owner unless an agent hits a real fork
 | **PM** (task breakdown) | How a merged design's issue sequence, and work that did not come through the architect, become work items an agent can build without asking | Redesigns; builds | The work item, the spec, the technical design | Work items (`PROTOCOL.md`, "PM ticks") |
 | **Builder** | Everything inside one work item | Redesigns: a wrong design goes back to the architect | The work item, the repository's rules | Pull requests |
 | **Reviewer** | `ok` or `changes` on one pull request | Reviews a PR it wrote in the same session | The PR, its work item, the rules, the item's other PRs **(new)** | A verdict |
-| **UI tick** | `pass`, `partial`, `fail` or `not-judged` on one merged work item, from what a browser shows | Takes the code as evidence; moves work to Done | The work item, the running app | A verdict with screenshots |
+| **UI tick** | `pass`, `partial`, `fail` or `not-judged` on one merged work item, from what a browser shows | Takes the code as evidence; moves work to Done | The work item, the running app | A verdict with screenshots: a comment, and the verdict's label from Linear's `qa-verdict` label group |
 | **CI and the sweep** | Nothing: they check what is written down | | | Statuses, the desk, metrics |
 | **Auditor** **(new)** | What the numbers miss | Changes code | The whole codebase, with no brief from the architect | A report, read by the owner |
 
@@ -198,8 +198,9 @@ design, and the architect's design is reviewed by another agent.
   Review state.
 - **The ui tick** walks the acceptance checks in a browser, on the app built
   from `main`, and leaves a verdict with screenshots (`PROTOCOL.md`, "UI
-  ticks"). A pass stays in Review. A fail goes back to Todo with a comment
-  naming the check that failed.
+  ticks"): a comment, and one of the labels in Linear's `qa-verdict` label
+  group (`pass`, `partial`, `fail`, `not-judged`). A pass stays in Review. A
+  fail goes back to Todo with a comment naming the check that failed.
 - **The owner** walks what the ui tick passed or couldn't judge, in the
   deployed build. Pass moves it to Done. A fail goes back to Todo with a
   comment naming the check that failed; the fix is a new PR for that check

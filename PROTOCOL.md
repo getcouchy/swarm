@@ -926,8 +926,10 @@ node ../swarm/agent.mjs done <key> --as=ui-review --verdict=pass --at=<the commi
 `done` refuses a commit that lacks the item's last merge, so a stale checkout
 can't pass new work. It posts what you checked as a comment that ends with
 your marker (`<!-- agent: <your name> ui-review: pass at <commit> -->`), puts
-the verdict's label on the item (`qa-verdict/pass`) in place of any
-earlier one, moves a failed item to Todo, and takes your lock off.
+the verdict's label on the item in place of any earlier one, moves a failed
+item to Todo, and takes your lock off. The four verdicts are the labels of
+Linear's `qa-verdict` label group (`pass`, `partial`, `fail`,
+`not-judged`), which takes one label for each item.
 
 A `fail` is the next builder's job, and your comment is all that builder
 gets: name the check that failed in the item's own words, the steps to

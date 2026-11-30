@@ -273,7 +273,7 @@ test('render: the UI parts of the documents come with a ui role, and only then',
   const roles = { ...structuredClone(DEFAULTS.roles), ui: { functions: ['ui-review'], tick: { minutes: 60, ceiling: 90 } } };
   const withUi = renderDocument('PROTOCOL.md', resolveConfig({ ...acme, uiReview: { verdicts: 'walked' }, roles }), root);
   assert.match(withUi, /\n## UI ticks\n\nA ui tick walks merged work in a browser\./);
-  assert.match(withUi, /puts\nthe verdict's label on the item \(`walked\/pass`\)/);
+  assert.match(withUi, /The four verdicts are the labels of\nLinear's `walked` label group/);
   assert.match(withUi, /only a ui tick takes it, to walk it in a browser first/);
   assert.match(withUi, /\| \*\*UI\*\* \| `ui` \| "run your ui tick" \| walks merged work in a browser \("UI ticks"\) \|/);
   assert.ok(!/swarm\/ui/.test(withUi), 'no pull request waits for a ui-review any more');
