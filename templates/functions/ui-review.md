@@ -52,3 +52,10 @@ reproduce it, and what you saw. A defect inside a check that otherwise holds
 owner, not a failure. Never move a work item to Done: a pass waits in
 {{state.qa}} for the owner. When another pull request for the item merges, the
 sweep takes the verdict's label off, and the item is walked again.
+
+Your verdicts move the **verified commit**: the newest commit on `{{base}}`
+with no merged work before it that still waits for a walk or failed one. The
+sweep works it out on every run and writes it on the Agent desk, and
+`node ../swarm/agent.mjs verified` prints it, with what holds it. The item
+longest in {{state.qa}} is the one that holds it, which is why `next` offers that
+one first.
