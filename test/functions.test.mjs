@@ -114,7 +114,9 @@ test('the contract refuses a function that would break the engine', () => {
 
 test('every role names functions that exist, each once: these settings and the deployment\'s', () => {
   checkRoles();
-  checkRoles(loadConfig(join(root, 'swarm.config.json')).roles);
+  // The deployment's roles, held to the deployment's own merge.keptBy, not these settings'.
+  const deployment = loadConfig(join(root, 'swarm.config.json'));
+  checkRoles(deployment.roles, { file: deployment.file, keptBy: deployment.merge.keptBy });
   for (const role of Object.keys(config.roles)) assert.ok(roleFunctions(role).functions.every(Boolean), role);
   assert.equal(roleFunctions('focus').scope, 'focus', 'under a name it had before');
   assert.throws(() => roleFunctions('architekt'), /no such role: architekt/);

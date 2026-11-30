@@ -58,14 +58,12 @@ belongs to it. Take only work items that belong to one of `<repos>`; for one
 that belongs to another than `<repo>`, clone that repository beside `<repo>`
 (once, with the same care as step 2) before you work in it.
 
-A general tick: fix `swarm/pr` PRs that need it, keep auto-merge right,
+A general tick: fix `swarm/pr` PRs that need it,
 review, carry on unfinished drafts, then start one new work item from Todo,
 taking the first step that applies and repeating until the tick ends.
 
-**Standing permission:** turn on auto-merge (squash) for a `swarm/pr` PR whose
-latest review verdict is `ok`, or where `reviewed` is a required check, as
-PROTOCOL.md, "Merging", describes. Never merge by hand or around a failing
-check.
+**Never merge by hand or around a failing check**, and leave auto-merge alone:
+the sweep keeps it right (PROTOCOL.md, "Merging").
 
 ## Ending it
 
