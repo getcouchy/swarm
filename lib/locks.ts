@@ -45,8 +45,11 @@ export async function release(gh, number, me, reason?) {
  */
 export async function releaseAll(gh, me) {
   const held = (i) => providers(i).includes(me);
+  const open = await gh.openIssues();
+  // Work in Review is closed, so it isn't among the open items: a ui tick's lock is on it there.
+  const inReview = ((await gh.inQA?.()) ?? []).filter((q) => !open.some((i) => i.number === q.number));
   const mine = [
-    ...(await gh.openIssues()).filter(held).map((i) => ({ number: i.number, type: 'issue', title: i.title })),
+    ...[...open, ...inReview].filter(held).map((i) => ({ number: i.number, type: 'issue', title: i.title })),
     // A merged one too: auto-merge can land it while its lock is still on.
     ...[...await gh.openPulls(), ...await gh.closedPulls()].filter(held).map((p) => ({ number: p.number, type: 'pull', title: p.title })),
   ];

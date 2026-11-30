@@ -14,6 +14,7 @@ import { snapshot } from './snapshot.ts';
 import { likelyWork } from './preflight.ts';
 import { nextAcross as across, nextIn } from './engine.ts';
 import { focusOf, byRank, isSweeps, rankCandidates } from './work.ts';
+import { cameBack } from './verified.ts';
 import { AGENT_PREFIX, BASE_BRANCH, DESK, handsOff, heartbeatId, heartbeatMarker, isReady, labelNames, linkedPulls, openParents, providers, whyNotClaimable } from './rules.ts';
 
 export { claim, release, releaseAll } from './locks.ts';
@@ -72,7 +73,7 @@ export const nextAcross = (clients, opts) => across(clients, opts);
 /**
  * Every item `me` could start now, or has just claimed, across the
  * repositories: [{ key, repo, priority, unblocks }], the one to start first
- * first. `next` orders within a repository; this is one order over all of
+ * first: what came back from QA, in focus or not, then the rest. `next` orders within a repository; this is one order over all of
  * them, for the record of what a run chose from. A repository this token can't
  * read is left out.
  */
@@ -86,17 +87,18 @@ export async function queueOf(clients, { me, can = new Set() }) {
       const ctx = { can, linked: linkedPulls(await gh.openPulls()), parents: openParents(issues) };
       // My own lock is no reason it couldn't be taken: it is on what this command claimed.
       const mineOff = (i) => ({ ...i, labels: i.labels.filter((l) => labelNames({ labels: [l] })[0] !== AGENT_PREFIX + me) });
+      const back = await cameBack(gh);
       const candidates = [];
-      for (const issue of open.filter((i) => isReady(i) && focused.of(i) && !whyNotClaimable(mineOff(i), ctx))) {
+      for (const issue of open.filter((i) => isReady(i) && (focused.of(i) || back(i)) && !whyNotClaimable(mineOff(i), ctx))) {
         if ((await gh.blockers(issue)).length || (!providers(issue).includes(me) && await isSweeps(gh, issue))) continue;
         candidates.push(issue);
       }
-      ranked.push(...(await rankCandidates(gh, candidates, open)).map((r) => ({ ...r, repo: gh.repo })));
+      ranked.push(...(await rankCandidates(gh, candidates, open)).map((r) => ({ ...r, repo: gh.repo, back: back(r.issue) })));
     } catch (e) {
       if (e.status !== 403 && e.status !== 404) throw e;
     }
   }
-  return ranked.sort(byRank).map(({ issue, repo, unblocks }) => ({ key: issue.number, repo, priority: issue.priority ?? 'none', unblocks }));
+  return ranked.sort((a, b) => b.back - a.back || byRank(a, b)).map(({ issue, repo, unblocks }) => ({ key: issue.number, repo, priority: issue.priority ?? 'none', unblocks }));
 }
 
 /**

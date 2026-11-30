@@ -65,9 +65,6 @@ export { FunctionUsage } from './usage.ts';
  *   `agent.mjs done <ref> --as=<name>`: what the tools write when its job is done; `released` (refs) is
  *   what it took the lock off. Without one, done takes the agent's lock off the item.
  * @property {string} [doneArgs]          what `done` takes besides the ref, for the `done` a job carries
- * @property {(view: object, ctx: { now: number, limits: object }) => Promise<string[]>} [tend]
- *   What the sweep writes for it each run, before asking what is overdue, so its work can be found
- *   (ui-review: `swarm/ui` on a PR that changes what people see); the lines are the sweep's log
  * @property {Record<string, FunctionCommand>} [commands]
  *   agent.mjs commands of its own, which any tick may run, as before; usage and dispatch come from here
  * @property {(view: object, ctx: { now: number, limits: object, released?: Set }) => Promise<DeskLine[]>} [overdue]
@@ -99,7 +96,7 @@ export function assertFunction(f) {
   if (f.queues !== undefined && typeof f.queues !== 'boolean') fail('queues: true or false');
   if (f.holds && !f.holds.every((s) => STAGES.includes(s))) fail(`holds: stages among ${STAGES.join(', ')}`);
   for (const k of ['candidates', 'offer']) if (typeof f[k] !== 'function') fail(`${k}()`);
-  for (const k of ['idle', 'wants', 'overdue', 'gate', 'complete', 'tend']) if (f[k] && typeof f[k] !== 'function') fail(`${k}(), when there is one`);
+  for (const k of ['idle', 'wants', 'overdue', 'gate', 'complete']) if (f[k] && typeof f[k] !== 'function') fail(`${k}(), when there is one`);
   if (f.doneArgs !== undefined && (typeof f.doneArgs !== 'string' || !f.complete)) fail('doneArgs: what done takes, for a function with complete()');
   for (const [name, c] of Object.entries<Untyped>(f.commands ?? {})) {
     if (!NAME.test(name) || typeof c?.usage !== 'string' || !c.usage.startsWith(`${name} `) || typeof c.run !== 'function') fail(`commands.${name}: { usage: "${name} …", run() }`);

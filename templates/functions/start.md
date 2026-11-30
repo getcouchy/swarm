@@ -4,7 +4,9 @@ label, has no open sub-issues (it is split: take one of those, and see
 "Splitting a work item"), has no open blockers, and
 that you can take (see "What you may take") and that is not waiting for
 a pm or architect tick (`{{l.taskBreakdown}}`, `{{l.design}}` or `{{l.techDesign}}`), taken in the order "Focus"
-gives. Nothing outside focus is started. Lock it, read it with its
+gives. Nothing outside focus is started{{#if role.ui}}, but for a work item that came back
+from {{state.qa}}: that one comes before any new work, in focus or not (see
+"Focus"){{/if}}. Lock it, read it with its
 comments (`agent.mjs show <key>`), then build it; for a work item back from {{state.qa}},
 build only the fix its feedback asks for (see "Where the work is"). A work item's blockers are the items Linear's
 "blocked by" relation names, and those its description names after

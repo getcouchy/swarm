@@ -44,7 +44,6 @@ export const LABEL_NAMES = {
   pr: 'pr',
   handsOff: 'hands-off',
   reviewOnly: 'review-only',
-  ui: 'ui',
 };
 const PREFIXES = ['agent', 'needs'];
 
@@ -78,13 +77,13 @@ export const DEFAULTS = {
   merge: { method: 'squash', keptBy: 'ticks' },
   // Which work goes to the owner's QA when it merges: any with one of `labels`, or with none of `skipLabels`.
   qa: { labels: [], skipLabels: [] },
-  // Which work changes what people see in a browser: a work item with one of `labels` (the product's
-  // own, `platform/web`). Its PRs carry `swarm/ui` and wait for the ui-review function's verdict too.
-  uiReview: { labels: [] },
+  // The ui-review function's verdict on a merged work item is a label in this group of the
+  // tracker's: `qa-verdict/pass`, `/partial`, `/fail`, `/not-judged` (docs/specs/2026-11-30-ui-review-after-merge.md).
+  uiReview: { verdicts: 'qa-verdict' },
   // A tick's limit and hard ceiling, in minutes. AGENT_TICK_MINUTES and AGENT_TICK_CEILING win.
   tick: { minutes: 20, ceiling: 45 },
   // When the sweep frees a lock (minutes) and reports what is overdue (hours).
-  sweep: { claimMinutes: 90, readyHours: 4, reviewHours: 4, fixHours: 2, holdHours: 24, heartbeatHours: 8 },
+  sweep: { claimMinutes: 90, readyHours: 4, reviewHours: 4, uiReviewHours: 12, fixHours: 2, holdHours: 24, heartbeatHours: 8 },
   // A GitHub App per agent (bots.mjs): apps are named <prefix><agent>, in `org`, and a sandbox's
   // variables start with `env` (SWARM_BOT_KEY). With no prefix no bot's review counts as an agent's.
   bots: { prefix: null, org: null, env: 'SWARM' },
@@ -198,7 +197,7 @@ function check(cfg) {
   for (const list of ['labels', 'skipLabels']) {
     if (!Array.isArray(cfg.qa[list]) || cfg.qa[list].some((l) => typeof l !== 'string')) fail(`qa.${list} must be a list of label names`);
   }
-  if (!Array.isArray(cfg.uiReview.labels) || cfg.uiReview.labels.some((l) => typeof l !== 'string' || !l)) fail('uiReview.labels must be a list of label names');
+  if (typeof cfg.uiReview.verdicts !== 'string' || !/^[\w.-]+$/.test(cfg.uiReview.verdicts)) fail('uiReview.verdicts must be the name of a label group ("qa-verdict")');
   for (const key of Object.keys(cfg.tick)) number(cfg.tick[key], `tick.${key}`);
   if (cfg.tick.ceiling < cfg.tick.minutes) fail('tick.ceiling must not be below tick.minutes');
   for (const key of Object.keys(cfg.sweep)) number(cfg.sweep[key], `sweep.${key}`);

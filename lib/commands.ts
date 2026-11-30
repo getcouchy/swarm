@@ -4,7 +4,8 @@
 
 import { appendFileSync } from 'node:fs';
 import { isKey } from './workitems.ts';
-import { closingIssues, HOLD, linkedPulls, NEEDS_HUMAN, partOfIssues } from './rules.ts';
+import { closingIssues, DESK, HOLD, linkedPulls, NEEDS_HUMAN, partOfIssues } from './rules.ts';
+import { readVerified } from './verified.ts';
 import { ITEM_COMMANDS, USAGES, BreakdownUsage, breakdownCommand } from './breakdown.ts';
 import { claim, firstJob, heartbeat, mayContinue, nextAcross, queueOf, release, releaseAll } from './tick.ts';
 import { snapshot } from './snapshot.ts';
@@ -16,7 +17,7 @@ import type { Untyped } from './untyped.ts';
 // The functions' own commands (file-design, return-design: breakdown's), which any tick may run.
 const OWN = functionCommands();
 
-export const USAGE = `Usage: agent.mjs next [--look] | more --started=<ISO time> [--wrote=<PR numbers>] [--skip=<work items and PRs>] | finish | claim <work item or PR> | release <work item or PR> [reason] | needs-human <work item or PR> "<question>" | hold <PR> "<what it waits for>" | done <work item or PR> [--as=<function>] [what it takes] | ${[...ITEM_COMMANDS.map((c) => USAGES[c]), ...Object.values(OWN).map((c) => c.usage)].join(' | ')}`;
+export const USAGE = `Usage: agent.mjs next [--look] | more --started=<ISO time> [--wrote=<PR numbers>] [--skip=<work items and PRs>] | finish | claim <work item or PR> | release <work item or PR> [reason] | needs-human <work item or PR> "<question>" | hold <PR> "<what it waits for>" | done <work item or PR> [--as=<function>] [what it takes] | verified [--repo=<owner/name>] | ${[...ITEM_COMMANDS.map((c) => USAGES[c]), ...Object.values(OWN).map((c) => c.usage)].join(' | ')}`;
 
 /** A command line agent.mjs can't run: it prints the message and exits 2. */
 export class UsageError extends Error {}
@@ -260,6 +261,20 @@ export async function run(given, args, { clients, me, can, role = 'general', cei
     // Not handed off until the label is on or the item in Needs Human: no line for the runner to count.
     if (!out.labelled && out.stage !== 'needs-human') return { out, event: null };
     return done(out, () => read(client, number));
+  }
+  if (cmd === 'verified') {
+    // The newest commit with no unwalked or failed work in it, as the sweep last recorded it on that
+    // repository's Agent desk (verified.ts). Only read here: the sweep is what sees every merge.
+    const name = args.find((a) => a.startsWith('--repo='))?.slice(7);
+    const client = name ? clients.find((c) => c.repo === name) : gh;
+    if (!client) throw new UsageError(`verified --repo=${name}: not one of ${clients.map((c) => c.repo).join(', ')}.`);
+    const [desk] = await client.openIssues([DESK]);
+    const stored = desk ? [desk.body ?? '', ...(await client.comments(desk.number)).map((c) => c.body ?? '')].join('\n') : '';
+    const verified = readVerified(stored);
+    const out = verified
+      ? { repo: client.repo, ...verified }
+      : { repo: client.repo, commit: null, why: desk ? 'the sweep has recorded no verified commit yet: it does where a role runs ui-review' : 'no Agent desk here' };
+    return { out, event: null };
   }
   if (cmd === 'done') {
     // A job done: its function's completion (`--as`, else the function whose

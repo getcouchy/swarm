@@ -10,7 +10,7 @@ import {
 import { client } from '../lib/github.ts';
 import { LABELS, countLabelled, deskBody, migrateLabels, readCounters, sweep, sweepMetrics, writeDesk } from '../sweep.ts';
 import { registry } from '../lib/metrics.ts';
-import { claim, firstJob, focusOf, mayContinue, next, nextAcross, queueOf, releaseAll } from '../lib/tick.ts';
+import { claim, firstJob, focusOf, mayContinue, next, nextAcross, queueOf, releaseAll, returnedFrom } from '../lib/tick.ts';
 import { run, UsageError, writeEvent } from '../lib/commands.ts';
 import { report, reportAll, status } from '../reviewed.ts';
 import { likelyWork, sync, toolsCommit, toolsStale } from '../lib/preflight.ts';
@@ -32,9 +32,9 @@ const pull = (number, labels, extra = {}) => ({
 });
 
 /** An in-memory GitHub: issues and pulls by number, with the calls the tools make. */
-function fake({ issues = [], pulls = [], subIssues = {}, reviews = {}, checks = {}, events = {}, comments = {}, blockers = {}, blocking = {}, qa = [], closed = [], closedPulls = [], pushed = {}, required = [], statuses = {}, repo = 'getcouchy/couchy', onAdd }: Untyped = {}): Untyped {
+function fake({ issues = [], pulls = [], subIssues = {}, reviews = {}, checks = {}, events = {}, comments = {}, blockers = {}, blocking = {}, qa = [], closed = [], closedPulls = [], pushed = {}, required = [], statuses = {}, links = {}, merged = {}, contains = () => true, repo = 'getcouchy/couchy', onAdd }: Untyped = {}): Untyped {
   const log = [];
-  const find = (n) => [...issues, ...closed, ...pulls, ...closedPulls].find((i) => i.number === n);
+  const find = (n) => [...issues, ...closed, ...qa, ...pulls, ...closedPulls].find((i) => i.number === n);
   const has = (i, names) => names.every((n) => i.labels.some((l) => l.name === n));
   return {
     log,
@@ -69,6 +69,11 @@ function fake({ issues = [], pulls = [], subIssues = {}, reviews = {}, checks = 
     blockers: async (i) => blockers[i.number] ?? [],
     blocking: async (i) => blocking[i.number] ?? [],
     inQA: async () => qa,
+    // What shipped a work item: the PRs linked to it, as GitHub has them once merged.
+    links: async (n) => links[n] ?? [],
+    pull: async (n) => merged[n] ?? find(n),
+    contains: async (head, base) => { log.push(`contains ${head} ${base}`); return contains(head, base); },
+    setStage: async (n, stage) => { log.push(`stage ${n} ${stage}`); find(n).stage = stage; return stage; },
     labelledItems: async (name) => [...issues, ...closed].filter((i) => i.labels.some((l) => l.name === name)),
     createIssue: async (title, body, labels) => { log.push(`create ${title}`); const i = issue(999, labels, { title, body }); issues.push(i); return i; },
     editIssue: async (n, patch) => { log.push(`edit ${n}`); Object.assign(find(n), patch); },
@@ -76,7 +81,7 @@ function fake({ issues = [], pulls = [], subIssues = {}, reviews = {}, checks = 
 }
 // A review by someone who may push, unless it says otherwise.
 const by = (r) => ({ trusted: true, ...r });
-const LIMITS = { claim: 90, ready: 4, review: 4, fix: 2, hold: 24, heartbeat: 8 };
+const LIMITS = { claim: 90, ready: 4, review: 4, uiReview: 12, fix: 2, hold: 24, heartbeat: 8 };
 
 test('closing keywords', () => {
   assert.deepEqual(closingIssues('Closes #12.\n\nAlso fixes #3, #4 and resolves: #5. See #99.'), [12, 3, 4, 5]);
@@ -1676,61 +1681,190 @@ test("done on a pm's work item is its submit, found from the item's label", asyn
   assert.deepEqual([line.function, line.key, line.released.map((r) => r.key)], ['breakdown', 'COU-7', ['COU-7']]);
 });
 
-test('ui-review: the sweep labels a PR from its work item, its gate waits on that PR alone, and a build job says to label it', async () => {
-  const before = config.uiReview.labels;
-  config.uiReview.labels = ['platform/web'];
-  try {
-    const said = (body) => by({ body, state: 'COMMENTED', user: { login: 'owner', type: 'User' }, submitted_at: ago(1) });
-    const gh = fake({
-      issues: [issue('COU-5', ['swarm/focus', 'platform/web']), issue('COU-6', ['swarm/focus', 'area/api']), issue('COU-8', ['swarm/focus', 'platform/web'])],
-      pulls: [pull(30, ['swarm/pr'], { body: 'Closes COU-5', created_at: ago(9) }), pull(31, ['swarm/pr'], { body: 'Closes COU-6' })],
-    });
-    const ui = FUNCTIONS['ui-review'];
-    // Before the sweep has been, the PR is ui-review's already: its work item says so.
-    let found = await ui.candidates(snapshot(gh), { me: 'claude-ui-1', can: new Set(), wrote: new Set(), skip: new Set(), scope: 'all' });
-    assert.deepEqual(found.map((c) => c.ref), [30]);
-    assert.match((await ui.offer(found[0], snapshot(gh), {})).how, /Playwright, at 1440×900 and at 390×844/);
-    // The sweep puts swarm/ui on it, once.
-    const functions = [...Object.values(FUNCTIONS).filter((f) => f.name !== 'auto-merge')];
-    let result = await sweep(gh, { now: NOW, limits: LIMITS, functions });
-    assert.deepEqual(result.tended, ['#30: swarm/ui, since COU-5 changes what people see.']);
-    assert.ok(gh.log.includes('add 30 swarm/ui'));
-    assert.ok(result.overdue.some((o) => o.key === 'ui-review:30'), 'waiting nine hours for its ui-review');
-    result = await sweep(gh, { now: NOW, limits: LIMITS, functions });
-    assert.deepEqual(result.tended, []);
-    // Its gate is on the labelled PR alone: the review's ok isn't enough there, and is elsewhere.
-    const gates = [verdictGate(), ui.gate];
-    const [labelled, other] = await gh.openPulls();
-    assert.deepEqual(reviewedStatus(labelled, [said('<!-- agent: grok verdict: ok -->')], gates), { state: 'pending', description: 'Waiting for a ui-review verdict' });
-    assert.equal(reviewedStatus(labelled, [said('<!-- agent: grok verdict: ok -->'), said('<!-- agent: codex ui-review: ok -->')], gates).state, 'success');
-    assert.deepEqual(reviewedStatus(other, [said('<!-- agent: grok verdict: ok -->')], gates), { state: 'success', description: 'Reviewed ok' });
-    // Once it has a verdict since its last push, it is nobody's ui-review job.
-    gh.reviews = async (n) => (n === 30 ? [said('<!-- agent: codex ui-review: ok -->')] : []);
-    found = await ui.candidates(snapshot(gh), { me: 'claude-ui-1', can: new Set(), wrote: new Set(), skip: new Set(), scope: 'all' });
-    assert.deepEqual(found, []);
-    // A builder starting work that changes what people see is told to label its PR.
-    const job = await next(fake({ issues: [issue('COU-8', ['swarm/focus', 'platform/web'])] }), { me: 'codex', doClaim: false });
-    assert.match(job.ui, /put swarm\/ui on its PR beside swarm\/pr/);
-    assert.equal('ui' in await next(fake({ issues: [issue('COU-6', ['swarm/focus', 'area/api'])] }), { me: 'codex', doClaim: false }), false);
-  } finally {
-    config.uiReview.labels = before;
-  }
+// Merged work, as the tracker has it in Review: closed, with the labels it shipped under.
+const inReview = (key, labels = ['area/app'], extra = {}) => issue(key, labels, { stage: 'qa', state: 'closed', ...extra });
+const shippedIn = (key, number, sha) => ({
+  links: { [key]: [{ url: `https://github.com/getcouchy/couchy/pull/${number}` }] },
+  merged: { [number]: { number, body: `Closes ${key}`, merged_at: ago(31), merge_commit_sha: sha, html_url: `https://github.com/getcouchy/couchy/pull/${number}` } },
 });
-
-test('done --as=ui-review posts its verdict under its own name', async () => {
-  const posted = [];
-  const gh = fake({ pulls: [pull(30, ['swarm/pr', 'swarm/ui'])] });
-  gh.createReview = async (n, body) => { posted.push(body); };
-  const { out } = await run('done', ['30', '--as=ui-review', '--verdict=changes', 'The list overflows at 390 px.'], { clients: [gh], me: 'claude-ui-1', can: new Set(), role: 'ui', ceiling: 45, minutes: 20, entry: 'agent.mjs' });
-  assert.deepEqual(out, { function: 'ui-review', pull: 30, reviewed: true, verdict: 'changes' });
-  assert.deepEqual(posted, ['The list overflows at 390 px.\n\n<!-- agent: claude-ui-1 ui-review: changes -->']);
-  // A ui tick's role says whose verdict it is, with no --as. (The test settings have no ui role: it is the deployment's.)
-  config.roles.ui = { functions: ['ui-review'], scope: 'all', heartbeat: true, aliases: [] };
+const UI_TICK = { me: 'claude-ui-1', can: new Set(), role: 'ui', ceiling: 90, minutes: 60, entry: 'agent.mjs' };
+/** Run `fn` with a ui role in the settings: the test settings have none, as the deployment's own do. */
+async function withUiRole(fn) {
+  config.roles.ui = { functions: ['ui-review'], scope: 'all', heartbeat: true, aliases: [], tick: { minutes: 60, ceiling: 90 } };
   try {
-    const { out: again } = await run('done', ['30', '--verdict=ok', 'Holds at both sizes.'], { clients: [gh], me: 'claude-ui-1', can: new Set(), role: 'ui', ceiling: 45, minutes: 20, entry: 'agent.mjs' });
-    assert.equal(again.function, 'ui-review');
-    assert.match(posted[1], /<!-- agent: claude-ui-1 ui-review: ok -->$/);
+    return await fn();
   } finally {
     delete config.roles.ui;
   }
+}
+
+test('ui-review: merged work in Review waits for a walk until a verdict stands on it', async () => {
+  const ui = FUNCTIONS['ui-review'];
+  const board = () => fake({
+    qa: [
+      inReview('COU-7', ['area/app', 'swarm/agent/claude-ui-1']),
+      inReview('COU-1'),
+      inReview('COU-2', ['area/app', 'qa-verdict/pass']),
+      inReview('COU-3', ['area/app', 'qa-verdict/fail']),
+      inReview('COU-4', ['swarm/tech-design'], { state: 'open' }),
+      inReview('COU-5', ['area/app', 'swarm/hands-off']),
+      inReview('COU-6', ['area/app', 'swarm/agent/claude-ui-2']),
+      inReview('COU-8', ['qa-verdict/not-judged']),
+    ],
+    ...shippedIn('COU-1', 40, 'abc1234def'),
+  });
+  const ctx = (over = {}) => ({ me: 'claude-ui-1', can: new Set(), wrote: new Set(), skip: new Set(), scope: 'all', ...over });
+  // Mine first (a lock a dead tick left), then what waits, as the tracker orders it. A `fail` still on an item in
+  // Review is from before its fix merged, so it waits again. A design, the owner's own, another agent's and what
+  // has a verdict are not its work.
+  let found = await ui.candidates(snapshot(board()), ctx());
+  assert.deepEqual(found.map((c) => [c.ref, c.why, c.mine ?? false]), [['COU-7', null, true], ['COU-1', null, false], ['COU-3', null, false]]);
+  found = await ui.candidates(snapshot(board()), ctx({ skip: new Set(['COU-1']) }));
+  assert.deepEqual(found.map((c) => [c.ref, c.why]), [['COU-7', null], ['COU-3', null], ['COU-1', 'you passed over it']]);
+  // Never two roles on the same work: a session that wrote the PR doesn't walk it.
+  found = await ui.candidates(snapshot(board()), ctx({ wrote: new Set([40]) }));
+  assert.deepEqual(found.filter((c) => c.why).map((c) => [c.ref, c.why]), [['COU-1', 'this session wrote a pull request that closes it']]);
+  // The ui role's next locks the item where it is, and its job carries what the walk needs.
+  await withUiRole(async () => {
+    const gh = fake({ qa: [inReview('COU-1')], ...shippedIn('COU-1', 40, 'abc1234def') });
+    const { out, event } = await run('next', [], { clients: [gh], ...UI_TICK });
+    assert.deepEqual([out.job, out.function, out.issue, out.claimed, out.contains], ['ui-review', 'ui-review', 'COU-1', true, 'abc1234def']);
+    assert.deepEqual(out.shipped.map((p) => p.pull), [40]);
+    assert.match(out.how, /on main at or after abc1234 \(#40, its last merge\).*at 1440×900 and at 390×844/);
+    assert.equal(out.done, 'node agent.mjs done COU-1 --as=ui-review --verdict=<pass|partial|fail|not-judged> --at=<the commit you walked> --body=<what you checked.md>');
+    assert.equal(out.minutesToCeiling, 90);
+    assert.ok(gh.log.includes('add COU-1 swarm/agent/claude-ui-1'));
+    const line = await event();
+    assert.deepEqual([line.role, line.job, line.key, line.claimed.map((c) => c.key)], ['ui', 'ui-review', 'COU-1', ['COU-1']]);
+    // finish takes the lock off, though the item is closed.
+    assert.deepEqual(await releaseAll(gh, 'claude-ui-1'), [{ number: 'COU-1', type: 'issue', title: 'Issue COU-1' }]);
+    const none = await run('next', ['--look'], { clients: [fake({ qa: [inReview('COU-2', ['qa-verdict/partial'])] })], ...UI_TICK });
+    assert.deepEqual([none.out.job, none.out.why], ['none', 'getcouchy/couchy: no merged work waits for a ui-review']);
+  });
+});
+
+test('done --as=ui-review: the verdict goes on the work item, a fail goes back to Todo, and a stale checkout is refused', async () => {
+  const board = (over: Untyped = {}) => fake({
+    issues: [issue('COU-9')],
+    qa: [inReview('COU-1', ['area/app', 'swarm/agent/claude-ui-1']), inReview('COU-2', ['area/app', 'qa-verdict/partial', 'swarm/agent/claude-ui-1']), inReview('COU-6', ['swarm/agent/claude-ui-2'])],
+    ...shippedIn('COU-1', 40, 'abc1234def'),
+    ...over,
+  });
+  await withUiRole(async () => {
+    const go = (gh, args) => run('done', args, { clients: [gh], ...UI_TICK });
+    // A pass: the comment with its marker, the label, the lock off; the item stays in Review.
+    let gh = board();
+    let { out, event } = await go(gh, ['COU-1', '--verdict=pass', '--at=1a2b3c4', 'Every check holds at both sizes.']);
+    assert.deepEqual(out, { function: 'ui-review', issue: 'COU-1', verdict: 'pass', at: '1a2b3c4', stage: 'qa', released: ['COU-1'] });
+    assert.deepEqual(gh.log, ['contains 1a2b3c4 abc1234def', 'comment COU-1', 'add COU-1 qa-verdict/pass', 'remove COU-1 swarm/agent/claude-ui-1']);
+    assert.equal((await gh.comments('COU-1'))[0].body, 'Every check holds at both sizes.\n\n<!-- agent: claude-ui-1 ui-review: pass at 1a2b3c4 -->');
+    const line = await event();
+    assert.deepEqual([line.function, line.key, line.verdict, line.released.map((r) => r.key)], ['ui-review', 'COU-1', 'pass', ['COU-1']]);
+    const ui = FUNCTIONS['ui-review'];
+    const left = await ui.candidates(snapshot(gh), { me: 'claude-ui-1', can: new Set(), wrote: new Set(), skip: new Set(), scope: 'all' });
+    assert.deepEqual(left.map((c) => c.ref), [], 'a verdict stands on COU-1 now, as one does on COU-2: neither waits');
+    // A fail takes the earlier verdict's label off first (the group takes one), and sends the item to Todo.
+    ({ out } = await go(gh, ['COU-2', '--as=ui-review', '--verdict=fail', '--at=1a2b3c4', 'Save stays off with one choice.']));
+    assert.deepEqual([out.verdict, out.stage], ['fail', 'unstarted']);
+    assert.deepEqual(gh.log.slice(4), ['comment COU-2', 'remove COU-2 qa-verdict/partial', 'add COU-2 qa-verdict/fail', 'stage COU-2 unstarted', 'remove COU-2 swarm/agent/claude-ui-1']);
+    // What it refuses, writing nothing.
+    gh = board({ contains: () => false });
+    const refused = async (args, why) => assert.rejects(go(gh, args), (e) => e instanceof UsageError && why.test(e.message), String(why));
+    await refused(['COU-1', '--verdict=ok', '--at=1a2b3c4', 'Fine.'], /takes --verdict=pass, partial, fail or not-judged/);
+    await refused(['40', '--as=ui-review', '--verdict=pass', '--at=1a2b3c4', 'Fine.'], /is for a merged work item \(ABC-12\), not pull request 40/);
+    await refused(['COU-1', '--verdict=pass', 'Fine.'], /needs --at=<commit>/);
+    await refused(['COU-1', '--verdict=pass', '--at=1a2b3c4'], /needs what you checked/);
+    await refused(['COU-9', '--as=ui-review', '--verdict=pass', '--at=1a2b3c4', 'Fine.'], /COU-9 is not merged work in Review \(it is in unstarted\)/);
+    await refused(['COU-6', '--as=ui-review', '--verdict=pass', '--at=1a2b3c4', 'Fine.'], /COU-6 is held by claude-ui-2/);
+    await refused(['COU-1', '--verdict=pass', '--at=1a2b3c4', 'Fine.'], /--at=1a2b3c4 doesn't contain #40, the last pull request merged for COU-1 \(abc1234\)/);
+    assert.deepEqual(gh.log, ['contains 1a2b3c4 abc1234def']);
+    gh = board({ contains: () => { throw Object.assign(new Error('Not Found'), { status: 404 }); } });
+    await assert.rejects(go(gh, ['COU-1', '--verdict=pass', '--at=1a2b3c4', 'Fine.']), /getcouchy\/couchy has no such commit/);
+  });
+});
+
+test('a ui-review\'s fail is the feedback the builder who takes the item back is given', async () => {
+  const at = (h, body) => ({ id: h, body, created_at: ago(h), updated_at: ago(h) });
+  const gh = fake({
+    issues: [issue('COU-1', ['swarm/focus', 'qa-verdict/fail'])],
+    ...shippedIn('COU-1', 40, 'abc1234def'),
+    comments: { 'COU-1': [
+      at(40, 'Looks good.'),
+      at(3, 'Save stays off with one choice.\n\n<!-- agent: claude-ui-1 ui-review: fail at 1a2b3c4 -->'),
+      at(2, 'Released by codex: out of time\n\n<!-- agent: codex -->'),
+      at(1, 'QA by Claude: pass.\n\n<!-- agent: claude-ui-2 ui-review: pass at 1a2b3c4 -->'),
+    ] },
+  });
+  const { returned } = await returnedFrom(gh, (await gh.openIssues())[0]);
+  assert.deepEqual(returned.feedback.map((f) => f.text.split('\n')[0]), ['Save stays off with one choice.'], 'not what was said before the merge, nor an agent\'s other comments');
+  assert.match(returned.how, /This came back from QA: #40 shipped it, and the feedback says what failed/);
+  const job = await next(gh, { me: 'codex', doClaim: false });
+  assert.deepEqual([job.job, job.issue, job.returned.feedback.length], ['implement', 'COU-1', 1]);
+  assert.equal('ui' in job, false, 'no build job asks for a label on its PR any more');
+});
+
+test('work that came back from QA is started before new work, in focus or not, by a builder too', async () => {
+  const waiting = { 'COU-3': { pull: 40, sha: 'm40', at: ago(30), failed: true }, 'COU-8': { pull: 41, sha: 'm41', at: ago(20) } };
+  const board = (repo?) => fake({
+    repo,
+    issues: [
+      issue('COU-1', ['swarm/focus'], { priority: 'urgent' }),
+      issue('COU-2', ['area/app', 'qa-verdict/fail'], { created_at: ago(50) }), // a ui-review failed it
+      issue('COU-3', ['area/app'], { stage: 'started', created_at: ago(90) }), // the owner sent it back: the sweep's record says so
+      issue('COU-4', ['area/app']), // new, and out of focus: nobody starts it
+      issue('COU-5', ['area/app', 'qa-verdict/fail', 'swarm/agent/grok']), // somebody is fixing it
+      issue('COU-90', ['swarm/desk'], { stage: 'backlog', title: 'Agent desk' }),
+    ],
+    comments: { 'COU-90': [{ id: 1, body: `The Agent sweep reads this back on its next run.\n\n<!-- swarm-waiting: ${JSON.stringify(waiting)} -->`, created_at: ago(1), updated_at: ago(1) }] },
+  });
+  const ctx = { me: 'codex', can: new Set(), wrote: new Set(), skip: new Set(), scope: 'all' };
+  const found = await FUNCTIONS.start.candidates(snapshot(board()), ctx);
+  // What came back first, the older of them first, then what is in focus. One somebody holds is theirs.
+  assert.deepEqual(found.map((c) => [c.ref, c.why, c.weight]), [['COU-3', null, 2], ['COU-2', null, 2], ['COU-1', null, 1]]);
+  for (const role of ['general', 'builder']) {
+    const job = await next(board(), { me: 'codex', role, doClaim: false });
+    assert.deepEqual([job.job, job.issue, job.focus], ['implement', 'COU-3', null], role);
+  }
+  assert.deepEqual((await queueOf([board()], { me: 'codex' })).map((i) => i.key), ['COU-3', 'COU-2', 'COU-1'], 'the queue a run is refilled from counts them');
+  // Across repositories too: one that came back anywhere comes before new work in the home repository.
+  const home = fake({ issues: [issue('COU-11', ['swarm/focus'], { priority: 'urgent' })] });
+  const job = await nextAcross([home, board('getcouchy/couchy-agent')], { me: 'codex', doClaim: false });
+  assert.deepEqual([job.repo, job.issue], ['getcouchy/couchy-agent', 'COU-3']);
+  // Nobody taking it is overdue like any work in focus; new work out of focus still isn't.
+  const late = (await sweep(board(), { now: NOW, limits: LIMITS })).overdue.filter((o) => o.kind === 'ready').map((o) => o.number);
+  assert.deepEqual(late, ['COU-1', 'COU-2', 'COU-3']);
+  // A desk that can't be read leaves the label to say, and costs nothing else.
+  const blind = board();
+  blind.comments = async () => { throw new Error('502'); };
+  const fromLabels = await FUNCTIONS.start.candidates(snapshot(blind), ctx);
+  assert.deepEqual(fromLabels.map((c) => c.ref), ['COU-2', 'COU-1']);
+});
+
+test('sweep: a ui tick\'s lock in Review lapses like any other, and the owner\'s list is what has a verdict', async () => {
+  const functions = Object.values(FUNCTIONS).filter((f) => f.name !== 'auto-merge');
+  const labeled = (name, h) => [{ event: 'labeled', label: { name }, created_at: ago(h) }];
+  const gh = fake({
+    qa: [
+      inReview('COU-1', ['area/app'], { updated_at: ago(30) }),
+      inReview('COU-2', ['area/app', 'qa-verdict/pass'], { updated_at: ago(5) }),
+      inReview('COU-3', ['area/app', 'swarm/agent/claude-ui-1'], { updated_at: ago(3) }),
+      inReview('COU-4', ['swarm/tech-design'], { state: 'open', updated_at: ago(4) }),
+      inReview('COU-5', ['area/app', 'swarm/agent/claude-ui-2'], { updated_at: ago(1) }),
+      inReview('COU-8', ['area/app', 'qa-verdict/not-judged', 'swarm/agent/codex'], { updated_at: ago(1) }),
+    ],
+    events: { 'COU-3': labeled('swarm/agent/claude-ui-1', 3), 'COU-5': labeled('swarm/agent/claude-ui-2', 1), 'COU-8': labeled('swarm/agent/codex', 1) },
+  });
+  const result = await sweep(gh, { now: NOW, limits: LIMITS, functions });
+  assert.deepEqual(result.fixed, ["COU-3: claude-ui-1's lock had been on for over 90 minutes; removed."]);
+  const lines = (section) => result.overdue.filter((o) => o.section === section).map((o) => o.line);
+  // A fresh lock on work that waits for its walk is expected; one on work with a verdict is on nothing a tick does.
+  assert.deepEqual(lines('Claims'), ['COU-8 is held by codex but is not ready (it is in qa).']);
+  assert.deepEqual(result.locks.map((l) => [l.number, l.agent]), [['COU-5', 'claude-ui-2'], ['COU-8', 'codex']]);
+  assert.deepEqual(lines('Merged work waiting for a UI review'), ['COU-1 Issue COU-1 has waited 30 hours in Review for a ui-review in a browser.']);
+  assert.deepEqual(result.overdue.find((o) => o.key === 'ui-review:COU-1').kind, 'ui-review');
+  assert.deepEqual(lines('Waiting for your review'), ['COU-2 Issue COU-2 (ui-review: pass)', 'COU-4 Issue COU-4', 'COU-8 Issue COU-8 (ui-review: not-judged)']);
+  // Where no role runs ui-review, everything in Review is the owner's, as before.
+  const without = await sweep(gh, { now: NOW, limits: LIMITS, functions: functions.filter((f) => f.name !== 'ui-review') });
+  assert.deepEqual(without.overdue.filter((o) => o.section === 'Waiting for your review').map((o) => o.number), ['COU-1', 'COU-2', 'COU-3', 'COU-4', 'COU-5', 'COU-8']);
+  assert.equal(without.overdue.some((o) => o.kind === 'ui-review'), false);
 });

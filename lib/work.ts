@@ -7,7 +7,7 @@ import { isKey } from './workitems.ts';
 import { snapshot } from './snapshot.ts';
 import {
   BASE_BRANCH, FOCUS, REVIEWED, blockGraph, canonical, closingIssues, downstream, handsOff, isReviewable, linkedPulls,
-  partOfIssues, priorityRank, providers, refsOf, splitFrom,
+  partOfIssues, priorityRank, providers, refsOf, splitFrom, uiVerdictIn,
 } from './rules.ts';
 
 /** How long something has waited, as the desk says it: hours, or days from two of them. */
@@ -188,30 +188,41 @@ const PR_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/;
 const AGENT_MARKER = /<!-- agent(?:-heartbeat)?: /;
 
 /**
- * Whether a work item came back from QA: a merged PR closes it, yet it is
- * open again, because the owner sent it back to Todo with a comment saying
- * which criterion failed (PROTOCOL.md, "Where the work is"). Then the job
- * carries `returned`: the PRs that shipped it, the people's comments since
- * the last of them merged, and how to go on, so the agent fixes what failed
- * rather than building the item again. {} for any other item. The merged PRs
- * are found among the item's links: the sweep links each PR it follows. An
- * item that was split was shipped by the PRs that closed its parts.
+ * The merged pull requests that shipped a work item, the oldest merge first:
+ * [{ pull, url, merged_at, sha: its merge commit }]. They are found among the
+ * item's links: the sweep links each PR it follows. An item that was split was
+ * shipped by the PRs that closed its parts. [] for an item none shipped, or
+ * where the client can't say.
  */
-export async function returnedFrom(gh, item) {
-  if (!gh.links || !isKey(item.number)) return {};
+export async function shippedBy(gh, item) {
+  if (!gh.links || !isKey(item.number)) return [];
   const numbers = [...new Set((await gh.links(item.number))
     .map((l) => PR_URL.exec(l.url ?? '')).filter((m) => m && m[1] === gh.repo).map((m) => Number(m[2])))];
   const refs = [...refsOf(item), ...await gh.subIssues(item.number)];
   const merged = [];
   for (const n of numbers) {
     const pr = await gh.pull(n);
-    if (pr?.merged_at && closingIssues(pr.body).some((r) => refs.includes(r))) merged.push({ pull: n, url: pr.html_url, merged_at: pr.merged_at });
+    if (pr?.merged_at && closingIssues(pr.body).some((r) => refs.includes(r))) merged.push({ pull: n, url: pr.html_url, merged_at: pr.merged_at, sha: pr.merge_commit_sha ?? null });
   }
+  return merged.sort((a, b) => a.merged_at.localeCompare(b.merged_at));
+}
+
+/**
+ * Whether a work item came back from QA: a merged PR closes it, yet it is
+ * open again, because the owner sent it back to Todo with a comment saying
+ * which criterion failed, or a ui-review failed it (PROTOCOL.md, "Where the
+ * work is"). Then the job carries `returned`: the PRs that shipped it, the
+ * people's comments since the last of them merged and any ui-review's `fail`,
+ * and how to go on, so the agent fixes what failed rather than building the
+ * item again. {} for any other item.
+ */
+export async function returnedFrom(gh, item) {
+  const merged = (await shippedBy(gh, item)).map(({ pull, url, merged_at }) => ({ pull, url, merged_at }));
   if (!merged.length) return {};
-  merged.sort((a, b) => a.merged_at.localeCompare(b.merged_at));
   const since = merged.at(-1).merged_at;
+  // An agent's other comments (a release, a question) are not feedback; a ui-review's `fail` is what failed.
   const feedback = (await gh.comments(item.number))
-    .filter((c) => c.created_at > since && !AGENT_MARKER.test(c.body ?? ''))
+    .filter((c) => c.created_at > since && (!AGENT_MARKER.test(c.body ?? '') || uiVerdictIn(c.body)?.verdict === 'fail'))
     .map((c) => ({ at: c.created_at, text: c.body }));
   const shipped = merged.map((p) => `#${p.pull}`).join(', ');
   const how = feedback.length

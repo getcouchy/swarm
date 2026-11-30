@@ -26,9 +26,9 @@ const pull = (number, labels, extra = {}) => ({ number, title: `PR ${number}`, l
 const verdict = (v) => ({ body: `<!-- agent: grok verdict: ${v} -->`, state: 'COMMENTED', user: { login: 'owner', type: 'User' }, submitted_at: ago(0.5), trusted: true });
 
 /** A repository that answers reads and refuses every write, unless `writes` lets it. */
-function repo({ name = 'getcouchy/couchy', issues = [], pulls = [], reviews = {}, checks = {}, writes = false }: Untyped = {}) {
+function repo({ name = 'getcouchy/couchy', issues = [], pulls = [], qa = [], reviews = {}, checks = {}, writes = false }: Untyped = {}) {
   const log = [];
-  const find = (n) => [...issues, ...pulls].find((i) => i.number === n);
+  const find = (n) => [...issues, ...qa, ...pulls].find((i) => i.number === n);
   const write = (what) => async (n, label) => {
     if (!writes) throw new Error(`${what} ${n}: a function wrote`);
     log.push(`${what} ${n} ${label ?? ''}`.trim());
@@ -41,6 +41,7 @@ function repo({ name = 'getcouchy/couchy', issues = [], pulls = [], reviews = {}
     repo: name,
     openPulls: async () => pulls,
     openIssues: async (labels = []) => issues.filter((i) => i.state === 'open' && labels.every((l) => i.labels.some((x) => x.name === l))),
+    inQA: async () => qa,
     subIssues: async () => [],
     requiredChecks: async () => [],
     checks: async (sha) => checks[sha] ?? [],
@@ -67,8 +68,9 @@ const board = (extra?) => repo({
     pull(21, ['swarm/pr'], { body: 'Closes #8' }),
     pull(22, ['swarm/pr'], { body: 'Closes #2' }),
     pull(23, ['swarm/pr'], { body: 'Part of #3', draft: true }),
-    pull(24, ['swarm/pr', 'swarm/ui'], { body: 'Closes #11' }),
   ],
+  // Merged work in Review: closed, and a ui-review's until it has a verdict.
+  qa: [issue('COU-30', ['area/app'], { stage: 'qa', state: 'closed' }), issue('COU-31', ['area/app', 'qa-verdict/pass'], { stage: 'qa', state: 'closed' })],
   checks: { sha20: [{ name: 'check', conclusion: 'failure' }] },
   reviews: { 21: [verdict('ok')] },
   ...extra,
@@ -95,7 +97,7 @@ test('every function keeps the contract: it reads, offers what it found, and wri
       if (fn.locks) assert.ok(job.lock != null, `${fn.name}: its job carries its lock`);
     }
     // What it says is overdue, it says from reading alone, each line keyed and placed.
-    const late = await fn.overdue?.(view, { now: Date.now() + 1000 * 3_600_000, limits: { ready: 4, review: 4, fix: 2, hold: 24 }, released: new Set() }) ?? [];
+    const late = await fn.overdue?.(view, { now: Date.now() + 1000 * 3_600_000, limits: { ready: 4, review: 4, uiReview: 12, fix: 2, hold: 24 }, released: new Set() }) ?? [];
     for (const o of late) assert.ok(o.section && o.line && /^[a-z-]+:/.test(o.key), `${fn.name}: ${JSON.stringify(o)}`);
   }
 });

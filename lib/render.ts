@@ -67,8 +67,8 @@ export function vars(cfg) {
     'merge.byTicks': cfg.merge.keptBy === 'ticks' ? true : null,
     'qa.labels': cfg.qa.labels.length ? listed(cfg.qa.labels, 'or') : null,
     'qa.skipLabels': cfg.qa.skipLabels.length ? listed(cfg.qa.skipLabels, 'and') : null,
-    // The labels that say a work item changes what people see: its PRs wait for a ui-review too.
-    'ui.labels': cfg.uiReview.labels.length ? listed(cfg.uiReview.labels, 'or') : null,
+    // The label group a ui-review's verdict on a merged work item goes in: `qa-verdict/pass`.
+    'ui.verdicts': cfg.uiReview.verdicts,
     'tick.minutes': cfg.tick.minutes,
     'tick.ceiling': cfg.tick.ceiling,
     'claim.minutes': cfg.sweep.claimMinutes,

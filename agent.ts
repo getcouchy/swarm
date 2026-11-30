@@ -28,6 +28,9 @@
 //                                                item's): a review's verdict posted with its marker, a pm's or
 //                                                architect's submit, else the lock off; each job carries its own
 //   node ../swarm/agent.mjs show ABC-12      a work item as Markdown, with its comments and attachments
+//   node ../swarm/agent.mjs verified         the newest commit on the base branch with no unwalked or failed work in it,
+//                                            as the sweep last recorded it (lib/verified.ts); needs no AGENT_NAME,
+//                                            and exits 1 when there is none to give
 //   node ../swarm/agent.mjs images ABC-12    download its description's images and its attachments to read
 // Every tick also has describe, create, blocked-by, labels, attach and
 // submit on a work item (breakdown.ts; PROTOCOL.md, "PM ticks"), and each
@@ -71,13 +74,14 @@ import { config } from './lib/config.ts';
 import { ROLES, isValidProvider, roleOf } from './lib/rules.ts';
 import { checkRoles, tickTimes } from './lib/engine.ts';
 import { timeCommand } from './lib/timing.ts';
+import type { Untyped } from './lib/untyped.ts';
 
 /**
  * How the agent ran this script, for the `then` commands it prints: the file it
  * ran (the .mjs shim while there is one), from where it ran it. A copy run from
  * origin/main is handed the original's path in SWARM_ENTRY.
  */
-export const entryOf = (self: URL, { cwd = process.cwd(), env = process.env } = {}) =>
+export const entryOf = (self: URL, { cwd = process.cwd(), env = process.env }: Untyped = {}) =>
   env.SWARM_ENTRY || relative(cwd, fileURLToPath(self));
 
 /** The command line: what the .mjs shim and a direct run call. `self` is the file the caller ran. */
@@ -95,7 +99,8 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
     process.exit(0);
   }
   const me = process.env.AGENT_NAME || process.env.AGENT_PROVIDER; // the old variable still works
-  if (!isValidProvider(me)) {
+  // `verified` only reads, and a deploy script runs it: it needs no name.
+  if (cmd !== 'verified' && !isValidProvider(me)) {
     console.error('Set AGENT_NAME to your name: lower-case letters, digits and hyphens (codex, grok, claude-2).');
     process.exit(2);
   }
@@ -157,7 +162,7 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
   const { out, event } = result;
   console.log(JSON.stringify(out, null, 2));
   await writeEvent(process.env.TICK_EVENTS_FILE, event);
-  if (out.claimed === false || out.labelled === false) process.exit(1);
+  if (out.claimed === false || out.labelled === false || out.commit === null) process.exit(1);
 }
 
 if (import.meta.main) await main(process.argv.slice(2), { self: new URL(import.meta.url) });

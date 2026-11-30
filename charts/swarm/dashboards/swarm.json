@@ -1829,13 +1829,69 @@
       "id": 26
     },
     {
+      "type": "timeseries",
+      "title": "Verified commit: merges behind, and what holds it",
+      "description": "How far the base branch's head is past the newest commit with no unwalked or failed work in it, and the merged work items that hold that commit, by why. Only where a role runs ui-review.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${prometheus}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prometheus}"
+          },
+          "expr": "max(swarm_verified_behind{repository=\"$repository\"})",
+          "legendFormat": "merges behind"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prometheus}"
+          },
+          "expr": "max by (why) (swarm_verified_held_by{repository=\"$repository\"})",
+          "legendFormat": "held by: {{why}}"
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 97,
+        "w": 24,
+        "h": 6
+      },
+      "id": 39
+    },
+    {
       "id": 29,
       "type": "row",
       "title": "Runner",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 97,
+        "y": 103,
         "w": 24,
         "h": 1
       }
@@ -1881,7 +1937,7 @@
       "description": "Runs each agent's tick runner finished, by how they ended (getcouchy/agent-runner's tick_runs_total).",
       "gridPos": {
         "x": 0,
-        "y": 98,
+        "y": 104,
         "w": 12,
         "h": 7
       },
@@ -1949,7 +2005,7 @@
       "description": "Running from the runner's start push until its end push. One left running past the timeout is a run whose container died.",
       "gridPos": {
         "x": 12,
-        "y": 98,
+        "y": 104,
         "w": 4,
         "h": 7
       },
@@ -1992,7 +2048,7 @@
       ],
       "gridPos": {
         "x": 16,
-        "y": 98,
+        "y": 104,
         "w": 8,
         "h": 7
       },
@@ -2005,7 +2061,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 105,
+        "y": 111,
         "w": 24,
         "h": 1
       }
@@ -2037,7 +2093,7 @@
       ],
       "gridPos": {
         "x": 0,
-        "y": 106,
+        "y": 112,
         "w": 24,
         "h": 12
       },

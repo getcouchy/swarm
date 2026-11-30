@@ -19,6 +19,7 @@ const IS = Symbol('snapshot');
 const READS: Record<string, (...args: Untyped[]) => string> = {
   openPulls: () => '',
   openIssues: (labels = []) => labels.join('\n'),
+  inQA: () => '',
   subIssues: (ref, depth) => `${ref}|${depth ?? ''}`,
   blockers: (item) => String(item.number),
   blocking: (item) => String(item.number),
@@ -38,7 +39,7 @@ export const isSnapshot = (gh) => Boolean(gh?.[IS]);
  * property and method is the client's own. A snapshot of a snapshot is the
  * same snapshot. `fresh()` is a new one of the same client; `client` is the
  * client itself. `seed` gives what the caller has read already, as the reads
- * with no arguments would answer it ({ openIssues, openPulls }): the sweep
+ * with no arguments would answer it ({ openIssues, openPulls, inQA }): the sweep
  * hands over the lists it changes in place, so the functions read them as
  * changed, a dry run included.
  */

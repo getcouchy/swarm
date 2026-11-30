@@ -28,10 +28,11 @@ import { checkRoles, functionsInUse, lockExpected } from './lib/engine.ts';
 import { snapshot } from './lib/snapshot.ts';
 import { age, board, lastLabeled } from './lib/work.ts';
 import { keepAutoMerge, toolsKeepAutoMerge } from './lib/automerge.ts';
+import { trackVerified, verifiedLine, verifiedMarkers } from './lib/verified.ts';
 import {
-  AGENT_PREFIX, BLOCKED, DESK, HANDS_OFF, HOLD, REVIEW_ONLY, SWARM_PR, NEEDS_HUMAN, UI, agentOf, canonical, claimWinner, closingIssues, handsOff,
+  AGENT_PREFIX, BLOCKED, DESK, HANDS_OFF, HOLD, REVIEW_ONLY, SWARM_PR, NEEDS_HUMAN, agentOf, canonical, claimWinner, closingIssues, handsOff,
   heartbeatId, isReady, isReviewOnly, isReviewable, isSwarmPull, pullState, lockLapsed, hoursSince, labelNames, linkedPulls, blockGraph, downstream,
-  linkedTo, needsQA, openParents, partOfIssues, providers, refText, whyNotClaimable, lastVerdict,
+  linkedTo, needsQA, openParents, partOfIssues, providers, refText, uiVerdict, uiVerdictLabels, whyNotClaimable, lastVerdict,
 } from './lib/rules.ts';
 import type { Untyped } from './lib/untyped.ts';
 
@@ -48,7 +49,6 @@ export const LABELS = [
   [HANDS_OFF, '000000', 'The owner is handling this. No agent starts, fixes, continues, reviews or merges it.'],
   [SWARM_PR, 'c5def5', 'A pull request the agents opened. It is theirs to review, fix, continue and merge.'],
   [REVIEW_ONLY, 'bfdadc', 'A person\'s pull request the agents review but never fix, continue or merge. See PROTOCOL.md.'],
-  [UI, 'c2e0c6', 'Changes what people see: waits for a ui-review in a browser too. See PROTOCOL.md.'],
 ];
 
 /**
@@ -126,7 +126,7 @@ export async function findDesk(gh, issues) {
 
 
 /**
- * limits: { claim (minutes), ready, review, fix, hold, heartbeat } in hours.
+ * limits: { claim (minutes), ready, review, uiReview, fix, hold, heartbeat } in hours.
  * Returns what the desk shows, { fixed: [line], overdue: [{ key, section, line }], desk },
  * and the same facts for the metrics (docs/metrics.md):
  *   overdue[]    also { kind, number, agent, since }: the key's prefix, the item
@@ -148,10 +148,12 @@ export async function sweep(gh, { now = Date.now(), limits, functions = function
   const fixedCounts: Untyped = { lock_lapsed: 0, lock_doubled: 0 };
   const states = new Map(); // PR number -> its state, where a loop below worked it out
 
-  const [issues, pulls] = await Promise.all([gh.openIssues(), gh.openPulls()]);
+  const [issues, pulls, inReview] = await Promise.all([gh.openIssues(), gh.openPulls(), gh.inQA?.() ?? []]);
   // The functions read through a snapshot of these same lists, which the run
   // changes in place as it frees locks and labels PRs: they see what it did.
-  const view = snapshot(gh, { openIssues: issues, openPulls: pulls });
+  const view = snapshot(gh, { openIssues: issues, openPulls: pulls, inQA: inReview });
+  // Merged work in Review is closed, so it isn't among `issues`; a ui tick's lock on it is a lock like any other.
+  const lockable = [...issues, ...inReview.filter((q) => !issues.some((i) => i.number === q.number))];
   const b = board(view);
   if (gh.findIssue) fixed.push(...await moveHandedOff(gh, issues));
   const linked = linkedPulls(pulls);
@@ -167,7 +169,7 @@ export async function sweep(gh, { now = Date.now(), limits, functions = function
 
   // Locks that outlived any tick: the agent crashed, ran dry or forgot. The
   // label comes off, on an issue or a PR, and the work is anyone's again.
-  for (const item of [...issues, ...pulls].filter((i) => providers(i).length)) {
+  for (const item of [...lockable, ...pulls].filter((i) => providers(i).length)) {
     const events = await gh.events(item.number);
     for (const holder of providers(item)) {
       // The item's history doesn't always say when: a tracker can fold what happens in an item's first
@@ -193,7 +195,7 @@ export async function sweep(gh, { now = Date.now(), limits, functions = function
     }
   }
   // Doubled locks.
-  for (const issue of issues.filter((i) => providers(i).length)) {
+  for (const issue of lockable.filter((i) => providers(i).length)) {
     const held = providers(issue);
     for (const loser of held.filter((p) => p !== claimWinner(issue))) {
       await gh.removeLabel(issue.number, AGENT_PREFIX + loser);
@@ -249,10 +251,6 @@ export async function sweep(gh, { now = Date.now(), limits, functions = function
     }
   }
 
-  // What each function some role runs has the sweep write for it (ui-review: `swarm/ui` on a PR that changes what people see).
-  const tended = [];
-  for (const fn of functions) tended.push(...((await fn.tend?.(view, { now, limits })) ?? []));
-
   // What has waited too long: each function some role runs says for its own
   // work (lib/functions/), in the order the roles name them. The run's own
   // checks (Needs you, Review, heartbeats) follow.
@@ -294,8 +292,11 @@ export async function sweep(gh, { now = Date.now(), limits, functions = function
   for (const pr of pulls.filter((p) => labelNames(p).includes(HOLD))) labelled.hold.push({ number: pr.number, agent: agentOf(pr) });
 
   // Merged work waiting for the owner to walk its acceptance criteria, and technical designs to merge.
-  for (const item of (await gh.inQA?.()) ?? []) {
-    flag('Waiting for your review', `qa:${item.number}`, `${refText(item.number)} ${item.title}`, { number: item.number, since: item.updated_at });
+  // Not what a function some role runs takes in Review first (a ui-review's walk): that is the owner's
+  // once it has a verdict, which its line then carries.
+  for (const item of inReview.filter((i) => !lockExpected(i, functions))) {
+    const verdict = uiVerdict(item);
+    flag('Waiting for your review', `qa:${item.number}`, `${refText(item.number)} ${item.title}${verdict ? ` (ui-review: ${verdict})` : ''}`, { number: item.number, since: item.updated_at });
   }
 
   // Agents that stopped ticking.
@@ -325,8 +326,12 @@ export async function sweep(gh, { now = Date.now(), limits, functions = function
   });
   const pullStates = pulls.filter(isReviewable)
     .map((pr) => ({ number: pr.number, state: states.get(pr.number) ?? (pr.draft ? 'draft' : 'waiting'), agent: agentOf(pr) }));
-  const { lines: followed, linked: linkedPairs } = await followPulls(gh, { pulls: pulls.filter((p) => !handsOff(p)), stored: deskState(desk, stateComment), now });
-  return { fixed, overdue, desk, stateComment, pulls: pullStates, issues: issueStates, locks, heartbeats, fixedCounts, labelled, followed, linked: linkedPairs, merges, tended };
+  const stored = deskState(desk, stateComment);
+  const { lines: followed, linked: linkedPairs, merged } = await followPulls(gh, { pulls: pulls.filter((p) => !handsOff(p)), stored, now });
+  // The verified commit, where some role's function walks merged work: without one, nothing ever gives a verdict.
+  const walked = functions.some((f) => f.holds?.includes('qa'));
+  const { waiting, verified, lines: verifiedLines } = walked && gh.findIssue ? await trackVerified(gh, { stored, merges: merged, now }) : { waiting: {}, verified: null, lines: [] };
+  return { fixed, overdue, desk, stateComment, pulls: pullStates, issues: issueStates, locks, heartbeats, fixedCounts, labelled, followed, linked: linkedPairs, merges, waiting, verified, verifiedLines };
 }
 
 const LINKED = /<!-- swarm-linked: (.*?) -->/s;
@@ -369,15 +374,21 @@ export function readLinked(body) {
  * moves back to Backlog stays there while its PR is open. One that closes it and merged in the last two days moves it
  * to Review when it needs the owner's QA (rules.ts, needsQA), else to Done. Each
  * merge moves its item once (an `item>pr` pair beside the `item<pr` links), so
- * an item the owner sends back to Todo stays there. A PR may name an item by
+ * an item the owner sends back to Todo stays there. A merge also takes a
+ * ui-review's verdict label off its item, whoever moved the item to Review: the
+ * verdict was on what the base branch held before, so the item is walked again.
+ * A PR may name an item by
  * its key or by the GitHub issue it was copied from. An item split into
- * sub-issues follows those instead (finishSplit). Returns the lines to log and
- * the pairs recorded so far.
+ * sub-issues follows those instead (finishSplit). Returns the lines to log,
+ * the pairs recorded so far, and `merged`: the merges it followed into Review
+ * this run, [{ key, pull, sha, at }], for the verified commit (verified.ts).
  */
 export async function followPulls(gh, { pulls, stored = '', now = Date.now() }) {
-  if (!gh.findIssue) return { lines: [], linked: [] };
+  if (!gh.findIssue) return { lines: [], linked: [], merged: [] };
   const seen = new Set(readLinked(stored));
   const lines = [];
+  const merged = [];
+  const intoReview = (item, pr) => merged.push({ key: item.number, pull: pr.number, sha: pr.merge_commit_sha ?? null, at: pr.merged_at });
   const link = async (item, pr) => {
     const pair = `${item.number}<${pr.number}`;
     if (seen.has(pair)) return;
@@ -400,15 +411,44 @@ export async function followPulls(gh, { pulls, stored = '', now = Date.now() }) 
     for (const ref of closingIssues(pr.body)) {
       const item = await gh.findIssue(ref);
       const moved = item && `${item.number}>${pr.number}`;
-      if (!item || item.state !== 'open' || seen.has(moved)) continue;
+      if (!item || seen.has(moved)) continue;
+      if (item.state !== 'open') {
+        // In Review already: the tracker's own link to GitHub, or a person, moved it before this run saw the merge.
+        if (item.stage !== 'qa') continue;
+        await link(item, pr);
+        seen.add(moved);
+        intoReview(item, pr);
+        lines.push(...await unwalk(gh, item, `PR #${pr.number} merged`));
+        continue;
+      }
       const stage = await gh.setStage(item.number, needsQA(item, await gh.openIssues()) ? 'qa' : 'completed');
       await link(item, pr);
       seen.add(moved);
       lines.push(`${item.number} is ${stage === 'qa' ? 'in Review' : 'Done'}: PR #${pr.number} merged.`);
+      if (stage === 'qa') {
+        intoReview(item, pr);
+        lines.push(...await unwalk(gh, item, `PR #${pr.number} merged`));
+      }
     }
   }
   lines.push(...await finishSplit(gh, { pulls, seen }));
-  return { lines, linked: [...seen].slice(-1000) };
+  return { lines, linked: [...seen].slice(-1000), merged };
+}
+
+/**
+ * Take a ui-review's verdict label off a work item whose code has changed
+ * since (`why`), so the label describes what is on the base branch and the
+ * item waits for a walk again. `item` is updated in place. Returns the lines
+ * to log.
+ */
+async function unwalk(gh, item, why) {
+  const lines = [];
+  for (const name of uiVerdictLabels(item)) {
+    await gh.removeLabel(item.number, name);
+    item.labels = item.labels.filter((l) => canonical(l.name ?? l) !== name);
+    lines.push(`${item.number}: \`${name}\` taken off: ${why} since that verdict.`);
+  }
+  return lines;
 }
 
 /**
@@ -430,6 +470,7 @@ async function finishSplit(gh, { pulls, seen }) {
     if (!seen.has(done)) {
       const stage = await gh.setStage(item.number, needsQA(item, open) ? 'qa' : 'completed');
       lines.push(`${item.number} is ${stage === 'qa' ? 'in Review' : 'Done'}: its sub-issues are done.`);
+      if (stage === 'qa') lines.push(...await unwalk(gh, item, 'its sub-issues are done'));
     }
     seen.delete(done); // to the end: `linked` keeps the newest entries
     seen.add(done);
@@ -481,7 +522,7 @@ export function countLabelled(prev, labelled) {
   return next;
 }
 
-export function deskBody(overdue, now, counters?, { comments = true, linked = [], recent = {} }: Untyped = {}) {
+export function deskBody(overdue, now, counters?, { comments = true, linked = [], recent = {}, waiting = null, verified = null }: Untyped = {}) {
   const sections = [...new Set(overdue.map((o) => o.section))];
   return [
     'What the agents (Claude, Codex, Grok…) are behind on, rewritten by every run of the Agent sweep (see `PROTOCOL.md` in ' + (config.toolsRepo ?? 'the swarm\'s tools') + '). ' +
@@ -491,12 +532,14 @@ export function deskBody(overdue, now, counters?, { comments = true, linked = []
     ...(overdue.length
       ? sections.flatMap((s) => [`### ${s}`, '', ...overdue.filter((o) => o.section === s).map((o) => `- ${o.line}`), ''])
       : ['Nothing is overdue.', '']),
+    ...(verified ? [verifiedLine(verified), ''] : []),
     `As of ${new Date(now).toISOString().slice(0, 16).replace('T', ' ')} UTC.`,
     '',
     `<!-- agent-desk-state: ${JSON.stringify(overdue.map((o) => o.key).sort())} -->`,
     ...(counters ? [`<!-- swarm-counters: ${JSON.stringify(counters)} -->`] : []),
     ...(linked.length ? [`<!-- swarm-linked: ${JSON.stringify(linked)} -->`] : []),
     ...(Object.keys(recent).length ? [`<!-- swarm-recent: ${JSON.stringify(recent)} -->`] : []),
+    ...verifiedMarkers({ waiting, verified }),
   ].join('\n');
 }
 
@@ -505,7 +548,7 @@ export function deskBody(overdue, now, counters?, { comments = true, linked = []
  * once with what is newly overdue and what the sweep fixed. Returns the
  * counters it wrote into the body.
  */
-export async function writeDesk(gh, { desk, stateComment = null, overdue, fixed, labelled = { needsHuman: [], hold: [] }, linked = [], now = Date.now(), comments = true }) {
+export async function writeDesk(gh, { desk, stateComment = null, overdue, fixed, labelled = { needsHuman: [], hold: [] }, linked = [], waiting = null, verified = null, now = Date.now(), comments = true }) {
   const stored = deskState(desk, stateComment);
   const counters = countLabelled(readCounters(stored), labelled);
   const read = (re, empty) => {
@@ -520,7 +563,7 @@ export async function writeDesk(gh, { desk, stateComment = null, overdue, fixed,
   const recent = Object.fromEntries(Object.entries(read(RECENT, '{}')).filter(([, at]) => hoursSince(at, now) < REMEMBER_HOURS));
   const fresh = overdue.filter((o) => ANNOUNCED.has(o.key.split(':')[0]) && !seen.includes(o.key) && !(o.key in recent));
   for (const o of overdue) recent[o.key] = new Date(now).toISOString();
-  const body = deskBody(overdue, now, counters, { comments, linked, recent });
+  const body = deskBody(overdue, now, counters, { comments, linked, recent, waiting, verified });
   // On a work item the markers go in a comment of their own; a GitHub issue keeps them in its body.
   const workItem = Boolean(gh.findIssue);
   const lines = body.split('\n');
@@ -563,6 +606,11 @@ export function sweepMetrics(reg, { result, counters, migrated = 0, limits, now 
   for (const o of result.overdue) reg.set('swarm_overdue_age_seconds', { number: n(o.number), kind: o.kind, agent: o.agent }, seconds(o.since));
   for (const [limit, value] of Object.entries<Untyped>(limits)) reg.set('swarm_limit_seconds', { limit }, value * (limit === 'claim' ? 60 : 3600));
   for (const [action, count] of Object.entries({ ...result.fixedCounts, label_migrated: migrated })) reg.set('swarm_sweep_fixed', { action }, count);
+  // Where some role walks merged work: how far the verified commit is behind, and what holds it.
+  if (result.verified) {
+    reg.set('swarm_verified_behind', {}, result.verified.behind);
+    for (const why of ['not walked', 'failed', 'fix not walked']) reg.set('swarm_verified_held_by', { why }, result.verified.counts?.[why] ?? 0);
+  }
   // increase() reads nothing from a series that first appears at 1, so each
   // agent this run saw (and '', an item with nobody on it) has its counters
   // out at 0 before anything is counted under it. Only an agent first seen in
@@ -597,6 +645,7 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
     claim: hours('CLAIM_MINUTES', process.env.AGENT_CLAIM_MINUTES || config.sweep.claimMinutes),
     ready: hours('READY_HOURS', config.sweep.readyHours),
     review: hours('REVIEW_HOURS', config.sweep.reviewHours),
+    uiReview: hours('UI_REVIEW_HOURS', config.sweep.uiReviewHours),
     fix: hours('FIX_HOURS', config.sweep.fixHours),
     hold: hours('HOLD_HOURS', config.sweep.holdHours),
     heartbeat: hours('HEARTBEAT_HOURS', config.sweep.heartbeatHours),
@@ -604,8 +653,8 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
   const result = await sweep(gh, { limits });
   for (const f of result.fixed) console.log(`fixed: ${f}`);
   for (const m of result.merges) console.log(`auto-merge: ${m}`);
-  for (const t of result.tended) console.log(`tended: ${t}`);
   for (const f of result.followed) console.log(`followed: ${f}`);
+  for (const v of result.verifiedLines) console.log(`verified: ${v}`);
   for (const o of result.overdue) console.log(`overdue: ${o.line}`);
   // DESK_COMMENTS=false: the desk's body is still rewritten, but nothing is commented.
   const counters = await writeDesk(gh, { ...result, comments: process.env.DESK_COMMENTS !== 'false' });

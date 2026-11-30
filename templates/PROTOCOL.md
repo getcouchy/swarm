@@ -41,7 +41,7 @@ What a work item's state means here:
 | Todo | ready for an agent to take |
 | In Progress, In Review | an agent has it, or a pull request for it is open, or it is split and its sub-issues are being built (see "Splitting a work item"); with none of these, it is ready again |
 | {{state.needsHuman}} | waiting on a person: an agent asked a question only they can answer, or needs a step only they can take (see "When to call a person"); no agent takes it |
-| {{state.qa}} | waiting on the owner's review; no agent takes it. Either a pull request that closes it merged and the owner is walking its acceptance criteria (QA), and it blocks nothing; or it is a technical design whose pull request waits for the owner to merge it, and it blocks until then |
+| {{state.qa}} | waiting on the owner's review; no agent {{#if role.ui}}builds on it or reviews it, and only a ui tick takes it, to walk it in a browser first (see "UI ticks"){{/if}}{{#unless role.ui}}takes it{{/unless}}. Either a pull request that closes it merged and the owner is walking its acceptance criteria (QA), and it blocks nothing; or it is a technical design whose pull request waits for the owner to merge it, and it blocks until then |
 | Done | a pull request that closes it merged, and it needed no QA or passed it |
 | Canceled | not doing it |
 
@@ -57,14 +57,15 @@ name no label that skips it, so every item goes to {{state.qa}}{{/unless}}. A pa
 goes to Done, and the item itself to {{state.qa}} or Done after its last part. Add
 `{{l.qa}}` to backend work whose result people will notice; nothing takes
 work out of {{state.qa}} but the owner, who moves it to Done when it passes, or back to
-Todo with a comment saying which criterion failed. Nothing takes work out of
+Todo with a comment saying which criterion failed{{#if role.ui}}, and a ui-review that fails
+it, whose comment says the same (see "UI ticks"){{/if}}. Nothing takes work out of
 {{state.needsHuman}} but the owner either, who moves it on (to Backlog or Todo) once
 they have answered. Don't move a work item to {{state.qa}} or Done yourself (`submit` moves
 a technical design to {{state.qa}}, and a "Task breakdown" item to Done), or to
 {{state.needsHuman}} other than with `needs-human`.
 
 An item back in Todo from {{state.qa}} is not new work: what shipped stays, and you fix
-only what the owner's comment says failed, on a fresh branch, in a new PR that
+only what the owner's comment{{#if role.ui}}, or the ui-review's,{{/if}} says failed, on a fresh branch, in a new PR that
 says `Closes <key>`. `next` tells you when an item came back (the job's
 `returned`: the merged PRs and the comments since); with no comment saying
 what failed, ask with `needs-human` rather than guess.
@@ -136,9 +137,7 @@ looks, until the label comes off. Only the owner adds or removes it.
 
 A pull request the agents opened carries `{{l.pr}}` for its whole life. That
 label, not the lock, is what lets the swarm review, fix and merge it.
-Put it on every PR you open.{{#if ui.labels}} A PR for a work item labelled
-{{ui.labels}} gets `{{l.ui}}` too (the job says so): it waits for a ui-review in a
-browser as well as the review (see "UI ticks").{{/if}}
+Put it on every PR you open.
 
 A person who wants the agents' review on their own PR, and nothing more, puts
 `{{l.reviewOnly}}` on it. Review it like any other (step {{step:review}}), and the
@@ -157,9 +156,6 @@ Every label this protocol owns starts with `{{ns}}` on GitHub, and is in the
 | `{{l.agent}}<name>` | that agent is working on this work item or PR right now | the agent, for the length of its tick |
 | `{{l.pr}}` | a PR the agents opened, which they review, fix and merge | the agent that opens it |
 | `{{l.reviewOnly}}` | a person's PR the agents review, and the `{{status}}` check gates, but never fix, continue or merge | the PR's author or the owner |
-{{#if ui.labels}}
-| `{{l.ui}}` | a PR that changes what people see: its work item is labelled {{ui.labels}}. Its merge waits for a ui-review's verdict as well as the review's (see "UI ticks") | the agent that opens it, and the sweep on any that lacks it |
-{{/if}}
 | `{{l.focus}}` | a work item to take first, beside the sprint (see "Focus") | the owner only |
 | `{{l.taskBreakdown}}` | make this work item ready to build: scope, acceptance criteria, labels, blockers, slices (see "PM ticks"); no tick builds it meanwhile | the owner only |
 | `{{l.design}}` | break it down, and design it in {{design}}: spec and wireframes (see "PM ticks"); no tick builds it meanwhile | the owner only |
@@ -544,8 +540,7 @@ every `{{l.pr}}` PR. What they couldn't change is listed on the Agent desk.
 - **Where `{{status}}` is a required check, {{#if merge.byTicks}}turn auto-merge on when you open the
   PR**{{/if}}{{#unless merge.byTicks}}auto-merge goes on when the PR opens**{{/unless}} (when it leaves draft, if it started as one). The `{{status}}` status on
   the PR's head is GitHub's own record of the review: green once the latest
-  verdict of every function that gates a merge is `ok` (the review's{{#if ui.labels}},
-  and on a PR labelled `{{l.ui}}` the ui-review's too{{/if}}),
+  verdict of every function that gates a merge is `ok` (today the review's alone),
   waiting until then and while `{{l.needsHuman}}` or `{{l.hold}}`
   is on the PR, red on a `changes`. Another function's verdict ends with its own
   name in the marker, `<!-- agent: <your name> <function>: ok -->`, and its
@@ -646,7 +641,17 @@ Step {{step:start}} starts only work in focus, in this order:
 3. **Age**: equal on both, the oldest. A part is as old as the item it is part
    of, so finishing comes before starting.
 
-When nothing in focus can be claimed (all held, blocked, or needing what you
+{{#if role.ui}}
+**A work item that came back from {{state.qa}} comes before all of these**, whether or
+not it is in focus, and for a builder too. It is one a ui-review failed (it
+carries the `fail` label of the `{{ui.verdicts}}` group), or one whose pull
+request merged and which is in Todo or In Progress again, whoever sent it
+back. What it shipped is on `{{base}}` and failed there, and it holds the
+verified commit ("UI ticks") until its fix is walked. Among several, the
+order above decides.
+
+{{/if}}
+When nothing in focus{{#if role.ui}} or back from {{state.qa}}{{/if}} can be claimed (all held, blocked, or needing what you
 lack), start nothing. Focus changes nothing in {{step-range:fix:review}}: PRs that need
 work{{#if merge.byTicks}}, auto-merge{{/if}} and reviews still come first, in or out of focus. Only the
 owner plans the sprint, sets priorities, and adds or removes the label.
@@ -679,7 +684,7 @@ waiting behind the rest.
 
 {{function:tech-design}}
 
-{{#if ui.labels}}
+{{#if role.ui}}
 ## UI ticks
 
 {{function:ui-review}}

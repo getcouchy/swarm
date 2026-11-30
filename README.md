@@ -118,7 +118,7 @@ two can't disagree.
 | `labels.aliases` | names labels had before, which are still read and which the sweep renames |
 | `merge.method`, `merge.keptBy` | how auto-merge merges: `squash`, `merge` or `rebase`; and who keeps it right: `ticks` (a role runs the `auto-merge` function) or `tools` (the sweep and `reviewed.mjs`, once the GitHub App may merge). The roles must agree, or every tool stops |
 | `qa.labels`, `qa.skipLabels` | which work goes to the owner's QA when it merges: any with one of the first, or with none of the second |
-| `uiReview.labels` | which work changes what people see in a browser: its PRs carry `swarm/ui` and wait for the `ui-review` function's verdict as well as the review's |
+| `uiReview.verdicts` | the label group in Linear whose labels are the `ui-review` function's verdict on a merged work item: `qa-verdict`, holding `pass`, `partial`, `fail` and `not-judged` |
 | `tick` | a tick's limit and ceiling, in minutes |
 | `sweep` | when the sweep frees a lock and reports what is overdue |
 | `bots` | the prefix of each agent's GitHub App, its org, and the first word of its sandbox's variables |
