@@ -48,6 +48,8 @@ series (`count by (state) (swarm_pulls)`).
 | `swarm_lock_age_seconds` | gauge | `number`, `agent`, `type` | How long the agent's lock has been on. `type` is `issue` (a work item) or `pull`. |
 | `swarm_overdue_age_seconds` | gauge | `number`, `kind`, `agent` | One series for each line on the desk: how long the item has been in that condition. 0 where the sweep has no time to measure from. An agent with several heartbeat comments has one line on the desk, from its newest. |
 | `swarm_limit_seconds` | gauge | `limit` | The limits the sweep ran with: `claim`, `ready`, `review`, `uiReview`, `fix`, `hold`, `heartbeat`. |
+| `swarm_verified_behind` | gauge | | How many merges the base branch's head is past the verified commit: the newest one with no unwalked or failed work in it. Only where a role runs `ui-review`. |
+| `swarm_verified_held_by` | gauge | `why` | Merged work items that hold the verified commit: `not walked`, `failed`, `fix not walked`. |
 | `swarm_sweep_fixed` | gauge | `action` | What the last run fixed: `lock_lapsed`, `lock_doubled`, `label_migrated`, and, once the settings' `merge.keptBy` is `tools`, `auto_merge_on` and `auto_merge_off`. |
 | `swarm_needs_human_total` | counter | `type`, `agent` | Times a work item went to Needs Human or `swarm/needs-human` went onto a pull request. |
 | `swarm_hold_total` | counter | `agent` | Times `swarm/hold` went onto a pull request. |

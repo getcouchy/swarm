@@ -526,6 +526,8 @@ test('a merge takes a ui-review\'s verdict off its item, whoever moved the item 
     'COU-2 is in Review: PR #61 merged.',
     'COU-2: `qa-verdict/fail` taken off: PR #61 merged since that verdict.',
   ]);
+  // The merges it followed into Review, for the verified commit: not the one whose item is Done.
+  assert.deepEqual(first.merged.map((m) => [m.key, m.pull, m.at]), [['COU-1', 60, '2026-11-16T10:00:00Z'], ['COU-2', 61, '2026-11-16T10:00:00Z']]);
   assert.deepEqual(fake.issues.map((i) => i.labelIds), [['l-app'], ['l-app'], ['l-pass'], ['l-pass']]);
   assert.deepEqual(fake.issues.map((i) => i.stateId), ['s-qa', 's-qa', 's-qa', 's-done']);
   // Once for each merge: a verdict given after it stays.

@@ -939,6 +939,13 @@ owner, not a failure. Never move a work item to Done: a pass waits in
 Review for the owner. When another pull request for the item merges, the
 sweep takes the verdict's label off, and the item is walked again.
 
+Your verdicts move the **verified commit**: the newest commit on `main`
+with no merged work before it that still waits for a walk or failed one. The
+sweep works it out on every run and writes it on the Agent desk, and
+`node ../swarm/agent.mjs verified` prints it, with what holds it. The item
+longest in Review is the one that holds it, which is why `next` offers that
+one first.
+
 ## What you may take
 
 - `swarm/needs/<thing>` on a work item (in Linear `needs-<thing>` in the

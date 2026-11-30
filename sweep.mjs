@@ -30,6 +30,7 @@ import { checkRoles, functionsInUse, lockExpected } from './lib/engine.mjs';
 import { snapshot } from './lib/snapshot.mjs';
 import { age, board, lastLabeled } from './lib/work.mjs';
 import { keepAutoMerge, toolsKeepAutoMerge } from './lib/automerge.mjs';
+import { trackVerified, verifiedLine, verifiedMarkers } from './lib/verified.mjs';
 import {
   AGENT_PREFIX, BLOCKED, DESK, HANDS_OFF, HOLD, REVIEW_ONLY, SWARM_PR, NEEDS_HUMAN, agentOf, canonical, claimWinner, closingIssues, handsOff,
   heartbeatId, isReady, isReviewOnly, isReviewable, isSwarmPull, pullState, lockLapsed, hoursSince, labelNames, linkedPulls, blockGraph, downstream,
@@ -326,8 +327,12 @@ export async function sweep(gh, { now = Date.now(), limits, functions = function
   });
   const pullStates = pulls.filter(isReviewable)
     .map((pr) => ({ number: pr.number, state: states.get(pr.number) ?? (pr.draft ? 'draft' : 'waiting'), agent: agentOf(pr) }));
-  const { lines: followed, linked: linkedPairs } = await followPulls(gh, { pulls: pulls.filter((p) => !handsOff(p)), stored: deskState(desk, stateComment), now });
-  return { fixed, overdue, desk, stateComment, pulls: pullStates, issues: issueStates, locks, heartbeats, fixedCounts, labelled, followed, linked: linkedPairs, merges };
+  const stored = deskState(desk, stateComment);
+  const { lines: followed, linked: linkedPairs, merged } = await followPulls(gh, { pulls: pulls.filter((p) => !handsOff(p)), stored, now });
+  // The verified commit, where some role's function walks merged work: without one, nothing ever gives a verdict.
+  const walked = functions.some((f) => f.holds?.includes('qa'));
+  const { waiting, verified, lines: verifiedLines } = walked && gh.findIssue ? await trackVerified(gh, { stored, merges: merged, now }) : { waiting: {}, verified: null, lines: [] };
+  return { fixed, overdue, desk, stateComment, pulls: pullStates, issues: issueStates, locks, heartbeats, fixedCounts, labelled, followed, linked: linkedPairs, merges, waiting, verified, verifiedLines };
 }
 
 const LINKED = /<!-- swarm-linked: (.*?) -->/s;
@@ -375,13 +380,16 @@ export function readLinked(body) {
  * verdict was on what the base branch held before, so the item is walked again.
  * A PR may name an item by
  * its key or by the GitHub issue it was copied from. An item split into
- * sub-issues follows those instead (finishSplit). Returns the lines to log and
- * the pairs recorded so far.
+ * sub-issues follows those instead (finishSplit). Returns the lines to log,
+ * the pairs recorded so far, and `merged`: the merges it followed into Review
+ * this run, [{ key, pull, sha, at }], for the verified commit (verified.mjs).
  */
 export async function followPulls(gh, { pulls, stored = '', now = Date.now() }) {
-  if (!gh.findIssue) return { lines: [], linked: [] };
+  if (!gh.findIssue) return { lines: [], linked: [], merged: [] };
   const seen = new Set(readLinked(stored));
   const lines = [];
+  const merged = [];
+  const intoReview = (item, pr) => merged.push({ key: item.number, pull: pr.number, sha: pr.merge_commit_sha ?? null, at: pr.merged_at });
   const link = async (item, pr) => {
     const pair = `${item.number}<${pr.number}`;
     if (seen.has(pair)) return;
@@ -410,6 +418,7 @@ export async function followPulls(gh, { pulls, stored = '', now = Date.now() }) 
         if (item.stage !== 'qa') continue;
         await link(item, pr);
         seen.add(moved);
+        intoReview(item, pr);
         lines.push(...await unwalk(gh, item, `PR #${pr.number} merged`));
         continue;
       }
@@ -417,11 +426,14 @@ export async function followPulls(gh, { pulls, stored = '', now = Date.now() }) 
       await link(item, pr);
       seen.add(moved);
       lines.push(`${item.number} is ${stage === 'qa' ? 'in Review' : 'Done'}: PR #${pr.number} merged.`);
-      if (stage === 'qa') lines.push(...await unwalk(gh, item, `PR #${pr.number} merged`));
+      if (stage === 'qa') {
+        intoReview(item, pr);
+        lines.push(...await unwalk(gh, item, `PR #${pr.number} merged`));
+      }
     }
   }
   lines.push(...await finishSplit(gh, { pulls, seen }));
-  return { lines, linked: [...seen].slice(-1000) };
+  return { lines, linked: [...seen].slice(-1000), merged };
 }
 
 /**
@@ -511,7 +523,7 @@ export function countLabelled(prev, labelled) {
   return next;
 }
 
-export function deskBody(overdue, now, counters, { comments = true, linked = [], recent = {} } = {}) {
+export function deskBody(overdue, now, counters, { comments = true, linked = [], recent = {}, waiting = null, verified = null } = {}) {
   const sections = [...new Set(overdue.map((o) => o.section))];
   return [
     'What the agents (Claude, Codex, Grok…) are behind on, rewritten by every run of the Agent sweep (see `PROTOCOL.md` in ' + (config.toolsRepo ?? 'the swarm\'s tools') + '). ' +
@@ -521,12 +533,14 @@ export function deskBody(overdue, now, counters, { comments = true, linked = [],
     ...(overdue.length
       ? sections.flatMap((s) => [`### ${s}`, '', ...overdue.filter((o) => o.section === s).map((o) => `- ${o.line}`), ''])
       : ['Nothing is overdue.', '']),
+    ...(verified ? [verifiedLine(verified), ''] : []),
     `As of ${new Date(now).toISOString().slice(0, 16).replace('T', ' ')} UTC.`,
     '',
     `<!-- agent-desk-state: ${JSON.stringify(overdue.map((o) => o.key).sort())} -->`,
     ...(counters ? [`<!-- swarm-counters: ${JSON.stringify(counters)} -->`] : []),
     ...(linked.length ? [`<!-- swarm-linked: ${JSON.stringify(linked)} -->`] : []),
     ...(Object.keys(recent).length ? [`<!-- swarm-recent: ${JSON.stringify(recent)} -->`] : []),
+    ...verifiedMarkers({ waiting, verified }),
   ].join('\n');
 }
 
@@ -535,7 +549,7 @@ export function deskBody(overdue, now, counters, { comments = true, linked = [],
  * once with what is newly overdue and what the sweep fixed. Returns the
  * counters it wrote into the body.
  */
-export async function writeDesk(gh, { desk, stateComment = null, overdue, fixed, labelled = { needsHuman: [], hold: [] }, linked = [], now = Date.now(), comments = true }) {
+export async function writeDesk(gh, { desk, stateComment = null, overdue, fixed, labelled = { needsHuman: [], hold: [] }, linked = [], waiting = null, verified = null, now = Date.now(), comments = true }) {
   const stored = deskState(desk, stateComment);
   const counters = countLabelled(readCounters(stored), labelled);
   const read = (re, empty) => {
@@ -550,7 +564,7 @@ export async function writeDesk(gh, { desk, stateComment = null, overdue, fixed,
   const recent = Object.fromEntries(Object.entries(read(RECENT, '{}')).filter(([, at]) => hoursSince(at, now) < REMEMBER_HOURS));
   const fresh = overdue.filter((o) => ANNOUNCED.has(o.key.split(':')[0]) && !seen.includes(o.key) && !(o.key in recent));
   for (const o of overdue) recent[o.key] = new Date(now).toISOString();
-  const body = deskBody(overdue, now, counters, { comments, linked, recent });
+  const body = deskBody(overdue, now, counters, { comments, linked, recent, waiting, verified });
   // On a work item the markers go in a comment of their own; a GitHub issue keeps them in its body.
   const workItem = Boolean(gh.findIssue);
   const lines = body.split('\n');
@@ -593,6 +607,11 @@ export function sweepMetrics(reg, { result, counters, migrated = 0, limits, now 
   for (const o of result.overdue) reg.set('swarm_overdue_age_seconds', { number: n(o.number), kind: o.kind, agent: o.agent }, seconds(o.since));
   for (const [limit, value] of Object.entries(limits)) reg.set('swarm_limit_seconds', { limit }, value * (limit === 'claim' ? 60 : 3600));
   for (const [action, count] of Object.entries({ ...result.fixedCounts, label_migrated: migrated })) reg.set('swarm_sweep_fixed', { action }, count);
+  // Where some role walks merged work: how far the verified commit is behind, and what holds it.
+  if (result.verified) {
+    reg.set('swarm_verified_behind', {}, result.verified.behind);
+    for (const why of ['not walked', 'failed', 'fix not walked']) reg.set('swarm_verified_held_by', { why }, result.verified.counts?.[why] ?? 0);
+  }
   // increase() reads nothing from a series that first appears at 1, so each
   // agent this run saw (and '', an item with nobody on it) has its counters
   // out at 0 before anything is counted under it. Only an agent first seen in
@@ -635,6 +654,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   for (const f of result.fixed) console.log(`fixed: ${f}`);
   for (const m of result.merges) console.log(`auto-merge: ${m}`);
   for (const f of result.followed) console.log(`followed: ${f}`);
+  for (const v of result.verifiedLines) console.log(`verified: ${v}`);
   for (const o of result.overdue) console.log(`overdue: ${o.line}`);
   // DESK_COMMENTS=false: the desk's body is still rewritten, but nothing is commented.
   const counters = await writeDesk(gh, { ...result, comments: process.env.DESK_COMMENTS !== 'false' });

@@ -337,7 +337,26 @@ Each step is a pull request of its own.
    two ui ticks run for two days. Measure the items walked per tick, and read
    every `fail` by hand to see how often it is right.
 3. **The verified commit** (this repository). `agent.mjs verified` and the
-   desk line. Nothing reads it yet.
+   desk line. Nothing reads it yet. Built, with these choices:
+   - **The sweep works it out, and `agent.mjs verified` reads what the sweep
+     last wrote** on the repository's Agent desk. The sweep is what sees
+     every merge, so the command costs two requests and needs no
+     `AGENT_NAME`. It exits 1 when no commit has been recorded.
+   - **The sweep keeps one record for each item that waits**: the first pull
+     request merged since a verdict last stood on the item, with its merge
+     commit, in the desk's state. The commit then costs three GitHub
+     requests a run and none of the tracker's. Work that was in Review, or
+     failed, before the records began gets one from its links, once.
+   - **An item that came back from QA holds the commit whoever sent it**: a
+     record whose item is in Todo, In Progress or Needs Human again. So the
+     owner's own send-back holds it too, with no label needed.
+   - **An item the owner marked `swarm/hands-off` in Review holds it**: no ui
+     tick walks it, but what is built from `main` still has it unwalked.
+   - **An item in Review with no merged pull request linked** can't be
+     placed. It holds nothing, and the desk and the command name it
+     (`unplaced`).
+   - Two metrics, on the dashboard: `swarm_verified_behind` and
+     `swarm_verified_held_by`.
 4. **Pre-prod takes it** (getcouchy/couchy). `preprod-tag.sh`, once the queue
    is under a day old, so the 55 items waiting today don't pin pre-prod to
    last week.
