@@ -21,7 +21,7 @@ linear:
   # any.
   secretName: ""
   # owner/name=KEY pairs: which Linear team holds each repository's work.
-  # Empty keeps the scripts' default (linear.mjs, DEFAULT_TEAMS).
+  # Empty keeps the scripts' default (linear.ts, DEFAULT_TEAMS).
   teams: ""
 
 metrics:

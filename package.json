@@ -3,9 +3,16 @@
   "private": true,
   "type": "module",
   "description": "The protocol and tools for the coding agents that work on the getcouchy repositories",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "test": "SWARM_CONFIG=\"$PWD/test/fixtures/swarm.config.json\" node --test",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
     "docs": "node render.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "typescript": "5.9.3"
   }
 }

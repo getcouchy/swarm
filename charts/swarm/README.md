@@ -80,7 +80,7 @@ key.
 Don't name the App with the prefix the agents' own apps have (the settings'
 `bots.prefix`; here `couchy-<something>`): the agent rules read
 `couchy-<name>[bot]` as an agent's own bot (`agentFromLogin` in
-[`lib/rules.mjs`](../../lib/rules.mjs)), and its reviews would count as an agent's.
+[`lib/rules.ts`](../../lib/rules.ts)), and its reviews would count as an agent's.
 
 If `reviewed` is a required status check, the branch rule must accept it from
 this App. Set `REVIEWED_CREATOR` to the App's bot login (`<app-slug>[bot]`) so
