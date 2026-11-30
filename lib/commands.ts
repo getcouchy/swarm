@@ -214,7 +214,7 @@ export async function run(given, args, { clients, me, can, role = 'general', cei
     // the label says someone is on the work now, and nobody is.
     const released = await releaseMine(true);
     const views = clients.map(snapshot); // after the releases, so they read as released
-    const out = room.ok ? await nextAcross(views, { me, can, role, wrote, skip: new Set(passed), doClaim: false }) : { job: 'none', why: room.why };
+    const out: Untyped = room.ok ? await nextAcross(views, { me, can, role, wrote, skip: new Set(passed), doClaim: false }) : { job: 'none', why: room.why };
     if (released.length) out.released = named(released);
     if (out.job !== 'none') {
       Object.assign(out, {

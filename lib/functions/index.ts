@@ -95,7 +95,9 @@ export function assertFunction(f) {
   for (const k of ['locks', 'passable']) if (typeof f[k] !== 'boolean') fail(`${k}: true or false`);
   if (f.queues !== undefined && typeof f.queues !== 'boolean') fail('queues: true or false');
   if (f.holds && !f.holds.every((s) => STAGES.includes(s))) fail(`holds: stages among ${STAGES.join(', ')}`);
-  for (const k of ['candidates', 'offer']) if (typeof f[k] !== 'function') fail(`${k}()`);
+  if (typeof f.candidates !== 'function') fail('candidates()');
+  // A candidate carries its own offer() (spec, "Functions"): one on the function is the old contract.
+  if ('offer' in f) fail('offer() belongs on each candidate, not on the function')
   for (const k of ['idle', 'wants', 'overdue', 'gate']) if (f[k] && typeof f[k] !== 'function') fail(`${k}(), when there is one`);
   if (f.complete !== undefined && (typeof f.complete?.usage !== 'string' || typeof f.complete.run !== 'function')) fail('complete: a Completion (args.ts), { usage, run }');
   for (const [name, c] of Object.entries<Untyped>(f.commands ?? {})) {

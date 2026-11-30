@@ -10,8 +10,9 @@
 import { READY_STAGES, hoursSince, isReady, labelNames, openParents, providers, refText, whyNotClaimable } from '../rules.ts';
 import { PASSED, age, board, isSweeps, partOf, passedOver, returnedFrom, startOrder, url } from '../work.ts';
 import { cameBack } from '../verified.ts';
+import type { ImplementItemOffer } from './jobs.ts';
+import type { SwarmFunction } from './types.ts';
 
-/** @type {import('./index.ts').SwarmFunction} */
 export default {
   name: 'start',
   summary: 'starts new work items',
@@ -54,13 +55,16 @@ export default {
     }
     // What came back from QA first, each group in the order "Focus" gives; across repositories too (its weight).
     const ordered = [...await startOrder(view, candidates.filter(back), open), ...await startOrder(view, candidates.filter((i) => !back(i)), open)]
-      .map((issue) => ({ ref: issue.number, why: null, focus: focused.of(issue), weight: back(issue) ? 2 : 1, lock: issue.number, read: { issue, open } }));
+      .map((issue) => {
+        const focus = focused.of(issue);
+        return {
+          ref: issue.number, why: null, focus, weight: back(issue) ? 2 : 1, lock: issue.number,
+          offer: async (): Promise<ImplementItemOffer> => ({ job: 'implement', issue: issue.number, title: issue.title, ...url(issue), ...partOf(issue, open), labels: labelNames(issue), focus, ...await returnedFrom(view, issue) }),
+        };
+      });
     return [...ordered, ...skipped.map((s) => ({ ...s, focus: null }))];
   },
 
-  async offer({ focus, read: { issue, open } }, view) {
-    return { job: 'implement', issue: issue.number, title: issue.title, ...url(issue), ...partOf(issue, open), labels: labelNames(issue), lock: issue.number, focus, ...await returnedFrom(view, issue) };
-  },
 
   idle: (ctx) => `nothing in focus is claimable${ctx.skip.size ? ' but what you passed over' : ''}`,
 
@@ -87,4 +91,4 @@ export default {
     }
     return out;
   },
-};
+} satisfies SwarmFunction<ImplementItemOffer>;

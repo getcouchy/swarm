@@ -6,8 +6,9 @@
 import { REVIEW, agentOf, fixReasons, freeFor, hoursSince, isReviewOnly, isSwarmPull, lastVerdict, needsReview, providers, refText, verdictGate } from '../rules.ts';
 import { age, board, passedOver } from '../work.ts';
 import { verdictCompletion } from './verdicts.ts';
+import type { ReviewOffer } from './jobs.ts';
+import type { SwarmFunction } from './types.ts';
 
-/** @type {import('./index.ts').SwarmFunction} */
 export default {
   name: 'review',
   summary: 'reviews',
@@ -30,16 +31,16 @@ export default {
       if (pr.draft || ctx.wrote.has(pr.number) || passed(pr) || !freeFor(pr, ctx.me)) continue;
       if (!needsReview(pr, reviews, pushedAt)) continue;
       const focus = await b.pullFocus(pr);
-      (focus != null ? inFocus : rest).push({ ref: pr.number, why: null, focus, weight: focus != null ? 1 : 0, read: { pr } });
+      // A review-only PR is its author's: review it, give the verdict, and leave merging to them.
+      const only = isReviewOnly(pr) ? { reviewOnly: true as const, how: 'review and give a verdict; push nothing and leave auto-merge alone' } : {};
+      (focus != null ? inFocus : rest).push({
+        ref: pr.number, why: null, focus, weight: focus != null ? 1 : 0,
+        offer: async (): Promise<ReviewOffer> => ({ job: 'review', pull: pr.number, title: pr.title, ...(focus != null ? { focus } : {}), ...only }),
+      });
     }
     return [...inFocus, ...rest];
   },
 
-  async offer({ focus, read: { pr } }) {
-    // A review-only PR is its author's: review it, give the verdict, and leave merging to them.
-    const only = isReviewOnly(pr) ? { reviewOnly: true, how: 'review and give a verdict; push nothing and leave auto-merge alone' } : {};
-    return { job: 'review', pull: pr.number, title: pr.title, ...(focus != null ? { focus: true } : {}), ...only };
-  },
 
   /** A PR that has waited longer than `limits.review` for a review: a person's marked review-only first, then the swarm's. */
   async overdue(view, { now, limits }) {
@@ -71,4 +72,4 @@ export default {
     }
     return out;
   },
-};
+} satisfies SwarmFunction<ReviewOffer>;

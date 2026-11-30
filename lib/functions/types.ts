@@ -3,7 +3,7 @@
 // read stays inside it: no second type parameter, and one function's candidate can't
 // reach another's offer. The read-only methods get a ReadView.
 
-import type { Scope } from '../config.ts';
+import type { Scope } from '../settings.ts';
 import type { PullRequest, Review } from '../hosts/types.ts';
 import type { Issue, ReadView, View } from '../client.ts';
 import type { Ref, RepoName } from '../refs.ts';

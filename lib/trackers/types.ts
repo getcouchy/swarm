@@ -3,9 +3,9 @@
 // is the one adapter, lib/linear.ts until step 6 moves it under trackers/.
 
 import type { Key, RepoName } from '../refs.ts';
-import type { PRIORITIES, STAGES } from '../workitems.ts';
-
 /** Where a work item is. `qa` is its own stage whatever the tracker calls it: its PR has merged. */
+export const STAGES = ['backlog', 'unstarted', 'started', 'needs-human', 'qa', 'completed', 'cancelled'] as const;
+export const PRIORITIES = ['urgent', 'high', 'medium', 'low', 'none'] as const;
 export type Stage = (typeof STAGES)[number];
 export type Priority = (typeof PRIORITIES)[number];
 

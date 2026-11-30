@@ -13,6 +13,8 @@ import { claim } from './locks.ts';
 import { roleOf } from './rules.ts';
 import { snapshot } from './snapshot.ts';
 import type { Untyped } from './untyped.ts';
+import type { SwarmFunction, Takeable } from './functions/types.ts';
+import type { Job } from './functions/jobs.ts';
 
 /**
  * Throws unless every role in `roles` (the settings', config.ts) runs only
@@ -78,6 +80,15 @@ const skippedOf = (candidates) => candidates.filter((c) => c.why !== null).map((
 const ctxFor = (view, { me, can = new Set(), wrote = new Set(), skip = new Set() }: Untyped, scope) => ({ me, can, wrote, skip, scope, repo: view.repo });
 
 /**
+ * The job for a candidate that can be taken: its own offer, with what only the
+ * engine adds. The candidate's `lock` goes on the job, so a job carries its lock
+ * by construction; `claimed` when the lock was taken now, or was mine already.
+ */
+async function jobOf(fn: SwarmFunction, c: Takeable, claimed: boolean): Promise<Job> {
+  return { ...await c.offer(), function: fn.name, ...(c.lock != null ? { lock: c.lock } : {}), ...(claimed ? { claimed: true as const } : {}) };
+}
+
+/**
  * Offer the first job a candidate of `fn` can be taken for, in one repository:
  * claim its lock (when claiming and the function locks), and on losing the
  * race to another agent, the next candidate. Returns { job } or { skipped }.
@@ -90,8 +101,7 @@ async function offerIn(fn, view, ctx, { doClaim, me }) {
       won = await claim(view, c.lock, me);
       if (!won) continue; // another agent got there first
     }
-    const job = { ...await fn.offer(c, view, ctx), function: fn.name };
-    return { job: won ? { ...job, claimed: true } : job };
+    return { job: await jobOf(fn, c, c.mine || won) };
   }
   return { skipped: skippedOf(candidates) };
 }
@@ -102,7 +112,7 @@ async function offerIn(fn, view, ctx, { doClaim, me }) {
  * or pushed to), skip (Set of what it passed over: keys and 'owner/name#57'),
  * role }. Returns the job, or { job: 'none', why, skipped }.
  */
-export async function nextIn(client, { role = 'general', doClaim = true, ...opts }: Untyped) {
+export async function nextIn(client, { role = 'general', doClaim = true, ...opts }: Untyped): Promise<Untyped> {
   const view = snapshot(client);
   const { functions, scope } = roleFunctions(role);
   const ctx = ctxFor(view, opts, scope);
@@ -150,7 +160,7 @@ export async function readyCounts(given, { role = 'general', wrote = new Map(), 
  * times at most. onClaim(repo, job) is called when the job comes with my lock
  * on it: taken now, or left from an earlier tick and picked back up.
  */
-export async function nextAcross(given, { role = 'general', doClaim = true, wrote = new Map(), onClaim, ...opts }: Untyped) {
+export async function nextAcross(given, { role = 'general', doClaim = true, wrote = new Map(), onClaim, ...opts }: Untyped): Promise<Untyped> {
   const { functions, scope } = roleFunctions(role);
   let views = given.map(snapshot);
   for (let attempt = 0; attempt < 3; attempt++, views = views.map((v) => v.fresh())) {
@@ -191,8 +201,7 @@ export async function nextAcross(given, { role = 'general', doClaim = true, wrot
       if (!(await claim(view, c.lock, opts.me))) continue; // lost the race: look again
       claimed = true;
     }
-    const job = { ...await fn.offer(c, view, ctx), function: fn.name };
-    if (claimed) job.claimed = true;
+    const job = await jobOf(fn, c, claimed);
     if (job.claimed) onClaim?.(view.repo, job);
     return { repo: view.repo, ...job };
   }

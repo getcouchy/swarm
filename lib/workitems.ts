@@ -14,6 +14,7 @@ import { config, configPath } from './config.ts';
 import { FOCUS, bodyBlockers, labelNames, oldName } from './rules.ts';
 import type { Untyped } from './untyped.ts';
 import { isKey } from './refs.ts';
+import { STAGES } from './trackers/types.ts';
 
 /**
  * @typedef {'backlog' | 'unstarted' | 'started' | 'needs-human' | 'qa' | 'completed' | 'cancelled'} Stage
@@ -113,7 +114,7 @@ export function parsePairs(text) {
   return map;
 }
 
-export const PRIORITIES = ['urgent', 'high', 'medium', 'low', 'none'] as const;
+export { PRIORITIES } from './trackers/types.ts';
 /** An issue already carries another label from a group that takes one: another agent's lock, or a second `area`. A
  * tracker without such groups never throws it. */
 export class LabelGroupTaken extends Error {
@@ -126,7 +127,7 @@ export class LabelGroupTaken extends Error {
   }
 }
 
-export const STAGES = ['backlog', 'unstarted', 'started', 'needs-human', 'qa', 'completed', 'cancelled'] as const;
+export { STAGES };
 export const closedStage = (stage) => ['completed', 'cancelled', 'qa'].includes(stage);
 
 /**

@@ -21,6 +21,8 @@ import { isKey } from '../workitems.ts';
 import { FunctionUsage } from './usage.ts';
 import { bodyText } from './verdicts.ts';
 import { completion, inputs } from '../args.ts';
+import type { UiReviewOffer } from './jobs.ts';
+import type { SwarmFunction } from './types.ts';
 
 const NAME = 'ui-review';
 const SECTION = 'Merged work waiting for a UI review';
@@ -44,7 +46,19 @@ export const DONE = inputs({
 /** The work items in Review that wait for a ui-review, the one longest there first (workitems.ts, inQA). */
 const waiting = async (view) => ((await view.inQA?.()) ?? []).filter(waitsForUiReview);
 
-/** @type {import('./index.ts').SwarmFunction} */
+/** The job for one item that waits: what shipped it, and how to walk it. */
+async function offerFor(view, item): Promise<UiReviewOffer> {
+  const shipped = await shippedBy(view, item);
+  const last = shipped.at(-1);
+  const on = last?.sha ? `${BASE_BRANCH} at or after ${last.sha.slice(0, 7)} (#${last.pull}, its last merge)` : BASE_BRANCH;
+  return {
+    job: NAME, issue: item.number, title: item.title, ...url(item), labels: labelNames(item),
+    shipped: shipped.map(({ pull, url: at, merged_at }) => ({ pull, url: at, merged_at })),
+    ...(last?.sha ? { contains: last.sha } : {}),
+    how: `Read ${item.number} with its comments (agent.mjs show ${item.number}), and check first whatever an earlier failure says failed. Walk each of its acceptance checks in a browser as the repository's AGENTS.md says for a ui tick, on ${on}: the app this tick already has running will do if its commit contains that one. Walk at 1440×900 and at 390×844, save a screenshot of each check, and attach them (agent.mjs attach ${item.number} <file.png>…). Then give your verdict with done, with the commit you walked as --at: pass (every check seen working), partial (nothing failed, but some checks couldn't be shown: say which), not-judged (a browser can't show it at all), or fail (say which check, the steps to reproduce it and what you saw: that comment is all the builder who fixes it gets).`,
+  };
+}
+
 export default {
   name: NAME,
   summary: 'walks merged work in a browser',
@@ -79,22 +93,11 @@ export default {
         continue;
       }
       const isMine = held.includes(ctx.me);
-      (isMine ? mine : free).push({ ref: item.number, why: null, focus: null, weight: 0, lock: item.number, ...(isMine ? { mine: true } : {}), read: { item } });
+      (isMine ? mine : free).push({ ref: item.number, why: null, focus: null, weight: 0, lock: item.number, ...(isMine ? { mine: true } : {}), offer: () => offerFor(view, item) });
     }
     return [...mine, ...free, ...skipped];
   },
 
-  async offer({ read: { item } }, view) {
-    const shipped = await shippedBy(view, item);
-    const last = shipped.at(-1);
-    const on = last?.sha ? `${BASE_BRANCH} at or after ${last.sha.slice(0, 7)} (#${last.pull}, its last merge)` : BASE_BRANCH;
-    return {
-      job: NAME, issue: item.number, title: item.title, ...url(item), labels: labelNames(item), lock: item.number,
-      shipped: shipped.map(({ pull, url: at, merged_at }) => ({ pull, url: at, merged_at })),
-      ...(last?.sha ? { contains: last.sha } : {}),
-      how: `Read ${item.number} with its comments (agent.mjs show ${item.number}), and check first whatever an earlier failure says failed. Walk each of its acceptance checks in a browser as the repository's AGENTS.md says for a ui tick, on ${on}: the app this tick already has running will do if its commit contains that one. Walk at 1440×900 and at 390×844, save a screenshot of each check, and attach them (agent.mjs attach ${item.number} <file.png>…). Then give your verdict with done, with the commit you walked as --at: pass (every check seen working), partial (nothing failed, but some checks couldn't be shown: say which), not-judged (a browser can't show it at all), or fail (say which check, the steps to reproduce it and what you saw: that comment is all the builder who fixes it gets).`,
-    };
-  },
 
   idle: () => 'no merged work waits for a ui-review',
 
@@ -145,4 +148,4 @@ export default {
     }
     return out;
   },
-};
+} satisfies SwarmFunction<UiReviewOffer>;
