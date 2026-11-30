@@ -241,20 +241,25 @@ test('render: the steps, their numbers and the Roles table come from the roles',
   assert.equal(table[2], '| **General** | unset or `general` | "run your tick" or "run your general tick" | fixes pull requests that need it, reviews and starts new work items ("Your tick") |');
   assert.equal(table[3], '| **Builder** | `builder` (once `focus`) | "run your builder tick" | fixes pull requests that need it and starts new work items, only for work in focus ("Builder ticks") |');
   assert.equal(table[4], '| **QA** | `qa` | "run your qa tick" | reviews |', 'a role with no section of its own names none');
-  assert.equal(out('{{role-phrases}}'), '"run your tick" or "run your general tick" (a general tick), "run your builder tick" (PROTOCOL.md, "Builder ticks"; set `AGENT_ROLE=builder`; older prompts say "focus tick") or "run your qa tick" (set `AGENT_ROLE=qa`)');
+  assert.equal(out('{{role-phrases}}'), '"run your tick" or "run your general tick" (a general tick), "run your builder tick" (PROTOCOL.md, "Builder ticks"; set `AGENT_ROLE=builder`; once `focus`) or "run your qa tick" (set `AGENT_ROLE=qa`)');
+  assert.equal(out('{{step-range:fix:start}}, {{step-range:fix:review}}, {{step-range:start:start}}'), 'steps 1 to 3, steps 1 and 2, step 3');
+  // A role the settings don't have lists no steps, and its section goes with it.
+  assert.equal(out('{{brief:architect}}'), '');
+  assert.equal(out('{{#if role.builder}}has a builder{{/if}}{{#if role.architect}}, and an architect{{/if}}'), 'has a builder');
   assert.throws(() => render('{{roles}}', vars(cfg)), /needs the roles/);
 });
 
 test('render: who keeps auto-merge right follows the roles, and the steps renumber when it leaves them', () => {
   const roles = structuredClone(DEFAULTS.roles);
   for (const r of Object.values(roles)) r.functions = r.functions.filter((f) => f !== 'auto-merge');
-  const cfg = resolveConfig({ ...acme, roles });
+  const cfg = resolveConfig({ ...acme, roles, merge: { keptBy: 'tools' } });
   const protocol = renderDocument('PROTOCOL.md', cfg, root);
   const tick = renderDocument('TICK.md', cfg, root);
   assert.ok(!/Keep auto-merge right|\{\{/.test(protocol), 'no tick step for it, and nothing left unfilled');
   assert.match(protocol, /No agent turns auto-merge on or off\. The sweep does/);
   assert.match(protocol, /\n4\. \*\*Start one new work item in focus\*\*/);
   assert.match(protocol, /Step 4 starts only work in focus/);
+  assert.match(protocol, /Focus changes nothing in steps 1 and 2:/);
   assert.match(tick, /leave auto-merge alone/);
   const ticks = renderDocument('PROTOCOL.md', resolveConfig(acme), root);
   assert.match(ticks, /\n2\. \*\*Keep auto-merge right\.\*\*/);
@@ -270,4 +275,16 @@ test('render: the UI parts of the documents come with uiReview.labels, and only 
   assert.match(withUi, /\| `bots\/ui` \| a PR that changes what people see: its work item is labelled `ui`/);
   assert.match(withUi, /\| \*\*UI\*\* \| `ui` \| "run your ui tick" \| checks in a browser the pull requests that change what people see \("UI ticks"\) \|/);
   assert.throws(() => resolveConfig({ uiReview: { labels: [''] } }), /uiReview\.labels must be a list of label names/);
+});
+
+test('render: a deployment without a builder, or any role but general, still renders', () => {
+  const cfg = resolveConfig({ ...acme, roles: { general: { functions: ['fix', 'auto-merge', 'review', 'resume', 'start'] }, qa: { functions: ['review'] } } });
+  const protocol = renderDocument('PROTOCOL.md', cfg, root);
+  assert.ok(!/## Builder ticks/.test(protocol) && /\| \*\*QA\*\* \| `qa` \|/.test(protocol));
+});
+
+test('config: who keeps auto-merge right is a setting, and the roles must agree with it', () => {
+  assert.equal(resolveConfig().merge.keptBy, 'ticks');
+  assert.throws(() => resolveConfig({ merge: { keptBy: 'sweep' } }), /merge\.keptBy must be ticks or tools/);
+  for (const asked of ['regular', 'shaping']) assert.ok(roleOf(asked), `${asked}: a name a role had once`);
 });

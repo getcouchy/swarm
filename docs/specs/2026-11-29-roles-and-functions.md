@@ -603,11 +603,17 @@ Each step is a PR of its own. Nothing changes what a tick does until step 6.
    the generated role sections. The rendered documents change in wording only.
 6. **Auto-merge into the sweep.** The sweep and `reviewed.mjs` turn auto-merge
    on and off; `auto-merge` leaves the roles, and with it the `hold` and `merge`
-   jobs. The roles are the switch: while any role runs `auto-merge` the ticks
-   keep it right as before, and once none does the sweep and `reviewed.mjs` do,
-   and the documents say so. The code is in; the switch, taking `auto-merge`
-   out of the roles in `swarm.config.json` and `config.mjs`, waits until the
-   swarm's GitHub App has Contents write, without which GitHub refuses it.
+   jobs. The switch is one setting, `merge.keptBy` (`ticks` or `tools`), which
+   the code and the documents both read. `checkRoles` holds the roles to it: with
+   `ticks` a role must run `auto-merge`, and with `tools` none may, so a roles edit
+   alone can't hand merging over, and any tool stops on settings that disagree.
+   (It was the roles themselves at first; Eric's review of #59 made it explicit.)
+   The code is in. Throwing the switch waits until the swarm's GitHub App has
+   Contents write, without which GitHub refuses it. Then, in one change: set
+   `merge.keptBy` to `tools`, take `auto-merge` out of the roles in
+   `swarm.config.json` (and `config.mjs`'s defaults), and change the lines in
+   getcouchy/couchy's and getcouchy/couchy-agent's `CLAUDE.md` that tell agents
+   to turn auto-merge on, or they will follow those against PROTOCOL.md.
 7. **agent-runner's role.** `role:` in `ticks.yaml`, `AGENT_ROLE` set from it,
    one prompt, `Kind()`, and the check in `validate`.
 8. **Gate and done** (PROTOCOL.md, "The exceptions"). Verdict markers that
@@ -615,8 +621,10 @@ Each step is a PR of its own. Nothing changes what a tick does until step 6.
    `agent.mjs done`. Built: the gates are those of the functions some role
    runs (`gatesInUse`), and a reviewable PR no gate applies to waits, so taking
    review out of the roles never lets a PR through. `done` runs `--as`'s
-   completion, else the item's function's (a PR: review; a work item: by its
-   label), and for a function with none takes the lock off; a job whose
+   completion, else that of the first of the tick's role's functions whose work
+   the item is (review's for a PR in a general tick, breakdown's for its item in
+   a pm tick), so `commands.mjs` names no function; for one with none, it takes
+   the lock off; a job whose
    function has one carries the exact `done`. With review the only gate, every
    status reads as it did.
 9. **ui-review**, the first new function. Built, with Eric's choices: the

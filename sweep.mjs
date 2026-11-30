@@ -139,7 +139,7 @@ export async function findDesk(gh, issues) {
  *   fixedCounts  { lock_lapsed, lock_doubled }
  *   labelled     { needsHuman: [{ number, type, agent }], hold: [{ number, agent }] }
  */
-export async function sweep(gh, { now = Date.now(), limits, functions = functionsInUse() }) {
+export async function sweep(gh, { now = Date.now(), limits, functions = functionsInUse(), keepMerge = toolsKeepAutoMerge() }) {
   const fixed = [];
   const overdue = [];
   const flag = (section, key, line, { number = null, agent = '', since = null } = {}) =>
@@ -223,12 +223,12 @@ export async function sweep(gh, { now = Date.now(), limits, functions = function
     await gh.removeLabel(item.number, BLOCKED);
   }
 
-  // Auto-merge, once no role's function keeps it right: the sweep turns it on
-  // and off itself, by the same rules (automerge.mjs). What it changed goes to
+  // Auto-merge, once the tools keep it right (merge.keptBy): the sweep turns it
+  // on and off itself, by the same rules (automerge.mjs). What it changed goes to
   // the log and the metrics, not the desk; what GitHub wouldn't let it change
   // is listed there, as a tick's leaving it was.
   const merges = [];
-  if (toolsKeepAutoMerge(functions)) {
+  if (keepMerge) {
     Object.assign(fixedCounts, { auto_merge_on: 0, auto_merge_off: 0 });
     for (const pr of pulls.filter((p) => isSwarmPull(p) && (!p.draft || p.auto_merge))) {
       const detail = await b.detail(pr);

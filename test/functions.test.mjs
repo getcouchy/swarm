@@ -5,10 +5,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FUNCTIONS, assertFunction, functionCommands } from '../lib/functions/index.mjs';
 import { ITEM_COMMANDS } from '../lib/breakdown.mjs';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkRoles, nextAcross, nextIn, roleFunctions, tickTimes } from '../lib/engine.mjs';
+import { checkRoles, functionsInUse, nextAcross, nextIn, roleFunctions, tickTimes } from '../lib/engine.mjs';
 import { config, loadConfig } from '../lib/config.mjs';
 import { snapshot } from '../lib/snapshot.mjs';
 import { USAGE, run } from '../lib/commands.mjs';
@@ -117,6 +119,13 @@ test('every role names functions that exist, each once: these settings and the d
   assert.equal(roleFunctions('focus').scope, 'focus', 'under a name it had before');
   assert.throws(() => roleFunctions('architekt'), /no such role: architekt/);
   assert.throws(() => checkRoles({ qa: { functions: ['ui-reveiw'] } }, { file: 'x.json' }), /x\.json: roles\.qa\.functions: no such function ui-reveiw \(there are fix, auto-merge/);
+  // Who keeps auto-merge right must agree with the roles, both ways.
+  const without = { general: { functions: ['fix', 'review', 'resume', 'start'] } };
+  assert.throws(() => checkRoles(without, { file: 'x.json', keptBy: 'ticks' }), /merge\.keptBy is ticks, yet no role runs auto-merge/);
+  assert.doesNotThrow(() => checkRoles(without, { keptBy: 'tools' }));
+  assert.throws(() => checkRoles(config.roles, { file: 'x.json', keptBy: 'tools' }), /merge\.keptBy is tools, yet general, builder run auto-merge/);
+  // A name that is no function never drops out of what is in use: what is left would decide who merges.
+  assert.throws(() => functionsInUse({ general: { functions: ['fix', 'automerge'] } }), /no such function automerge/);
 });
 
 test('a role may have its own tick times, under the environment\'s', () => {
@@ -228,4 +237,21 @@ test("return-design's line names its function, the lock it took off, and what it
   assert.deepEqual(architect.filter((c) => c.why === null).map((c) => c.ref), ['COU-3']);
   const pm = await FUNCTIONS.breakdown.candidates(view, ctx({ me: 'claude-pm-2' }));
   assert.deepEqual(pm.map((c) => [c.ref, c.why]), [['COU-7', 'in started: task breakdown is for Backlog and Todo']]);
+});
+
+test('a role scoped to focus takes no pm or architect work outside it', async () => {
+  const gh = repo({ issues: [issue(6, ['swarm/task-breakdown'], { stage: 'backlog' }), issue(9, ['swarm/task-breakdown', 'swarm/focus'], { stage: 'backlog' })] });
+  const all = await FUNCTIONS.breakdown.candidates(snapshot(gh), ctx());
+  assert.deepEqual(all.filter((c) => c.why === null).map((c) => c.ref), [9, 6]);
+  const focus = await FUNCTIONS.breakdown.candidates(snapshot(gh), ctx({ scope: 'focus' }));
+  assert.deepEqual(focus.filter((c) => c.why === null).map((c) => c.ref), [9]);
+});
+
+test('reviewed.mjs stops on settings whose roles name a function there isn\'t, before it touches a PR', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'swarm-config-'));
+  const file = join(dir, 'swarm.config.json');
+  writeFileSync(file, JSON.stringify({ repos: ['o/r'], roles: { general: { functions: ['fix', 'automerge', 'review'] } } }));
+  const run = spawnSync(process.execPath, ['reviewed.mjs'], { cwd: root, env: { PATH: process.env.PATH, SWARM_CONFIG: file, GITHUB_TOKEN: 't', GITHUB_REPOSITORY: 'o/r' }, encoding: 'utf8' });
+  assert.equal(run.status, 2, run.stderr);
+  assert.match(run.stderr, /roles\.general\.functions: no such function automerge/);
 });

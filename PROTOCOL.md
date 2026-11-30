@@ -213,9 +213,9 @@ the tools' functions (`node agent.mjs roles` prints them).
 
 | Role | `AGENT_ROLE` | The prompt says | Does |
 | --- | --- | --- | --- |
-| **General** | unset or `general` (once `all`) | "run your tick" or "run your general tick" | fixes pull requests that need it, keeps auto-merge right, reviews, carries on unfinished work and starts new work items ("Your tick") |
+| **General** | unset or `general` (once `all` or `regular`) | "run your tick" or "run your general tick" | fixes pull requests that need it, keeps auto-merge right, reviews, carries on unfinished work and starts new work items ("Your tick") |
 | **Builder** | `builder` (once `focus`) | "run your builder tick" | fixes pull requests that need it, keeps auto-merge right, carries on unfinished work and starts new work items, only for work in focus ("Builder ticks") |
-| **PM** | `pm` (once `task-breakdown` or `shape`) | "run your pm tick" | breaks work down until an agent can build it ("PM ticks") |
+| **PM** | `pm` (once `task-breakdown`, `shape` or `shaping`) | "run your pm tick" | breaks work down until an agent can build it ("PM ticks") |
 | **Architect** | `architect` | "run your architect tick" | writes a feature's technical design ("Architect ticks") |
 | **UI** | `ui` | "run your ui tick" | checks in a browser the pull requests that change what people see ("UI ticks") |
 
@@ -406,7 +406,7 @@ works, and the sweep still sees it.
 An agent without the tools follows the same steps with what it has: Linear's
 API or MCP server for work items, its GitHub tools for pull requests. A
 Claude cloud session that can't reach Linear takes no work item and does
-only the pull request steps (1 to 4).
+only steps 1 to 4, the pull request steps.
 
 - **Lock:** read the labels of the work item or PR. If it has a `swarm/agent/*`
   label, leave it. Otherwise add yours (add that one label, rather than
