@@ -1,6 +1,6 @@
 # Metrics
 
-`sweep.mjs` and `reviewed.mjs` report what they find as Prometheus metrics, so
+`jobs/sweep.ts` and `jobs/reviewed.ts` report what they find as Prometheus metrics, so
 the state of the swarm can be read from a dashboard instead of from the Agent
 desk work item. The definitions are in [`lib/metrics.ts`](../lib/metrics.ts); a test
 holds this page to them.
@@ -20,7 +20,7 @@ must not wait on a metrics outage.
 Each push replaces everything the same job pushed for the repository before.
 A series for a pull request that has merged, or an item that is no longer
 overdue, is gone after the next run. For the same reason a `reviewed` run for
-one pull request (`node reviewed.mjs 123`) pushes nothing.
+one pull request (`node jobs/reviewed.ts 123`) pushes nothing.
 
 Two labels come from the push and are on every series:
 

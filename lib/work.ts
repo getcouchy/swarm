@@ -215,7 +215,7 @@ export const partOf = (item: WorkItem | null | undefined, open: WorkItem[]) => {
   const whole = item && splitFrom(item, open);
   return whole ? { partOf: {
     issue: whole.number, title: whole.title, ...url(whole),
-    how: `One part of ${whole.number} (agent.mjs show ${whole.number} lists the others and their states). Build only this part; its PR says "Closes ${item.number} (part of ${whole.number})". Never close ${whole.number} yourself: the sweep moves it on after its last part.`,
+    how: `One part of ${whole.number} (agent.ts show ${whole.number} lists the others and their states). Build only this part; its PR says "Closes ${item.number} (part of ${whole.number})". Never close ${whole.number} yourself: the sweep moves it on after its last part.`,
   } } : {};
 };
 
@@ -268,6 +268,6 @@ export async function returnedFrom(gh: Pick<ClientReads, 'repo' | 'links' | 'sub
   const shipped = merged.map((p) => `#${p.pull}`).join(', ');
   const how = feedback.length
     ? `This came back from QA: ${shipped} shipped it, and the feedback says what failed. Fix only that, on a fresh branch from ${BASE_BRANCH}, in a new PR that says "Closes ${item.number}"; don't build again what already shipped.`
-    : `This came back from QA after ${shipped} merged, but no comment since says what failed. Don't guess: ask with agent.mjs needs-human ${item.number} "<which criterion failed?>".`;
+    : `This came back from QA after ${shipped} merged, but no comment since says what failed. Don't guess: ask with agent.ts needs-human ${item.number} "<which criterion failed?>".`;
   return { returned: { pulls: merged, feedback, how } };
 }

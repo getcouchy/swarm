@@ -25,7 +25,7 @@ Your prompt says "run your **architect tick** as `<name>`". Set
 `AGENT_ROLE=architect`; you have a name and label of your own
 (`swarm/agent/claude-architect-1`).
 
-`agent.mjs next` gives you one job at a time: the work item you already hold,
+`agent.ts next` gives you one job at a time: the work item you already hold,
 else the next one the owner labelled `swarm/tech-design` that is in Backlog or
 Todo, that nobody holds and that is not `swarm/hands-off`. Work in focus comes
 first, then priority. A pm tick never takes these, and you take nothing
@@ -36,7 +36,7 @@ One technical design per run. Your time limit is the run's timeout, not
 design is not finished by then, push your branch, say on the work item what is
 done and what is left, and leave the work item labelled: the next architect
 tick carries it on. Open the pull request only when the design is whole:
-`design.mjs check` passes on it ("How it reads").
+`design.ts check` passes on it ("How it reads").
 couchy-design takes no draft pull requests.
 
 ## Setup
@@ -51,11 +51,11 @@ As [`TICK.md`](TICK.md) says, and also:
 
 ## Read before you design
 
-1. **The work item**: `agent.mjs show <key>`, then `agent.mjs images <key>`.
+1. **The work item**: `agent.ts show <key>`, then `agent.ts images <key>`.
    It names the spec.
 2. **The spec and its wireframes**, on couchy-design's `main`. A spec that is
    not `Ready` is not yours to design from: say so on the work item with
-   `agent.mjs needs-human <key> "<what is missing>"` and take the next job.
+   `agent.ts needs-human <key> "<what is missing>"` and take the next job.
 3. **The code the feature touches**, and the code beside it. Find how the
    nearest existing feature does the same thing before you propose a way.
 4. **What is in flight**: `gh pr list --label swarm/pr --json number,title,files`
@@ -180,7 +180,7 @@ whatever makes you stop to work out what a phrase stands for.
 Then check what a pm tick's filing depends on, from your checkout:
 
 ```bash
-node ../swarm/design.mjs check ../couchy-design/features/<slug>/tech-design.md
+node ../swarm/design.ts check ../couchy-design/features/<slug>/tech-design.md
 ```
 
 It names each entry that lacks one of the lines, the goal paragraph, a
@@ -211,7 +211,7 @@ what is worth asking and the form to write it in. What is, you ask before the
 pull request opens, every question in one comment:
 
 ```bash
-node ../swarm/agent.mjs needs-human <key> "<the questions, in that form>"
+node ../swarm/agent.ts needs-human <key> "<the questions, in that form>"
 ```
 
 Push your branch first, then take the next job. The owner answers on the work
@@ -229,7 +229,7 @@ under "Decisions" and carries the design on.
 2. **Finish**, filing no work items:
 
    ```bash
-   node ../swarm/agent.mjs submit <key> "<the plan card, and the design PR>" \
+   node ../swarm/agent.ts submit <key> "<the plan card, and the design PR>" \
      --design=../couchy-design/features/<slug>/tech-design.md
    ```
 
@@ -246,7 +246,7 @@ under "Decisions" and carries the design on.
 or the design merged and couldn't be filed as written. What to change is in
 the comments on the design's pull request since your last push, in the answer
 on the work item when you asked a question, or in a comment on the work item
-itself: couchy-design's hand-off leaves one with `design.mjs`'s problems
+itself: couchy-design's hand-off leaves one with `design.ts`'s problems
 when the merged design fails it, and a pm tick's `return-design` leaves one
 with each entry it couldn't file and why. Push the change to the same pull
 request and update its plan card; if that pull request has merged, open a new

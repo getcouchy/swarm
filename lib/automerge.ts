@@ -1,7 +1,7 @@
 // Keeping auto-merge right (PROTOCOL.md, "Merging"): on for a swarm PR that
 // should merge once its checks pass, off for one that is now held. It was a
 // tick's job, the `auto-merge` function; it is mechanical and needs no model,
-// so the sweep and reviewed.mjs can do it themselves
+// so the sweep and jobs/reviewed.ts can do it themselves
 // (docs/specs/2026-11-29-roles-and-functions.md, rollout step 6). Who does is
 // one setting, `merge.keptBy`, which resolveRoles (roles/index.ts) holds the
 // roles to. The rules are the same either way: rules.ts, whyNotMerge.
@@ -12,7 +12,7 @@ import type { Pull, PullFacts } from './rules.ts';
 import type { MergeMethod } from './hosts/types.ts';
 
 /**
- * Whether the sweep and reviewed.mjs keep auto-merge right: the settings'
+ * Whether the sweep and jobs/reviewed.ts keep auto-merge right: the settings'
  * `merge.keptBy` is `tools`. With `ticks`, they leave it to the ticks, as before.
  */
 export const toolsKeepAutoMerge = (keptBy = config.merge.keptBy) => keptBy === 'tools';

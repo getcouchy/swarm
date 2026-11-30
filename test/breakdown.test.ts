@@ -352,7 +352,7 @@ test('file-design: a design the check refuses files nothing, and says to send it
   const c = fakeClient(breakdown(), { files: { [DESIGN_PATH]: broken } });
   await assert.rejects(run('file-design', ['COU-7', `--design=${DESIGN_PATH}`], c), (e) => e instanceof BreakdownUsage
     && /- 2\. Show the notes list: no "#### Not in this item"/.test(e.message)
-    && /agent\.mjs return-design COU-7 "<the entries, and what each lacks>"/.test(e.message));
+    && /agent\.ts return-design COU-7 "<the entries, and what each lacks>"/.test(e.message));
   assert.deepEqual([c.made, c.log], [[], []]);
 });
 

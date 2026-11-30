@@ -161,13 +161,13 @@ test('roles: general, builder, pm and architect, under the names they had before
     assert.equal(roleOf(asked), role, String(asked));
   }
   assert.equal(roleOf('architekt'), null, 'a role that isn\'t one is not a general tick');
-  const run = spawnSync(process.execPath, ['agent.mjs', 'next', '--look'], { cwd: root, env: { PATH: process.env.PATH, AGENT_NAME: 'codex', AGENT_ROLE: 'architekt', AGENT_NO_SYNC: '1' }, encoding: 'utf8' });
+  const run = spawnSync(process.execPath, ['agent.ts', 'next', '--look'], { cwd: root, env: { PATH: process.env.PATH, AGENT_NAME: 'codex', AGENT_ROLE: 'architekt', AGENT_NO_SYNC: '1' }, encoding: 'utf8' });
   assert.equal(run.status, 2);
   assert.match(run.stderr, /AGENT_ROLE=architekt: no such role.*general, builder, pm, architect/);
 });
 
-test('agent.mjs roles prints the roles, with no name or token needed', () => {
-  const run = spawnSync(process.execPath, ['agent.mjs', 'roles'], { cwd: root, env: { PATH: process.env.PATH, SWARM_CONFIG: process.env.SWARM_CONFIG, AGENT_NO_SYNC: '1' }, encoding: 'utf8' });
+test('agent.ts roles prints the roles, with no name or token needed', () => {
+  const run = spawnSync(process.execPath, ['agent.ts', 'roles'], { cwd: root, env: { PATH: process.env.PATH, SWARM_CONFIG: process.env.SWARM_CONFIG, AGENT_NO_SYNC: '1' }, encoding: 'utf8' });
   assert.equal(run.status, 0, run.stderr);
   const out = JSON.parse(run.stdout);
   assert.equal(out.default, 'general');
@@ -197,7 +197,7 @@ test('render: every document renders for the defaults and for another deployment
     assert.doesNotMatch(plain, /couchy/i, `${doc}: the defaults name no deployment`);
     const theirs = renderDocument(doc, resolveConfig({ ...acme, notes: null }));
     assert.doesNotMatch(theirs, /\{\{|\}\}/, `${doc}: a token left over`);
-    assert.doesNotMatch(theirs, /couchy|swarm\/(?!agent\.mjs|bots\.mjs|design\.mjs|PROTOCOL\.md)|`swarm`|swarm-agent/i, `${doc}: another deployment's names`);
+    assert.doesNotMatch(theirs, /couchy|swarm\/(?!agent\.ts|identity\.ts|design\.ts|PROTOCOL\.md)|`swarm`|swarm-agent/i, `${doc}: another deployment's names`);
   }
   const theirs = renderDocument('PROTOCOL.md', resolveConfig({ ...acme, notes: null }));
   assert.match(theirs, /`bots\/wait` \| holds a PR's merge/);

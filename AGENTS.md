@@ -18,11 +18,13 @@ that is a setting is written `{{…}}` in a template, never spelt out
 function's section is `templates/functions/<name>.md`.
 
 The tools are TypeScript that Node runs as it is (Node 22.18 or later; no
-build). Each script at the top is a `.ts` (`agent.ts`) behind a `.mjs` shim of
-the same name. Other repositories, the chart's CronJobs and old clones of this
-one (which hand off to origin/main's `agent.mjs`) run the scripts by path, so
-the shims stay until "Taking the shims out" in
-`docs/specs/2026-11-30-typescript.md` says otherwise; a change goes in the
+build). Where a script lives says who runs it (README.md, "Who runs which
+script"): the top level is what agents run (`agent.ts`, `identity.ts`,
+`design.ts`), `jobs/` what the chart and CI run, and `scripts/` what people run
+by hand. A new script goes where its caller says. The `.mjs` files at the top
+are shims for callers that still name them (old clones hand off to
+origin/main's `agent.mjs`); they stay until "Taking the shims out" in
+`docs/specs/2026-11-30-typescript.md` says otherwise, and a change goes in the
 `.ts`, never the shim. Shared code goes in `lib/`, tests in `test/`. Write only
 TypeScript that erases (no `enum`, `namespace` or parameter properties), and
 name imports with `.ts`; `tsc` holds the code to both.

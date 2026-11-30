@@ -69,7 +69,7 @@ export function vars(cfg: SwarmConfig): Record<string, Value> {
     status: cfg.review.status,
     conflict: cfg.labels.conflict,
     'merge.method': cfg.merge.method,
-    // Set while the ticks keep auto-merge right (merge.keptBy, as automerge.ts reads it); else the sweep and reviewed.mjs do.
+    // Set while the ticks keep auto-merge right (merge.keptBy, as automerge.ts reads it); else the sweep and jobs/reviewed.ts do.
     'merge.byTicks': cfg.merge.keptBy === 'ticks' ? true : null,
     'qa.labels': cfg.qa.labels.length ? listed(cfg.qa.labels, 'or') : null,
     'qa.skipLabels': cfg.qa.skipLabels.length ? listed(cfg.qa.skipLabels, 'and') : null,

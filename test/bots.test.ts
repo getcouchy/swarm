@@ -1,6 +1,6 @@
 // node --test
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createVerify, generateKeyPairSync } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -14,9 +14,13 @@ import {
 import type { Untyped } from './untyped.ts';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const gitConfig = (repo, key) => execFileSync('git', ['config', '--local', '--get-all', key], { cwd: repo, encoding: 'utf8' }).trimEnd().split('\n');
 const pem = privateKey.export({ type: 'pkcs1', format: 'pem' }) as string; // a PEM export is text
 const NOW = Date.parse('2026-11-10T12:00:00Z');
 const id = { agent: 'codex', appId: 42, slug: 'couchy-codex', userId: 9001, pem };
+/** The environment a sandbox has once `scripts/bots.ts export` is given to it. */
+const botEnv = () => ({ ...process.env, ...Object.fromEntries(exportBlock(id).split('\n').map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)])) });
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'bots-'));
 
 test('the manifest asks for a private app with repo permissions and no webhook', () => {
@@ -110,7 +114,7 @@ test('saved identities keep the key private', () => {
   assert.equal(fs.statSync(path.join(dir, 'codex', 'private-key.pem')).mode & 0o777, 0o600);
   assert.ok(!fs.readFileSync(path.join(dir, 'codex', 'app.json'), 'utf8').includes('PRIVATE'));
   assert.equal(loadIdentity(dir, 'codex').pem, pem);
-  assert.throws(() => loadIdentity(dir, 'grok'), /bots\.mjs create grok/);
+  assert.throws(() => loadIdentity(dir, 'grok'), /scripts\/bots\.ts create grok/);
 });
 
 test('the credential helper answers only for github.com', () => {
@@ -118,18 +122,29 @@ test('the credential helper answers only for github.com', () => {
   assert.equal(credentialAnswer('protocol=https\nhost=gitlab.com\n', 't'), '');
 });
 
-test('git-setup points a clone at the bot, through the file it was run by', () => {
-  // bots.mjs is the shim callers run; bots.ts is what it runs. Each writes its own name, so git configs keep naming the shim.
-  for (const script of ['bots.mjs', 'bots.ts']) {
+test('git-setup points a clone at the bot, and its helper at identity.ts, however it was run', () => {
+  // identity.ts is what a sandbox runs now; bots.mjs is the shim old callers still run. Either way the helper names
+  // identity.ts, so a git config never comes to name a file that is going away.
+  for (const script of ['bots.mjs', 'identity.ts']) {
     const repo = tmp();
     execFileSync('git', ['init', '-q', repo]);
-    const env = { ...process.env, ...Object.fromEntries(exportBlock(id).split('\n').map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)])) };
-    const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', script);
-    execFileSync('node', [cli, 'git-setup'], { cwd: repo, env, stdio: 'pipe' });
-    const get = (k) => execFileSync('git', ['config', '--local', '--get-all', k], { cwd: repo, encoding: 'utf8' }).trimEnd().split('\n');
-    assert.deepEqual(get('user.name'), ['couchy-codex[bot]']);
-    const helpers = get('credential.https://github.com.helper');
+    execFileSync('node', [path.join(root, script), 'git-setup'], { cwd: repo, env: botEnv(), stdio: 'pipe' });
+    assert.deepEqual(gitConfig(repo, 'user.name'), ['couchy-codex[bot]']);
+    const helpers = gitConfig(repo, 'credential.https://github.com.helper');
     assert.equal(helpers[0], '', 'inherited helpers are dropped');
-    assert.ok(helpers[1].endsWith(`${script}" git-credential`), helpers[1]);
+    assert.equal(helpers[1], `!node ${JSON.stringify(path.join(root, 'identity.ts'))} git-credential`, `${script}: ${helpers[1]}`);
   }
+});
+
+test('a git config whose helper names bots.mjs mends itself the next time git asks it', () => {
+  const repo = tmp();
+  execFileSync('git', ['init', '-q', repo]);
+  const old = `!node ${JSON.stringify(path.join(root, 'bots.mjs'))} git-credential codex`;
+  execFileSync('git', ['config', '--local', '--add', 'credential.https://github.com.helper', ''], { cwd: repo });
+  execFileSync('git', ['config', '--local', '--add', 'credential.https://github.com.helper', old], { cwd: repo });
+  // git runs "<helper> store" after a push that worked: no token is minted for it, so no network.
+  const run = spawnSync('node', [path.join(root, 'bots.mjs'), 'git-credential', 'codex', 'store'], { cwd: repo, env: botEnv(), input: '', encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stderr, '', 'it says nothing: git shows a helper\'s stderr');
+  assert.deepEqual(gitConfig(repo, 'credential.https://github.com.helper'), ['', `!node ${JSON.stringify(path.join(root, 'identity.ts'))} git-credential codex`]);
 });

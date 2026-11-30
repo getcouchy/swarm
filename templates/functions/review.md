@@ -1,7 +1,7 @@
 **Review a pull request.** An open, non-draft `{{l.pr}}` or
 `{{l.reviewOnly}}` PR that nobody is working on right now and that nobody has reviewed, or that has been pushed
 to since a `changes` verdict. Review it against its work item's acceptance
-criteria and give your verdict with `agent.mjs done <PR> --as=review
+criteria and give your verdict with `agent.ts done <PR> --as=review
 --verdict=ok --body=<review.md>` (or `--verdict=changes`; the job carries the
 command). It posts the review with your marker and verdict at its end:
 `<!-- agent: <your name> verdict: ok -->` or

@@ -7,7 +7,7 @@
 // work item it remembers the first pull request merged since a verdict last
 // stood on the item (`waiting`, kept on the Agent desk from one run to the
 // next), and lets go of it when a verdict stands again or the owner moves the
-// item on. `agent.mjs verified` reads what the last run wrote.
+// item on. `agent.ts verified` reads what the last run wrote.
 
 import { BASE_BRANCH, DESK, isReady, labelNames, refText, refsOf, requestKind, uiVerdict, uiVerdictLabel } from './rules.ts';
 import { shippedBy } from './work.ts';
@@ -56,7 +56,7 @@ export const readWaiting = (stored: string | null | undefined): Record<Key, Wait
 /** The verified commit as the last sweep recorded it, or null: { commit, head, behind, asOf, heldBy, more, counts, unplaced }. */
 export const readVerified = (stored: string | null | undefined) => parse(VERIFIED, stored) as Verified | null;
 
-/** The desk's markers for what a run found: the next run, and `agent.mjs verified`, read them back. */
+/** The desk's markers for what a run found: the next run, and `agent.ts verified`, read them back. */
 export const verifiedMarkers = ({ waiting, verified }: { waiting?: Record<Key, Waiting> | null; verified?: Verified | null }) => [
   ...(waiting && Object.keys(waiting).length ? [`<!-- swarm-waiting: ${JSON.stringify(waiting)} -->`] : []),
   ...(verified ? [`<!-- swarm-verified: ${JSON.stringify(verified)} -->`] : []),

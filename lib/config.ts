@@ -2,7 +2,7 @@
 // in, what its labels are called, how long a tick and a lock last, where the
 // work items are. The rules (rules.ts) and every tool take their names and
 // numbers from here, and the protocol's documents are rendered from the same
-// values (render.mjs), so what an agent reads and what the tools enforce can't
+// values (scripts/render.ts), so what an agent reads and what the tools enforce can't
 // drift apart.
 //
 // The file is JSON: SWARM_CONFIG when that is set, else swarm.config.json
@@ -53,10 +53,10 @@ export const DEFAULTS: Defaults = {
     // Names labels had before, still read and renamed by the sweep: { "merge/hold": "hold", "agent/": "agent" }.
     aliases: {},
   },
-  // The commit status reviewed.mjs writes, which a branch rule can require.
+  // The commit status jobs/reviewed.ts writes, which a branch rule can require.
   review: { status: 'reviewed' },
   // How auto-merge merges, and who keeps it right: `ticks` (a role runs the `auto-merge` function) or
-  // `tools` (the sweep and reviewed.mjs; no role runs it, and the GitHub App may merge). The roles must agree.
+  // `tools` (the sweep and jobs/reviewed.ts; no role runs it, and the GitHub App may merge). The roles must agree.
   merge: { method: 'squash', keptBy: 'ticks' },
   // Which work goes to the owner's QA when it merges: any with one of `labels`, or with none of `skipLabels`.
   qa: { labels: [], skipLabels: [] },
@@ -67,7 +67,7 @@ export const DEFAULTS: Defaults = {
   tick: { minutes: 20, ceiling: 45 },
   // When the sweep frees a lock (minutes) and reports what is overdue (hours).
   sweep: { claimMinutes: 90, readyHours: 4, reviewHours: 4, uiReviewHours: 12, fixHours: 2, holdHours: 24, heartbeatHours: 8 },
-  // A GitHub App per agent (bots.mjs): apps are named <prefix><agent>, in `org`, and a sandbox's
+  // A GitHub App per agent (scripts/bots.ts makes them): apps are named <prefix><agent>, in `org`, and a sandbox's
   // variables start with `env` (SWARM_BOT_KEY). With no prefix no bot's review counts as an agent's.
   bots: { prefix: null, org: null, env: 'SWARM' },
   // The code host, where the pull requests are (lib/hosts/). CODE_HOST wins.
@@ -87,7 +87,7 @@ export const DEFAULTS: Defaults = {
   },
   // A JSON file of what moved work items used to be called, beside this file: { "OLD-12": "NEW-17" }.
   moved: null,
-  // A directory of this deployment's own paragraphs for the documents, beside this file (render.mjs).
+  // A directory of this deployment's own paragraphs for the documents, beside this file (scripts/render.ts).
   notes: 'notes',
   // The roles a tick runs as (AGENT_ROLE; PROTOCOL.md, "Roles"), each the functions it runs in order
   // (lib/functions/, run by lib/roles/). `general` is the role when AGENT_ROLE is unset. A file's

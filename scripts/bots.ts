@@ -1,49 +1,38 @@
-// A GitHub identity of its own for each agent (see README.md).
+// A GitHub identity of its own for each agent (see README.md): for a person to
+// run, by hand. An agent's sandbox uses the app this makes through identity.ts.
 //
 // Each agent name (codex, grok, claude-2…) gets a private GitHub App in the
 // org, `<prefix><name>`, which comments, reviews and pushes as
 // `<prefix><name>[bot]`. The prefix, the org and the first word of the
 // variables below are the settings' `bots` (lib/config.ts): `acme-`, `acme`
-// and `ACME`, say. Nothing here needs a dependency beyond Node 20+.
+// and `ACME`, say.
 //
-//   node ../swarm/bots.mjs create codex       make the app (two clicks in a browser)
-//   node ../swarm/bots.mjs list               the apps made on this machine, and whether each is installed
-//   node ../swarm/bots.mjs export codex       the secrets to give the agent's sandbox
-//   node ../swarm/bots.mjs check [codex]      mint a token and list the repos it reaches
-//   node ../swarm/bots.mjs token [codex]      a one-hour installation token
-//   eval "$(node ../swarm/bots.mjs env [codex])"   GH_TOKEN, AGENT_NAME and the git author, as exports
-//   node ../swarm/bots.mjs git-setup [codex]  this clone commits and pushes as the bot
+//   node scripts/bots.ts create codex       make the app (two clicks in a browser)
+//   node scripts/bots.ts list               the apps made on this machine, and whether each is installed
+//   node scripts/bots.ts export codex       the secrets to give the agent's sandbox
+//   node scripts/bots.ts check [codex]      mint a token and list the repos it reaches
+//   node scripts/bots.ts token [codex]      a one-hour installation token
 //
-// Leave the name out inside a sandbox that has the <ENV>_BOT_* variables
-// `export` printed (SWARM_BOT_* unless `bots.env` says otherwise); with a
-// name, the app is read from <ENV>_BOTS_DIR (~/.config/<env>-bots/<name>/).
-// <ENV>_ORG names the org when `bots.org` doesn't.
+// Leave the name out where the <ENV>_BOT_* variables `export` printed are set
+// (SWARM_BOT_* unless `bots.env` says otherwise); with a name, the app is read
+// from <ENV>_BOTS_DIR (~/.config/<env>-bots/<name>/). <ENV>_ORG names the org
+// when `bots.org` doesn't.
 
 import { randomBytes } from 'node:crypto';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { config } from './lib/config.ts';
-import { isValidProvider } from './lib/rules.ts';
+import { isValidProvider } from '../lib/rules.ts';
 import {
-  ENV, appName, botUserId, botsDir, convertManifest, credentialAnswer, envExports, exportBlock, gh, gitIdentity, identityFromEnv, installationToken,
-  loadIdentity, manifest, orgInstallation, saveIdentity, tokenCache, writePrivate,
-} from './lib/hosts/github/apps.ts';
-import type { Identity } from './lib/hosts/github/apps.ts';
-import { isEntry } from './lib/entry.ts';
+  appName, botUserId, botsDir, convertManifest, exportBlock, gh, gitIdentity, installationToken, loadIdentity, manifest, orgInstallation,
+  orgOf, resolveIdentity, saveIdentity, tokenCache, usageOf, writePrivate,
+} from '../lib/hosts/github/apps.ts';
+import type { Identity } from '../lib/hosts/github/apps.ts';
+import { isEntry } from '../lib/entry.ts';
 
 // The token code is the GitHub adapter's (lib/hosts/github/apps.ts); this is its command line.
-
-// ---- the CLI ----
-
-function resolveIdentity(agent: string | undefined, env = process.env): Identity {
-  if (agent) return loadIdentity(botsDir(env), agent);
-  const id = identityFromEnv(env);
-  if (!id) throw new Error(`name an agent, or set the ${ENV}_BOT_* variables \`bots.mjs export <name>\` prints`);
-  return id;
-}
 
 function openBrowser(url: string) {
   const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start' : 'xdg-open';
@@ -82,7 +71,7 @@ async function create(agent: string, { org, port, dir }: { org: string; port: nu
         res.writeHead(302, { Location: install }).end();
         console.log(`made ${app.slug} (app id ${app.id}); saved to ${path.join(dir, agent)}`);
         console.log(`\nNext, in the browser: install it on ${org} and pick its repositories (${install}).`);
-        console.log(`Then: node ../swarm/bots.mjs check ${agent}`);
+        console.log(`Then: node scripts/bots.ts check ${agent}`);
         server.close();
         resolve(id);
       } catch (e) {
@@ -100,24 +89,19 @@ async function create(agent: string, { org, port, dir }: { org: string; port: nu
   });
 }
 
-async function run(argv: string[], env = process.env, self = new URL(import.meta.url)) {
+async function run(argv: string[], env = process.env) {
   const [cmd, ...rest] = argv;
   const flags: Record<string, string | undefined> = Object.fromEntries(rest.filter((a) => a.startsWith('--')).map((a) => a.slice(2).split('=') as [string, string]));
   const [agent, ...more] = rest.filter((a) => !a.startsWith('--'));
   const dir = botsDir(env);
-  // Asked for only by the commands that reach GitHub: git runs its credential helper for every host.
-  const orgName = env[`${ENV}_ORG`] || config.bots.org;
-  const needOrg = () => {
-    if (!orgName) throw new Error(`no org: set \`bots.org\` in swarm.config.json, or ${ENV}_ORG`);
-    return orgName;
-  };
-  if (agent && cmd !== 'git-credential' && !isValidProvider(agent)) {
+  const needOrg = () => orgOf(env);
+  if (agent && !isValidProvider(agent)) {
     throw new Error(`"${agent}" is not an agent name: lower-case letters, digits and hyphens (see PROTOCOL.md)`);
   }
 
   switch (cmd) {
     case 'create':
-      if (!agent) throw new Error('usage: bots.mjs create <agent>');
+      if (!agent) throw new Error('usage: scripts/bots.ts create <agent>');
       if (appName(agent).length > 34) throw new Error(`"${agent}" is too long: GitHub caps app names at 34 characters, so a name may have 27`);
       await create(agent, { org: needOrg(), port: Number(flags.port ?? 8787), dir });
       return;
@@ -134,7 +118,7 @@ async function run(argv: string[], env = process.env, self = new URL(import.meta
       return;
     }
     case 'export': {
-      if (!agent) throw new Error('usage: bots.mjs export <agent>');
+      if (!agent) throw new Error('usage: scripts/bots.ts export <agent>');
       const id = loadIdentity(dir, agent);
       if (!id.userId) throw new Error(`run check ${agent} first, so the export carries the bot's user id`);
       console.log(exportBlock(id));
@@ -162,37 +146,8 @@ async function run(argv: string[], env = process.env, self = new URL(import.meta
       console.log((await installationToken(id, { org: needOrg(), cache: tokenCache(id, env) })).token);
       return;
     }
-    case 'env': {
-      const id = resolveIdentity(agent, env);
-      console.log(envExports(id, (await installationToken(id, { org: needOrg(), cache: tokenCache(id, env) })).token, env));
-      return;
-    }
-    case 'git-setup': {
-      const id = resolveIdentity(agent, env);
-      const { name, email } = gitIdentity(id);
-      // The file the caller ran: the shim's path while there is one, so git configs keep naming it.
-      const helper = `!node ${JSON.stringify(fileURLToPath(self))} git-credential${agent ? ` ${agent}` : ''}`;
-      const git = (...a: string[]) => execFileSync('git', ['config', '--local', ...a], { stdio: ['ignore', 'pipe', 'inherit'] });
-      git('user.name', name);
-      git('user.email', email);
-      try { git('--unset-all', 'credential.https://github.com.helper'); } catch { /* none set */ }
-      git('--add', 'credential.https://github.com.helper', ''); // drop inherited helpers for github.com
-      git('--add', 'credential.https://github.com.helper', helper);
-      console.log(`this clone now commits as ${name} <${email}> and pushes with ${id.slug}'s token`);
-      return;
-    }
-    case 'git-credential': {
-      // git runs "<helper> get|store|erase" with the request on stdin.
-      const action = more.at(-1) ?? agent;
-      const named = agent && agent !== action ? agent : undefined;
-      if (action !== 'get') return;
-      const request = fs.readFileSync(0, 'utf8');
-      const id = resolveIdentity(named, env);
-      process.stdout.write(credentialAnswer(request, (await installationToken(id, { org: needOrg(), cache: tokenCache(id, env) })).token));
-      return;
-    }
     default:
-      console.error(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1).filter((l, i, all) => all.slice(0, i + 1).every((x) => x.startsWith('//'))).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
+      console.error(usageOf(fileURLToPath(import.meta.url)));
       process.exitCode = cmd ? 1 : 0;
   }
 }
@@ -200,7 +155,7 @@ async function run(argv: string[], env = process.env, self = new URL(import.meta
 /** The command line: what the .mjs shim and a direct run call. `self` is the file the caller ran. */
 export async function main(argv: string[], { self }: { self: URL } = { self: new URL(import.meta.url) }) {
   try {
-    await run(argv, process.env, self);
+    await run(argv, process.env);
   } catch (e) {
     console.error(`bots: ${(e as Error).message}`);
     process.exit(1);

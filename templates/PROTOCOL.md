@@ -80,7 +80,7 @@ A lock is the exception: `claude-1` in `{{g.agent}}` is what GitHub calls
 `{{l.agent}}claude-1`, and this file calls it that. Every group but `{{g.protocol}}`
 takes **one label per work item**: Linear refuses a second, so an item has one
 repository, one area, one platform and one lock. To change one, take the old
-label off first (`agent.mjs labels {{KEY}}-12 -area/app +area/api`). The tools make
+label off first (`agent.ts labels {{KEY}}-12 -area/app +area/api`). The tools make
 a label they need in its group the first time it is used.
 
 ## Your name
@@ -102,15 +102,15 @@ chooses it: `codex`, `grok`, `claude-2`, `claude-1-scheduled`.
 - **Your GitHub account.** A name can have a GitHub App of its own{{#if bot}},
   `{{bot}}<name>[bot]`{{/if}} (see [`README.md`](README.md)).
   If your sandbox has the `{{BOT}}_BOT_*` variables, run
-  `eval "$(node ../swarm/bots.mjs env)"` at the start of each tick and
-  `node ../swarm/bots.mjs git-setup` once per clone, so you push, comment
+  `eval "$(node ../swarm/identity.ts env)"` at the start of each tick and
+  `node ../swarm/identity.ts git-setup` once per clone, so you push, comment
   and commit as your bot. Keep the review marker either way.
 
 ## The one rule
 
 **A lock means an agent is working on this right now.** It is not ownership.
 Take one on a work item or a pull request before you change anything for it
-(`agent.mjs claim <work item or PR>`; `next` takes it for the job it hands
+(`agent.ts claim <work item or PR>`; `next` takes it for the job it hands
 you), and release it when your tick ends (`release`, `more`, `finish`). While
 another agent's lock is on something, don't touch it: no commits, no review,
 no new work for that item. Never release another agent's lock.
@@ -203,7 +203,7 @@ repository it can't read.
 A tick runs as one role. Its prompt says which role, and so does `AGENT_ROLE` when
 you use the tools; a prompt that does not assign a role is a general tick.
 A role is the steps it takes, in order: the settings' `roles`, each a list of
-the tools' functions (`node agent.mjs roles` prints them).
+the tools' functions (`node agent.ts roles` prints them).
 
 {{roles}}
 
@@ -231,8 +231,8 @@ you work in a checkout that outlives the tick:
 
 - On `{{base}}` with nothing uncommitted (untracked files don't count):
   `git fetch origin`, then `git merge --ff-only origin/{{base}}`, before you set up your bot and before you
-  read its `AGENTS.md` for the tick. `agent.mjs next` does this itself, and
-  every `agent.mjs` command runs `origin/main`'s copy of the tools even from an
+  read its `AGENTS.md` for the tick. `agent.ts next` does this itself, and
+  every `agent.ts` command runs `origin/main`'s copy of the tools even from an
   old clone of {{tools}}. A detached checkout of `origin/{{base}}` (a fresh
   worktree) counts the same; move it with `git checkout --detach origin/{{base}}`.
 - On another branch, with uncommitted changes, or on a `{{base}}` with commits
@@ -325,7 +325,7 @@ the job as JSON, with the `repo` it is in. A work item's job names it by key
 (`"issue": "{{KEY}}-12"`) with its `url`; a PR's job names it by number:
 
 ```bash
-AGENT_NAME=codex node ../swarm/agent.mjs next
+AGENT_NAME=codex node ../swarm/agent.ts next
 ```
 
 `AGENT_CAN=ios-sim,design` lists what your sandbox has (see below), and
@@ -446,11 +446,11 @@ clipped clause, the coined name, the possessive chain and the vague pointer
 are as hard to read in a description, a comment or a pull request's body as in
 a title.
 
-When you rewrite an item you hold (`agent.mjs describe`), give it a title like
+When you rewrite an item you hold (`agent.ts describe`), give it a title like
 this with `--title` if its old one isn't. Leave the titles of items you don't
 hold alone.
 
-`agent.mjs create` and `describe --title` stop before writing a title with a
+`agent.ts create` and `describe --title` stop before writing a title with a
 quirk they can spot (a prefix, a spec code, a package number, a code name,
 literary negation, a dramatic contrast, a poetic verb, a trailing period, a
 symptom for a subject, no verb first, more than 80 characters), and say
@@ -480,16 +480,16 @@ holds, waiting for the owner's approval.)
    item`, `### Acceptance` and `### Verify`, and any line your repository's
    `CLAUDE.md` asks of a sub-issue. A part only divides the item's scope. New
    work you find is a work item in Backlog, as always.
-3. `agent.mjs create <key> <file.md> --sub` for each, in the order to build
+3. `agent.ts create <key> <file.md> --sub` for each, in the order to build
    them, with `--blocked-by=<keys>` where one needs another to land first. It
    is made in Backlog, with the item's product labels, priority, project and
    sprint (`--labels` and `--priority` change them, as for a slice).
-4. `agent.mjs submit <key> "<how you cut it>" --split=<every part's key>`
+4. `agent.ts submit <key> "<how you cut it>" --split=<every part's key>`
    moves the parts to Todo, lists them in a comment on the item, and takes your
    lock off it. The owner approved the item, so its parts need no second
    approval. Don't end the tick between steps 3 and 4: parts left in Backlog
    are built by nobody.
-5. `agent.mjs claim` the part you build now. If a PR for the item is open
+5. `agent.ts claim` the part you build now. If a PR for the item is open
    already, its body now says `Closes` that part.
 
 By hand: make each part with the item as its parent and the item's labels
@@ -498,7 +498,7 @@ them all to Todo once the last is made, and leave the item In Progress.
 
 **To build a part**, take it as any other work item. A part takes its item's
 focus and its place in the queue, and its job's `partOf` names the item:
-`agent.mjs show <item>` lists the other parts with their states, so read what
+`agent.ts show <item>` lists the other parts with their states, so read what
 is done before you start. The item itself is not offered while a part is open.
 
 - The PR says `Closes {{KEY}}-<part> (part of {{KEY}}-<item>)`. Its merge makes the
@@ -613,7 +613,7 @@ Decide what you can. A question with a likely right answer is yours to answer:
   setting, a credential, access you don't have).
 - **When you do call:** comment with the options, what each costs, and the one
   you would pick, then move the work item to {{state.needsHuman}}, or put
-  `{{l.needsHuman}}` on the PR (`agent.mjs needs-human` does both steps, in
+  `{{l.needsHuman}}` on the PR (`agent.ts needs-human` does both steps, in
   that order). Comment first:
   the label pages the owner at once, with your latest comment as the text, so
   open it with the question in a sentence they can answer from their phone. Then build the
@@ -708,7 +708,7 @@ waiting behind the rest.
 
 ## What watches the agents
 
-A scheduled job runs `sweep.mjs` for a home repository, every 10 minutes or so
+A scheduled job runs `jobs/sweep.ts` for a home repository, every 10 minutes or so
 (README.md, "Running the housekeeping").
 {{note:sweep-jobs}}
 Each sweeps only its own repository's work items and pull requests. It removes a lapsed claim and settles a doubled one, keeps
@@ -726,12 +726,12 @@ pm or architect tick, an agent that stopped ticking. A pm
 tick's lock on a Backlog item is expected; any other tick's lock on one is
 listed.
 
-Another job runs `reviewed.mjs` every 2 minutes or so and posts the `{{status}}`
+Another job runs `jobs/reviewed.ts` every 2 minutes or so and posts the `{{status}}`
 status ("Merging") on every open PR's head. A PR whose newest head has no
 `{{status}}` status after a few minutes means that job is failing, not that the
 review is missing: say in your heartbeat that the job is failing.
 
-`page.mjs` sends the page for `{{l.needsHuman}}` on a PR, where it is set up.
+`jobs/page.ts` sends the page for `{{l.needsHuman}}` on a PR, where it is set up.
 Where it isn't set up, the label reaches the owner through the desk's "Needs you"
 list alone. Use it as this file says all the same.
 {{note:paging}}

@@ -137,14 +137,14 @@ export function toolsCommit(dir: string = toolsDir): string | null {
 /**
  * A copy of origin/main's tools in a temporary directory, when this
  * copy is stale; null when it is current. The clone itself is not touched.
- * Returns the path of the copy's agent.mjs.
+ * Returns the path of the copy's agent.ts.
  */
 export function toolsFromMain(cwd: string = toolsDir, { main = 'main', remote = 'origin' }: { main?: string; remote?: string } = {}): string | null {
   if (!toolsStale(run(cwd), { main, remote })) return null;
   const top = run(cwd)('rev-parse', '--show-toplevel');
   // One copy per commit of origin/main, reused by every command of the tick.
   const dir = join(tmpdir(), `swarm-tools-${run(cwd)('rev-parse', '--short=12', `${remote}/${main}`)}`);
-  const script = join(dir, 'agent.mjs');
+  const script = join(dir, 'agent.ts');
   if (existsSync(script)) return script;
   // Extract beside it and rename into place, so a half-written copy is never run.
   const part = mkdtempSync(join(tmpdir(), 'swarm-tools-part-'));
@@ -163,4 +163,25 @@ export function toolsFromMain(cwd: string = toolsDir, { main = 'main', remote = 
     if (/^swarm-tools-[0-9a-f]{12}$/.test(name) && join(tmpdir(), name) !== dir) rmSync(join(tmpdir(), name), { recursive: true, force: true });
   }
   return script;
+}
+
+/**
+ * For a copy run from origin/main (toolsFromMain()): bring the clone it was
+ * handed off from forward, so that clone's next command runs its own, current
+ * tools. An old clone can't be changed, and it hands every command to the copy
+ * by the copy's agent.ts; this ends that once, from the new side
+ * (docs/specs/2026-11-30-typescript.md, "Taking the shims out"). It moves the
+ * clone only as sync() moves a checkout: a clean main or detached head, and only
+ * forward. Returns the line to print on stderr.
+ */
+export function mendClone(file: string, git: Git = run(dirname(file))): string {
+  const clone = dirname(file);
+  try {
+    const moved = sync(git, { main: 'main' });
+    if (moved.state === 'updated') return `tools: brought ${clone} forward to origin/main (${moved.from} -> ${moved.to}); its next command runs its own tools.`;
+    if (moved.state === 'current') return `tools: ${clone} is at origin/main; its next command runs its own tools.`;
+    return `tools: left ${clone} as it is (${moved.why}); each command goes on running origin/main's copy. To stop that: git -C ${clone} pull`;
+  } catch (e) {
+    return `tools: couldn't bring ${clone} forward (${(e as Error).message.split('\n')[0]}); each command goes on running origin/main's copy.`;
+  }
 }

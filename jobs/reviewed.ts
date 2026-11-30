@@ -6,8 +6,8 @@
 // the agents' PRs and people's PRs marked `swarm/review-only`. Made a
 // required check on main, it is what lets auto-merge go on when a PR opens.
 //
-//   node ../swarm/reviewed.mjs          every open pull request
-//   node ../swarm/reviewed.mjs 123      one
+//   node ../swarm/jobs/reviewed.ts          every open pull request
+//   node ../swarm/jobs/reviewed.ts 123      one
 //
 // Once the tools keep auto-merge right (the settings' `merge.keptBy`), it also
 // keeps each PR's as it posts the status (lib/automerge.ts), so a PR set to
@@ -18,15 +18,15 @@
 // ends by pushing each one's status as a Prometheus metric (docs/metrics.md)
 // when SWARM_PUSHGATEWAY_URL is set.
 
-import { hostFromEnv } from './lib/hosts/index.ts';
-import { pushRun } from './lib/metrics.ts';
-import { REVIEWED, checkToWaitFor, isReviewable, isSwarmPull, reviewedStatus } from './lib/rules.ts';
-import { autoMergeWanted, keepAutoMerge, toolsKeepAutoMerge } from './lib/automerge.ts';
-import { rolesFrom } from './lib/roles/index.ts';
-import type { Roles } from './lib/roles/index.ts';
-import type { CodeHost, PullRequest, Review } from './lib/hosts/types.ts';
-import type { Registry } from './lib/metrics.ts';
-import { isEntry } from './lib/entry.ts';
+import { hostFromEnv } from '../lib/hosts/index.ts';
+import { pushRun } from '../lib/metrics.ts';
+import { REVIEWED, checkToWaitFor, isReviewable, isSwarmPull, reviewedStatus } from '../lib/rules.ts';
+import { autoMergeWanted, keepAutoMerge, toolsKeepAutoMerge } from '../lib/automerge.ts';
+import { rolesFrom } from '../lib/roles/index.ts';
+import type { Roles } from '../lib/roles/index.ts';
+import type { CodeHost, PullRequest, Review } from '../lib/hosts/types.ts';
+import type { Registry } from '../lib/metrics.ts';
+import { isEntry } from '../lib/entry.ts';
 
 /** What status() may be told instead of reading the environment and the settings. */
 export interface StatusOptions { creator?: string; keepMerge?: boolean; gates?: ReturnType<Roles['gates']> }
@@ -113,7 +113,7 @@ export const report = async (gh: CodeHost, pr: PullRequest, opts?: StatusOptions
 /** The command line: what the .mjs shim and a direct run call. `self` is the file the caller ran. */
 export async function main(argv: string[], { self }: { self: URL } = { self: new URL(import.meta.url) }) {
   const startedAt = Date.now();
-  // Settings the roles don't agree with stop this job, as they stop every agent.mjs command and the
+  // Settings the roles don't agree with stop this job, as they stop every agent.ts command and the
   // sweep: never left running alone, deciding who merges from what's left of them.
   try {
     rolesFrom();

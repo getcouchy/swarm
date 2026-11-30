@@ -12,13 +12,13 @@ to its architect (both below): the owner moves the finished work to Todo, and
 that is the approval. While an item carries
 either label no tick builds it, even in Todo.
 
-Read the work item, its comments and its images first: `agent.mjs show
-<key>`, then `agent.mjs images <key>` and read each file it saves. On a
+Read the work item, its comments and its images first: `agent.ts show
+<key>`, then `agent.ts images <key>` and read each file it saves. On a
 second pass (the owner put the label back), the comments since your last
 `submit` comment are what to change.
 
 **`{{l.taskBreakdown}}`** asks for a work item an agent can build without asking
-anything. Rewrite its description with `agent.mjs describe <key> <file.md>`
+anything. Rewrite its description with `agent.ts describe <key> <file.md>`
 (the old one is kept in a comment), keeping what the owner wrote that still
 holds, and its title as "Writing a work item" says, in this shape:
 
@@ -30,16 +30,16 @@ holds, and its title as "Writing a work item" says, in this shape:
 - `### Verify`: how to show it works (the test, the smoke flow, the
   simulator flow);
 - `Blocked by {{KEY}}-…` when something must land first, also set as a
-  Linear relation (`agent.mjs blocked-by <key> <keys>`).
+  Linear relation (`agent.ts blocked-by <key> <keys>`).
 
-Set the product labels it needs, one from each group (`agent.mjs labels <key>
+Set the product labels it needs, one from each group (`agent.ts labels <key>
 -area/api +area/app +platform/web`): its `area`, its `platform`, its `repo`
 when it isn't {{home}}, and `{{l.needs}}<thing>` when it can't be
 checked without it.
 
 Work too big for one PR of a day or less becomes **slices**: work items of
 their own beside the item, never sub-issues of it. Set the item's labels
-first, then create each slice with `agent.mjs create <key> <file.md>` (first
+first, then create each slice with `agent.ts create <key> <file.md>` (first
 line `# <title>`, written as "Writing a work item" says). A slice is made in Backlog, with
 the item's project, priority and sprint, and its product labels (those
 Linear hasn't retired), `{{l.focus}}` and `{{l.needs}}<thing>`.
@@ -52,11 +52,11 @@ The item doesn't stay behind to hold its slices. It ends one of two ways:
 
 - **One slice finishes the work**, every other slice landing before it: the
   item becomes that slice. Don't create it. Rewrite the item as it with
-  `agent.mjs describe <key> <file.md> --title="<the slice's title>"`, then
-  `agent.mjs blocked-by <key> <the slices it waits for>`. Whatever waited on
+  `agent.ts describe <key> <file.md> --title="<the slice's title>"`, then
+  `agent.ts blocked-by <key> <the slices it waits for>`. Whatever waited on
   the item, and every older name for it, then waits for all of the work.
 - **The work ends in several slices at once**: create them all, and finish
-  with `agent.mjs submit <key> "<summary>" --replaced-by=<every slice's
+  with `agent.ts submit <key> "<summary>" --replaced-by=<every slice's
   key>`. Whatever waited on the item then waits on the last slices (those no
   other slice waits on), and the item is closed as Canceled with a comment
   that lists them. A closed item blocks nothing, so never close one any
@@ -78,10 +78,10 @@ that isn't the spec's, a term or another entry's number left unexplained.
 Then file them all at once:
 
 ```bash
-node ../swarm/agent.mjs file-design <key> --design=../{{design.name}}/features/<slug>/tech-design.md
+node ../swarm/agent.ts file-design <key> --design=../{{design.name}}/features/<slug>/tech-design.md
 ```
 
-It checks the design first (`design.mjs`) and files nothing while an entry
+It checks the design first (`design.ts`) and files nothing while an entry
 lacks a part. Then, for each entry in order, it makes a work item in Backlog:
 the entry's title; its goal paragraph with a line naming the technical design
 and the spec by path; its body with each `####` heading made `###`; under
@@ -98,7 +98,7 @@ written, whatever the title check says.
 finds; you found the rest) goes back to the architect, not to a person:
 
 ```bash
-node ../swarm/agent.mjs return-design <key> "<the entries, and what each lacks>"
+node ../swarm/agent.ts return-design <key> "<the entries, and what each lacks>"
 ```
 
 It comments that on both work items, moves the "Technical design" one (named
@@ -115,16 +115,16 @@ reviews and merges design PRs) that adds `features/<slug>/spec.md` from
 `wireframes/NN-<screen>.html`, at the sizes the README gives. Render each
 wireframe to PNG (`npx -y playwright screenshot --viewport-size "1440, 900"
 --full-page file://$PWD/<file>.html <file>.png`, or 390 × 844 for a phone
-frame) and attach the PNGs to the work item (`agent.mjs attach <key>
+frame) and attach the PNGs to the work item (`agent.ts attach <key>
 <file.png>…`), so the owner can review in Linear. The rewritten description
 points at the spec by path and at the PR. Neither the spec nor the PR has open
 questions: decide what has a likely right answer and record it under the spec's
 "Decisions". One that is really the owner's ({{design.name}}'s `AGENTS.md`,
 "Questions for the owner") is asked before the PR opens, with
-`agent.mjs needs-human <key> "<question>"`, which moves the item to {{state.needsHuman}},
+`agent.ts needs-human <key> "<question>"`, which moves the item to {{state.needsHuman}},
 and the tick moves on.
 
-**Done:** `agent.mjs submit <key> "<summary>"` comments the summary (what
+**Done:** `agent.ts submit <key> "<summary>"` comments the summary (what
 changed, the slices, and the design PR),
 takes off `{{l.taskBreakdown}}` or `{{l.design}}`, and your lock. With
 `--replaced-by` the item is Canceled as well, and with `--filed` it is Done and
