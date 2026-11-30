@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Posts the `reviewed` commit status on pull request heads (see PROTOCOL.md,
-// "Merging", and docs/ci.md, "Reviewed check"): success once the latest
-// review verdict is `ok`, failure on `changes`, pending while nobody has
-// given one or while `swarm/needs-human` or `swarm/hold` is on the PR. It gates
+// "Merging", and docs/ci.md, "Reviewed check"): success once every gating
+// function's latest verdict is `ok` (today the review's; lib/functions/,
+// `gate`), failure on a `changes`, pending while one hasn't given one or
+// while `swarm/needs-human` or `swarm/hold` is on the PR. It gates
 // the agents' PRs and people's PRs marked `swarm/review-only`. Made a
 // required check on main, it is what lets auto-merge go on when a PR opens.
 //
@@ -23,6 +24,7 @@ import { fromEnv } from './lib/github.mjs';
 import { pushRun } from './lib/metrics.mjs';
 import { REVIEWED, checkToWaitFor, isReviewable, isSwarmPull, reviewedStatus } from './lib/rules.mjs';
 import { keepAutoMerge, toolsKeepAutoMerge } from './lib/automerge.mjs';
+import { gatesInUse } from './lib/engine.mjs';
 
 /**
  * Posts the status for one PR unless its head already carries the same one. Returns { line, state }:
@@ -31,9 +33,10 @@ import { keepAutoMerge, toolsKeepAutoMerge } from './lib/automerge.mjs';
  * already there: a ruleset that requires `reviewed` from one app ignores the same status from another,
  * so one GitHub Actions left behind must not stop this app writing its own.
  */
-export async function status(gh, pr, { creator = process.env.REVIEWED_CREATOR || '', keepMerge = toolsKeepAutoMerge() } = {}) {
+export async function status(gh, pr, { creator = process.env.REVIEWED_CREATOR || '', keepMerge = toolsKeepAutoMerge(), gates = gatesInUse() } = {}) {
   const reviews = await gh.reviews(pr.number);
-  let want = reviewedStatus(pr, reviews);
+  // Every function some role runs that gates a merge has its part: today the review's verdict.
+  let want = reviewedStatus(pr, reviews, gates);
   if (want.state === 'success' && isReviewable(pr)) {
     const required = await gh.requiredChecks(pr.base?.ref);
     const wait = required.length ? checkToWaitFor(required, await gh.allChecks(pr.head.sha)) : null;

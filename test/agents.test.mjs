@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
-  agentFromLogin, agentOf, refText, checkToWaitFor, bodyBlockers, claimWinner, closingIssues, fixReasons, independentReviews, canonical, lockLapsed, openParents, pullState, isReviewOnly, isSwarmPull, oldName, providers, linkedPulls, reviewedStatus, requestKind, whyNotClaimable, whyNotBreakdown,
+  agentFromLogin, agentOf, refText, markerIn, verdictMarker, lastVerdict, needsReview, whyNotMerge, verdictGate, labelNames, checkToWaitFor, bodyBlockers, claimWinner, closingIssues, fixReasons, independentReviews, canonical, lockLapsed, openParents, pullState, isReviewOnly, isSwarmPull, oldName, providers, linkedPulls, reviewedStatus, requestKind, whyNotClaimable, whyNotBreakdown,
 } from '../lib/rules.mjs';
 import { client } from '../lib/github.mjs';
 import { LABELS, countLabelled, deskBody, migrateLabels, readCounters, sweep, sweepMetrics, writeDesk } from '../sweep.mjs';
@@ -1593,4 +1593,72 @@ test('auto-merge moves to the sweep and reviewed.mjs once no role runs it, and s
   const { line } = await status(gh, pr, { keepMerge: true });
   assert.match(line, /^#40: success \(Reviewed ok\); auto-merge on$/);
   assert.deepEqual((await status(board(), pr, {})).line, '#40: success (Reviewed ok)', 'not while a role runs it');
+});
+
+test("verdicts name their function: the review's says `verdict`, another its own name", () => {
+  assert.deepEqual(markerIn('LGTM <!-- agent: codex verdict: ok -->'), { agent: 'codex', fn: 'review', verdict: 'ok' });
+  assert.deepEqual(markerIn('<!-- agent: grok ui-review: changes -->'), { agent: 'grok', fn: 'ui-review', verdict: 'changes' });
+  assert.deepEqual(markerIn('<!-- agent: grok -->'), { agent: 'grok', fn: null, verdict: null });
+  assert.equal(verdictMarker('codex', 'review', 'ok'), '<!-- agent: codex verdict: ok -->');
+  assert.equal(verdictMarker('codex', 'ui-review', 'changes'), '<!-- agent: codex ui-review: changes -->');
+  const pr = pull(20, ['swarm/pr']);
+  const said = (body, h) => by({ body, state: 'COMMENTED', user: { login: 'owner', type: 'User' }, submitted_at: ago(h) });
+  const reviews = [said('<!-- agent: grok verdict: ok -->', 3), said('<!-- agent: grok ui-review: changes -->', 2)];
+  assert.equal(lastVerdict(pr, reviews).verdict, 'ok', 'a ui-review verdict is not the review\'s');
+  assert.equal(lastVerdict(pr, reviews, 'ui-review').verdict, 'changes');
+  assert.equal(needsReview(pr, [reviews[0]], ago(4), 'ui-review'), true, 'the review\'s verdict is no ui-review');
+  assert.equal(needsReview(pr, [reviews[1]], ago(4)), true, 'nor the other way round');
+  // Any function's `changes` since the push is the author's turn, and holds an ungated merge.
+  assert.deepEqual(fixReasons(pr, { reviews, pushedAt: ago(5) }), ['changes requested (ui-review)']);
+  assert.match(whyNotMerge(pr, { reviews }).why, /its latest ui-review verdict asks for changes/);
+});
+
+test('reviewed: every gate that applies has its part; red over waiting over green, and no gate waits', () => {
+  const pr = pull(20, ['swarm/pr']);
+  const said = (body) => by({ body, state: 'COMMENTED', user: { login: 'owner', type: 'User' }, submitted_at: ago(1) });
+  const both = [verdictGate(), verdictGate('ui-review')];
+  const ok = said('<!-- agent: grok verdict: ok -->');
+  assert.deepEqual(reviewedStatus(pr, [ok]), { state: 'success', description: 'Reviewed ok' }, 'the review\'s alone, as before');
+  assert.deepEqual(reviewedStatus(pr, [ok], both), { state: 'pending', description: 'Waiting for a ui-review verdict' });
+  assert.deepEqual(reviewedStatus(pr, [ok, said('<!-- agent: codex ui-review: ok -->')], both), { state: 'success', description: 'Reviewed ok; ui-review: ok' });
+  assert.deepEqual(reviewedStatus(pr, [said('<!-- agent: codex ui-review: changes -->')], both), { state: 'failure', description: 'The latest ui-review verdict asks for changes' });
+  const onlyUi = (p) => (labelNames(p).includes('platform/web') ? verdictGate('ui-review')(p, []) : null);
+  assert.deepEqual(reviewedStatus(pr, [ok], [onlyUi]), { state: 'pending', description: 'No role runs a function that reviews it' }, 'never let through for want of a gate');
+  assert.equal(reviewedStatus(pull(21, []), [], []).state, 'success', 'a person\'s PR is no gate\'s');
+});
+
+test('done: a review is given by the tools, with its marker; a job with nothing to write takes the lock off', async () => {
+  const posted = [];
+  const gh = fake({ issues: [issue('COU-4', ['swarm/focus', 'swarm/agent/codex'])], pulls: [pull(21, ['swarm/pr'], { body: 'Closes COU-4' })] });
+  gh.createReview = async (n, body) => { posted.push([n, body]); };
+  const go = (args) => run('done', args, { clients: [gh], me: 'codex', can: new Set(), role: 'general', ceiling: 45, minutes: 20, entry: 'agent.mjs' });
+  let { out, event } = await go(['21', '--verdict=ok', 'Meets', 'all', 'four', 'checks.']);
+  assert.deepEqual(posted, [[21, 'Meets all four checks.\n\n<!-- agent: codex verdict: ok -->']], 'a PR is the review\'s, unless --as says');
+  assert.deepEqual(out, { function: 'review', pull: 21, reviewed: true, verdict: 'ok' });
+  const line = await event();
+  assert.deepEqual([line.cmd, line.function, line.verdict, line.number, line.type], ['done', 'review', 'ok', 21, 'pull']);
+  await assert.rejects(go(['21', '--verdict=maybe', 'Hmm.']), (e) => e instanceof UsageError && /--verdict=ok or --verdict=changes/.test(e.message));
+  await assert.rejects(go(['21', '--as=review', '--verdict=ok']), (e) => e instanceof UsageError && /needs the review itself/.test(e.message));
+  await assert.rejects(go(['21', '--as=reveiw']), (e) => e instanceof UsageError && /no such function/.test(e.message));
+  // A work item with no label asking for a pm or architect is start's work: done is the lock off.
+  ({ out } = await go(['COU-4']));
+  assert.deepEqual(out, { function: 'start', done: true, released: ['COU-4'] });
+  assert.ok(gh.log.includes('remove COU-4 swarm/agent/codex'));
+});
+
+test('a review job carries the done that gives its verdict', async () => {
+  const { out } = await tickEvent([fake({ pulls: [pull(21, ['swarm/pr'])] })], 'next');
+  assert.equal(out.job, 'review');
+  assert.equal(out.done, 'node agent.mjs done 21 --as=review --verdict=<ok|changes> --body=<review.md>');
+  const fix = await tickEvent([fake({ pulls: [pull(22, ['swarm/pr'])], checks: { sha22: [{ name: 'check', conclusion: 'failure' }] } })], 'next');
+  assert.equal('done' in fix.out, false, 'a fix has nothing for done to write: then takes its lock off');
+});
+
+test("done on a pm's work item is its submit, found from the item's label", async () => {
+  const gh = fake({ issues: [issue('COU-7', ['swarm/task-breakdown', 'swarm/agent/codex'], { stage: 'backlog' })] });
+  const { out, event } = await run('done', ['COU-7', 'Rewrote it; three slices.'], { clients: [gh], me: 'codex', can: new Set(), role: 'pm', ceiling: 45, minutes: 20, entry: 'agent.mjs' });
+  assert.deepEqual(out, { function: 'breakdown', key: 'COU-7', submitted: true, released: ['COU-7'] });
+  assert.deepEqual(gh.log, ['comment COU-7', 'remove COU-7 swarm/task-breakdown', 'remove COU-7 swarm/agent/codex']);
+  const line = await event();
+  assert.deepEqual([line.function, line.key, line.released.map((r) => r.key)], ['breakdown', 'COU-7', ['COU-7']]);
 });

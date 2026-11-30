@@ -24,6 +24,10 @@
 //                                                hand it to a person: the comment, then swarm/needs-human
 //   node ../swarm/agent.mjs hold 57 "what it waits for"
 //                                                hold a PR's merge: the comment, then swarm/hold
+//   node ../swarm/agent.mjs done 57 --verdict=ok --body=review.md
+//                                                a job done, as its function says (--as=<function>, else the
+//                                                item's): a review's verdict posted with its marker, a pm's or
+//                                                architect's submit, else the lock off; each job carries its own
 //   node ../swarm/agent.mjs show ABC-12      a work item as Markdown, with its comments and attachments
 //   node ../swarm/agent.mjs images ABC-12    download its description's images and its attachments to read
 // Every tick also has describe, create, blocked-by, labels, attach and

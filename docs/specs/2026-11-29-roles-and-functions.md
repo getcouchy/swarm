@@ -608,7 +608,13 @@ Each step is a PR of its own. Nothing changes what a tick does until step 6.
    one prompt, `Kind()`, and the check in `validate`.
 8. **Gate and done** (PROTOCOL.md, "The exceptions"). Verdict markers that
    name their function, the gates combined in `reviewed.mjs`, and
-   `agent.mjs done`.
+   `agent.mjs done`. Built: the gates are those of the functions some role
+   runs (`gatesInUse`), and a reviewable PR no gate applies to waits, so taking
+   review out of the roles never lets a PR through. `done` runs `--as`'s
+   completion, else the item's function's (a PR: review; a work item: by its
+   label), and for a function with none takes the lock off; a job whose
+   function has one carries the exact `done`. With review the only gate, every
+   status reads as it did.
 9. **ui-review**, the first new function.
 
 Later: pointed runs (bug ticks through `next --item`), refill for every role,

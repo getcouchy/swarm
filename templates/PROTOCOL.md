@@ -539,8 +539,11 @@ every `{{l.pr}}` PR. What they couldn't change is listed on the Agent desk.
 - **Where `{{status}}` is a required check, {{#if merge.byTicks}}turn auto-merge on when you open the
   PR**{{/if}}{{#unless merge.byTicks}}auto-merge goes on when the PR opens**{{/unless}} (when it leaves draft, if it started as one). The `{{status}}` status on
   the PR's head is GitHub's own record of the review: green once the latest
-  verdict is `ok`, waiting until then and while `{{l.needsHuman}}` or `{{l.hold}}`
-  is on the PR, red on `changes`. It also waits while the newest run of a required
+  verdict of every function that gates a merge is `ok` (today, the review's),
+  waiting until then and while `{{l.needsHuman}}` or `{{l.hold}}`
+  is on the PR, red on a `changes`. Another function's verdict ends with its own
+  name in the marker, `<!-- agent: <your name> <function>: ok -->`, and its
+  `changes` is a PR's fix job like a review's. It also waits while the newest run of a required
   check that wasn't skipped or cancelled hasn't passed: GitHub takes a later
   skipped run (a label starts one) for a pass. GitHub won't merge without it, so auto-merge
   can go on at once and nobody has to turn it off again. A repository's
