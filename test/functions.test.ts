@@ -11,7 +11,8 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveRoles, rolesFrom } from '../lib/roles/index.ts';
-import { nextAcross, next as nextIn, run } from './runner.ts';
+import { nextAcross, next as nextIn, run, runnerOf } from './runner.ts';
+import { run as tick } from '../lib/roles/tick.ts';
 import { config, loadConfig } from '../lib/config.ts';
 import { snapshot } from '../lib/snapshot.ts';
 import { USAGE } from '../lib/commands.ts';
@@ -44,6 +45,7 @@ function repo({ name = 'getcouchy/couchy', issues = [], pulls = [], qa = [], rev
     log,
     repo: name,
     openPulls: async () => pulls,
+    closedPulls: async () => [],
     openIssues: async (labels = []) => issues.filter((i) => i.state === 'open' && labels.every((l) => i.labels.some((x) => x.name === l))),
     inQA: async () => qa,
     subIssues: async () => [],
@@ -60,6 +62,10 @@ function repo({ name = 'getcouchy/couchy', issues = [], pulls = [], qa = [], rev
     setStage: write('stage'),
     comment: write('comment'),
     editComment: write('edit'),
+    createReview: async (n) => {
+      if (!writes) throw new Error(`review ${n}: a function wrote`);
+      log.push(`review ${n}`);
+    },
   };
 }
 
@@ -166,6 +172,39 @@ test('a role may have its own tick times, under the environment\'s', () => {
     assert.deepEqual(rolesFrom(config, { AGENT_TICK_CEILING: '99', AGENT_TICK_MINUTES: '30' }).get('slow')!.times, { minutes: 30, ceiling: 99 });
   } finally {
     delete config.roles.slow;
+  }
+});
+
+test('every role runs a whole tick through the loop: next, its jobs, and finish', async () => {
+  for (const role of rolesFrom().all()) {
+    // The board, with its requests as work items with keys, which a pm's and an architect's done read them by.
+    const gh = board({
+      writes: true,
+      issues: [issue(1), issue(2), issue(3), issue(5, ['swarm/focus', 'swarm/needs/design']),
+        issue('COU-6', ['swarm/task-breakdown'], { stage: 'backlog' }), issue('COU-7', ['swarm/tech-design'], { stage: 'backlog' })],
+    });
+    const worked = [];
+    // An agent that works each job once, and judges that one it has worked already doesn't fit again.
+    const lines = await tick(runnerOf({ clients: [gh], me: 'codex', role: role.name }), {
+      fits: async (job: Untyped) => !worked.includes(`${job.job} ${job.lock ?? job.pull ?? job.issue}`),
+      work: async (job: Untyped) => {
+        worked.push(`${job.job} ${job.lock ?? job.pull ?? job.issue}`);
+        if (worked.length > 30) throw new Error(`${role.name} never ends: ${worked.slice(-5).join(', ')}`);
+        // What the job does, as far as the board shows it: auto-merge on, a hold's label on.
+        const pr = (await gh.openPulls()).find((p) => p.number === job.pull);
+        if (job.job === 'merge') pr.auto_merge = { merge_method: 'squash' };
+        // What done takes, for a job whose function writes it: a review's verdict, a pm's or an architect's summary.
+        const design = fileURLToPath(new URL('fixtures/design.md', import.meta.url));
+        const done = { review: ['--verdict=ok', 'Meets its checks.'], 'task-breakdown': job.kind === 'tech-design' ? ['Wrote the design.', `--design=${design}`] : ['Broke it down.'] }[job.job] ?? [];
+        return { done };
+      },
+    });
+    assert.deepEqual([lines[0]!.cmd, lines.at(-1)!.cmd], ['next', 'finish'], role.name);
+    assert.ok(lines.every((l) => l.role === role.name), `${role.name}: each line says its role`);
+    const jobs = new Set(role.functions.flatMap((f) => f.jobs));
+    assert.ok(worked.length && worked.every((w) => jobs.has(w.split(' ')[0])), `${role.name} works only its functions' jobs: ${worked.join(', ')}`);
+    const held = [...await gh.openIssues(), ...await gh.openPulls()].filter((i) => i.labels.some((l) => l.name === 'swarm/agent/codex'));
+    assert.deepEqual(held.map((i) => i.number), [], `${role.name}: every lock it took is off at the end`);
   }
 });
 

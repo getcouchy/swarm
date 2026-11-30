@@ -1947,6 +1947,61 @@ test('a whole tick in one process writes the lines its commands write, in the sa
   assert.deepEqual(one.gh.log, cli.gh.log, 'the same writes, in the same order');
 });
 
+test('a whole tick in one process: a claim lost to another agent is neither worked nor passed', async () => {
+  const checks = { sha20: [{ name: 'check', conclusion: 'failure' }] };
+  // alice labels item 3 the moment codex does; the alphabetically first keeps it.
+  const gh = fake({
+    pulls: [pull(20, ['swarm/pr'])], checks, issues: [issue(3, ['swarm/focus'])],
+    onAdd: (i) => i.number === 3 && !i.labels.some((l) => l.name === 'swarm/agent/alice') && i.labels.push({ name: 'swarm/agent/alice' }),
+  });
+  const worked = [];
+  const asked = [];
+  const lines = await tick(runnerOf({ clients: [gh], me: 'codex' }), {
+    fits: async (job: Untyped) => { asked.push(job.issue ?? job.pull); return true; },
+    work: async (job: Untyped) => {
+      worked.push(job.pull ?? job.issue);
+      if (job.job === 'fix') checks.sha20[0].conclusion = 'success';
+      return { done: [], wrote: job.pull ? [job.pull] : [] };
+    },
+  });
+  assert.deepEqual(worked, [20], 'item 3 is alice\'s: not worked');
+  assert.deepEqual(asked, [3], 'asked once: once lost, it is not offered again');
+  assert.deepEqual(lines.map((l) => [l.cmd, l.lost ?? false]), [['next', false], ['more', false], ['claim', true], ['more', false], ['finish', false]]);
+});
+
+test('more: an item whose lock it has just taken off is offered as anyone\'s, never as mine', async () => {
+  // The views come after the releases: made before them, resume would see the lock and hand item 3 back as mine.
+  const gh = fake({ issues: [issue(3, ['swarm/focus', 'swarm/agent/codex'])] });
+  const { out } = await run('more', [`--started=${new Date().toISOString()}`], { clients: [gh], me: 'codex' });
+  assert.deepEqual([out.job, out.issue, out.resumed, out.claimed], ['implement', 3, undefined, undefined]);
+  assert.deepEqual(out.released, ['getcouchy/couchy#3']);
+  assert.match(out.fit, /run claim 3 first/);
+});
+
+test('more: without --started it still takes the locks off, then says why it stops', async () => {
+  const gh = fake({ issues: [issue(3, ['swarm/focus', 'swarm/agent/codex'])] });
+  const { out } = await run('more', [], { clients: [gh], me: 'codex' });
+  assert.deepEqual([out.job, out.released], ['none', ['getcouchy/couchy#3']]);
+  assert.match(out.why, /no start time/);
+  assert.deepEqual(gh.log, ['remove 3 swarm/agent/codex']);
+});
+
+test('the loop is one module: commands.ts runs its steps and keeps none of their pieces', () => {
+  const src = readFileSync(new URL('../lib/commands.ts', import.meta.url), 'utf8');
+  const imports = src.split('\n').filter((l) => l.startsWith('import ')).join('\n');
+  for (const piece of ['heartbeat', 'mayContinue', 'firstJob', 'releaseAll', 'queueOf', 'chosenFrom']) assert.doesNotMatch(imports, new RegExp(`\\b${piece}\\b`), piece);
+});
+
+test('done reaches the PR in the repository it names: acme/api#57 is not acme/app#57', async () => {
+  const app = fake({ repo: 'acme/app', pulls: [pull(57, ['swarm/pr', 'swarm/agent/codex'])] });
+  const api = fake({ repo: 'acme/api', pulls: [pull(57, ['swarm/pr', 'swarm/agent/codex'])] });
+  const ctx = { clients: [app, api], me: 'codex' };
+  await run('done', ['acme/api#57', '--as=fix'], ctx);
+  assert.deepEqual([app.log, api.log], [[], ['remove 57 swarm/agent/codex']]);
+  await run('done', ['57', '--as=fix'], ctx);
+  assert.deepEqual(app.log, ['remove 57 swarm/agent/codex'], 'a bare number is the home repository\'s');
+});
+
 test('event lines: one of every shape, as test/fixtures/events.jsonl holds them', async () => {
   const AT = '2026-11-30T03:00:00.000Z';
   const STARTED = new Date().toISOString();

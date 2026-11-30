@@ -271,7 +271,7 @@ export async function end(runner: Runner): Promise<Step<{ finished: true; releas
 
 /** What an agent does with the jobs it is offered. */
 export interface Agent {
-  /** For a job more offered: will it be done by job.minutesToCeiling? next's job isn't asked, as today. */
+  /** For a job more offered that can be passed: will it be done by job.minutesToCeiling? next's job isn't asked, as today. */
   fits(job: Chosen): Promise<boolean>;
   /** The work. What to pass done after the ref, and the PRs it opened or pushed to. */
   work(job: Chosen): Promise<{ done: string[]; wrote?: number[] }>;
@@ -303,7 +303,8 @@ export async function run(runner: Runner, agent: Agent, checkout: Checkout | nul
   let fromNext = true;
   while (isJob(job)) {
     const target = targetOf(job);
-    if (!fromNext && !(await agent.fits(job))) {
+    // A job with no `pass` (hold, merge: they take a moment) can't be passed over, so it isn't asked about.
+    if (!fromNext && job.pass && !(await agent.fits(job))) {
       progress = { ...progress, skip: new Set([...progress.skip, skipOf(target.repo, target.ref)]) };   // pass
     } else if (job.claimed || job.lock === undefined || (await keep(await take(runner, { repo: job.repo, ref: job.lock }))).claimed) {
       const { done, wrote = [] } = await agent.work(job);
