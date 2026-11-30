@@ -35,6 +35,7 @@ import {
   linkedTo, needsQA, openParents, partOfIssues, providers, refText, uiVerdict, uiVerdictLabels, whyNotClaimable, lastVerdict,
 } from './lib/rules.ts';
 import type { Untyped } from './lib/untyped.ts';
+import { isEntry } from './lib/entry.ts';
 
 // The labels the swarm puts on pull requests. GitHub refuses a label
 // description over 100 characters, and a refused label fails the sweep, so
@@ -664,4 +665,4 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
   console.log(`${result.fixed.length} fixed, ${result.overdue.length} overdue.`);
 }
 
-if (import.meta.main) await main(process.argv.slice(2), { self: new URL(import.meta.url) });
+if (isEntry(import.meta)) await main(process.argv.slice(2), { self: new URL(import.meta.url) });

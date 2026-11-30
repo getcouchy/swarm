@@ -109,7 +109,30 @@ export async function trackVerified(gh, { stored = '', merges = [], now = Date.n
   return { waiting, verified, lines };
 }
 
-const BACK_FROM_QA = new WeakMap(); // a command's view of a repository -> what cameBack found there
+const RECORDS = new WeakMap(); // a command's view of a repository -> the sweep's records, as the desk has them
+
+/**
+ * The sweep's records of the merges that wait ({ [key]: { pull, sha, at,
+ * failed? } }), as a tick reads them: one read of the desk's comments for each
+ * repository in a command. {} where there is no desk, or it can't be read,
+ * which is said on stderr and never costs the tick.
+ */
+export function waitingRecords(view) {
+  if (!RECORDS.has(view)) {
+    RECORDS.set(view, (async () => {
+      try {
+        // The desk is among the open items the command has read already.
+        const desk = (await view.openIssues()).find((i) => labelNames(i).includes(DESK));
+        return desk ? readWaiting([desk.body ?? '', ...(await view.comments(desk.number)).map((c) => c.body ?? '')].join('\n')) : {};
+      } catch (e) {
+        console.error(`the desk's records of merged work can't be read (${e.message}); going by the labels alone`);
+        return {};
+      }
+    })());
+  }
+  return RECORDS.get(view);
+}
+
 
 /**
  * For `start`: which ready work items came back from QA, and so come before
@@ -122,22 +145,20 @@ const BACK_FROM_QA = new WeakMap(); // a command's view of a repository -> what 
  * Costs one read of the desk's comments for each repository in a command.
  * A desk that can't be read leaves the label to say.
  */
-export function cameBack(view) {
-  if (!BACK_FROM_QA.has(view)) {
-    BACK_FROM_QA.set(view, (async () => {
-      let waiting = {};
-      try {
-        // The desk is among the open items the command has read already.
-        const desk = (await view.openIssues()).find((i) => labelNames(i).includes(DESK));
-        if (desk) waiting = readWaiting([desk.body ?? '', ...(await view.comments(desk.number)).map((c) => c.body ?? '')].join('\n'));
-      } catch (e) {
-        console.error(`start: the desk's records of merged work can't be read (${e.message}); going by the labels alone`);
-      }
-      const fail = uiVerdictLabel('fail');
-      return (item) => isReady(item) && (labelNames(item).includes(fail) || refsOf(item).some((r) => Object.hasOwn(waiting, r)));
-    })());
-  }
-  return BACK_FROM_QA.get(view);
+export async function cameBack(view) {
+  const waiting = await waitingRecords(view);
+  const fail = uiVerdictLabel('fail');
+  return (item) => isReady(item) && (labelNames(item).includes(fail) || refsOf(item).some((r) => Object.hasOwn(waiting, r)));
+}
+
+/**
+ * For `ui-review`: when the merge an item waits on happened, by the sweep's
+ * record of it, or null for an item with none yet. The item with the oldest is
+ * the one that holds the verified commit, so it is the one to walk first.
+ */
+export async function waitingSince(view) {
+  const waiting = await waitingRecords(view);
+  return (item) => refsOf(item).map((r) => waiting[r]?.at).find(Boolean) ?? null;
 }
 
 /** The desk's sentence on the verified commit. */

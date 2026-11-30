@@ -75,6 +75,7 @@ import { ROLES, isValidProvider, roleOf } from './lib/rules.ts';
 import { checkRoles, tickTimes } from './lib/engine.ts';
 import { timeCommand } from './lib/timing.ts';
 import type { Untyped } from './lib/untyped.ts';
+import { isEntry } from './lib/entry.ts';
 
 /**
  * How the agent ran this script, for the `then` commands it prints: the file it
@@ -165,4 +166,4 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
   if (out.claimed === false || out.labelled === false || out.commit === null) process.exit(1);
 }
 
-if (import.meta.main) await main(process.argv.slice(2), { self: new URL(import.meta.url) });
+if (isEntry(import.meta)) await main(process.argv.slice(2), { self: new URL(import.meta.url) });

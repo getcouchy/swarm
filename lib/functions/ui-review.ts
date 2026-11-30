@@ -9,6 +9,10 @@
 // Whether an item still waits is read from its labels alone (rules.ts,
 // waitsForUiReview), so finding the work costs no request per item. The pull
 // requests that shipped an item are read only for the one a job is about.
+//
+// The order is by the sweep's record of each item's merge (verified.ts), the
+// oldest first: that item holds the verified commit, so walking it is what
+// moves the commit on. One read of the desk's comments gives every record.
 
 import { readFileSync } from 'node:fs';
 import { release } from '../locks.ts';
@@ -17,6 +21,7 @@ import {
   waitsForUiReview,
 } from '../rules.ts';
 import { PASSED, age, passedOver, shippedBy, url } from '../work.ts';
+import { waitingSince } from '../verified.ts';
 import { isKey } from '../workitems.ts';
 import { FunctionUsage } from './usage.ts';
 import { bodyText } from './verdicts.ts';
@@ -43,8 +48,18 @@ export const DONE = inputs({
   },
 });
 
-/** The work items in Review that wait for a ui-review, the one longest there first (workitems.ts, inQA). */
-const waiting = async (view) => ((await view.inQA?.()) ?? []).filter(waitsForUiReview);
+/**
+ * The work items in Review that wait for a ui-review: the one whose merge is
+ * oldest first, by the sweep's records. One the sweep has no record of yet (it
+ * merged since the last run) comes after those, the one longest in Review
+ * first (workitems.ts, inQA).
+ */
+async function waiting(view) {
+  const items = ((await view.inQA?.()) ?? []).filter(waitsForUiReview);
+  const since = await waitingSince(view);
+  const recorded = items.filter((i) => since(i)).sort((a, b) => since(a).localeCompare(since(b)));
+  return [...recorded, ...items.filter((i) => !since(i))];
+}
 
 /** The job for one item that waits: what shipped it, and how to walk it. */
 async function offerFor(view, item): Promise<UiReviewOffer> {

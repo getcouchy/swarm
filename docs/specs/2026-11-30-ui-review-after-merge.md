@@ -319,6 +319,12 @@ Each step is a pull request of its own.
      when it last changed, which is its merge unless someone has edited it
      since. Reading every item's merges to order them exactly would cost the
      same requests.
+     Changed after the first ui ticks ran, on 2026-11-30: the order is now
+     the sweep's record of each item's merge (step 3), oldest first, from one
+     read of the desk. By the tracker's order, seventeen items were walked
+     in the first hour while the one holding the verified commit (changed
+     later, merged earlier) waited its turn, and the commit stayed 590
+     merges behind.
    - **`done` checks `--at`** with GitHub's compare of the two commits, for
      the one item, and takes its verdict without the check where no merged
      pull request is linked to the item.
