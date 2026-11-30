@@ -3,13 +3,15 @@
 // focus first, then by priority, then the one more work waits on
 // (PROTOCOL.md, "PM ticks" and "Architect ticks"). Neither builds nor reviews.
 
-import { BreakdownUsage, breakdownCommand } from '../breakdown.ts';
+import { BreakdownUsage, SUBMIT, breakdownCommand } from '../breakdown.ts';
+import { completion } from '../args.ts';
+import type { Untyped } from '../untyped.ts';
 import { hoursSince, labelNames, providers, refText, requestKind, whyNotBreakdown } from '../rules.ts';
 import { FunctionUsage } from './usage.ts';
 import { PASSED, board, passedOver, startOrder, url } from '../work.ts';
 
 /** A function that takes the work items labelled for one of `kinds`. */
-export function requestFunction({ name, summary, kinds, holds, idle, commands = {}, doneArgs }) {
+export function requestFunction({ name, summary, kinds, holds, idle, commands = {}, done = ['summary'] }: Untyped) {
   const wanted = (i) => kinds.includes(requestKind(i));
   const wants = wanted;
   const job = (issue, extra) => ({ job: 'task-breakdown', kind: requestKind(issue), issue: issue.number, title: issue.title, ...url(issue), labels: labelNames(issue), lock: issue.number, ...extra });
@@ -22,15 +24,15 @@ export function requestFunction({ name, summary, kinds, holds, idle, commands = 
     passable: true,
     holds,
     commands,
-    doneArgs,
     /** Done is `submit` (breakdown.ts): the summary, then whichever ending its work takes. */
-    async complete(ref, args, ctx) {
+    // SUBMIT declares what it takes; submit itself still checks it, in the order it always has (holding first).
+    complete: completion(SUBMIT, async (ref, _values, ctx, args) => {
       try {
-        return await breakdownCommand('submit', [String(ref), ...args.filter((a) => !a.startsWith('--as=')).filter((a) => a !== String(ref))], ctx);
+        return await breakdownCommand('submit', [String(ref), ...args.filter((a) => !a.startsWith('--as=')).filter((a) => a !== String(ref))], ctx as Untyped);
       } catch (e) {
         throw e instanceof BreakdownUsage ? new FunctionUsage(e.message) : e;
       }
-    },
+    }, { usage: done }),
     /** The items its `holds` is about: those labelled for it. */
     wants,
 

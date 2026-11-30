@@ -5,7 +5,7 @@
 
 import { REVIEW, agentOf, fixReasons, freeFor, hoursSince, isReviewOnly, isSwarmPull, lastVerdict, needsReview, providers, refText, verdictGate } from '../rules.ts';
 import { age, board, passedOver } from '../work.ts';
-import { VERDICT_ARGS, verdictCompletion } from './verdicts.ts';
+import { verdictCompletion } from './verdicts.ts';
 
 /** @type {import('./index.ts').SwarmFunction} */
 export default {
@@ -13,7 +13,6 @@ export default {
   summary: 'reviews',
   // Its verdict is what `reviewed` waits for: the merge gate.
   gate: verdictGate(REVIEW),
-  doneArgs: VERDICT_ARGS,
 
   // Gives the verdict: a PR review that ends with the agent's marker (verdicts.ts).
   complete: verdictCompletion(REVIEW),

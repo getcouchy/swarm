@@ -11,5 +11,5 @@ export default requestFunction({
   kinds: ['tech-design'],
   holds: ['backlog', 'unstarted', 'started'],
   idle: 'nothing is waiting for a technical design',
-  doneArgs: '"<summary>" --design=<tech-design.md>',
+  done: ['summary', 'design'],
 });

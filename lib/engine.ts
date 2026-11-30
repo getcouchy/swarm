@@ -21,7 +21,7 @@ import type { Untyped } from './untyped.ts';
  * job, and `tools` needs none to. The settings can't check it themselves:
  * which functions exist is code (functions/index.ts).
  */
-export function checkRoles(roles = config.roles, { file = config.file, keptBy = config.merge.keptBy }: Untyped = {}) {
+export function checkRoles(roles: Record<string, { functions: string[] }> = config.roles, { file = config.file, keptBy = config.merge.keptBy }: Untyped = {}) {
   const at = file ?? 'swarm config';
   for (const [role, r] of Object.entries<Untyped>(roles)) {
     const missing = r.functions.filter((name) => !Object.hasOwn(FUNCTIONS, name));
@@ -37,7 +37,7 @@ export function checkRoles(roles = config.roles, { file = config.file, keptBy = 
  * them: what the sweep asks what has waited too long. A function no role runs
  * flags nothing, since no tick would do that work.
  */
-export function functionsInUse(roles = config.roles) {
+export function functionsInUse(roles: Record<string, { functions: string[] }> = config.roles) {
   const names = [...new Set(Object.values<Untyped>(roles).flatMap((r) => r.functions))];
   // A name that is no function fails, never drops out: what is left would decide who merges (automerge.ts).
   const missing = names.filter((name) => !Object.hasOwn(FUNCTIONS, name));

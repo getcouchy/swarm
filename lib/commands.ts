@@ -13,9 +13,20 @@ import { config } from './config.ts';
 import { FUNCTIONS, FunctionUsage, functionCommands } from './functions/index.ts';
 import { readyCounts, roleFunctions } from './engine.ts';
 import type { Untyped } from './untyped.ts';
+import { inputs } from './args.ts';
 
 // The functions' own commands (file-design, return-design: breakdown's), which any tick may run.
 const OWN = functionCommands();
+
+/**
+ * What `then` and `pass` carry, and what `more` reads (args.ts). `started` stays optional:
+ * `more` without it still takes the agent's locks off, then answers none and says why.
+ */
+export const MORE = inputs({
+  started: { kind: 'time', hint: 'ISO time' },
+  wrote: { kind: 'refs', hint: 'PR numbers' },
+  skip: { kind: 'refs', hint: 'work items and PRs' },
+});
 
 export const USAGE = `Usage: agent.mjs next [--look] | more --started=<ISO time> [--wrote=<PR numbers>] [--skip=<work items and PRs>] | finish | claim <work item or PR> | release <work item or PR> [reason] | needs-human <work item or PR> "<question>" | hold <PR> "<what it waits for>" | done <work item or PR> [--as=<function>] [what it takes] | verified [--repo=<owner/name>] | ${[...ITEM_COMMANDS.map((c) => USAGES[c]), ...Object.values(OWN).map((c) => c.usage)].join(' | ')}`;
 
@@ -160,16 +171,16 @@ export async function run(given, args, { clients, me, can, role = 'general', cei
   const refTo = (repo, number) => (isKey(number) || repo === gh.repo ? `${number}` : `${repo}#${number}`);
   // The commands a job carries: `done` where its function writes what done is
   // (a review's verdict, a pm's submit), `then` once it is done, `pass` when it isn't taken.
-  const after = (out, { started, wrote = '', skip = [] }) => {
-    const more = `node ${entry} more --started=${started}${wrote && ` --wrote=${wrote}`}`;
-    const skipping = (refs) => (refs.length ? ` --skip=${refs.join(',')}` : '');
+  const after = (out, { started, wrote = [], skip = [] }: Untyped) => {
+    // MORE (args.ts) writes what `more` parses: the two can't drift apart.
+    const more = (passed) => `node ${entry} more ${MORE.format({ started, wrote, skip: passed })}`;
     const fn = FUNCTIONS[out.function];
     const canPass = fn ? fn.passable : !['hold', 'merge'].includes(out.job); // these take a moment
     const at = refTo(out.repo, out.lock ?? out.pull ?? out.issue);
     return {
-      ...(fn?.complete ? { done: `node ${entry} done ${at} --as=${fn.name}${fn.doneArgs ? ` ${fn.doneArgs}` : ''}` } : {}),
-      then: more + skipping(skip),
-      ...(canPass ? { pass: more + skipping([...skip, at]) } : {}),
+      ...(fn?.complete ? { done: `node ${entry} done ${at} --as=${fn.name}${fn.complete.usage ? ` ${fn.complete.usage}` : ''}` } : {}),
+      then: more(skip),
+      ...(canPass ? { pass: more([...skip, at]) } : {}),
     };
   };
 
@@ -186,19 +197,19 @@ export async function run(given, args, { clients, me, can, role = 'general', cei
   if (cmd === 'more') {
     // After any job: the next one, unless this tick's time is spent. It only
     // looks: the agent claims an issue itself once it judges that it fits.
-    const opt = (name) => args.find((a) => a.startsWith(`--${name}=`))?.split('=')[1];
+    const flags = MORE.parse(args);
     const wrote = new Map();
-    for (const text of (opt('wrote') ?? '').split(',').filter(Boolean)) {
+    for (const text of flags.wrote ?? []) {
       const { client, number } = ref(text);
       wrote.set(client.repo, (wrote.get(client.repo) ?? new Set()).add(number));
     }
     // What it passed over this tick, which isn't offered again.
-    const skip = (opt('skip') ?? '').split(',').filter(Boolean);
+    const skip = flags.skip ?? [];
     const passed = skip.map((text) => {
       const { client, number } = ref(text);
       return isKey(number) ? number : `${client.repo}#${number}`;
     });
-    const room = mayContinue({ startedAt: opt('started'), minutes, ceiling });
+    const room = mayContinue({ startedAt: flags.started, minutes, ceiling });
     // The job before this one is finished and pushed, so its lock comes off:
     // the label says someone is on the work now, and nobody is.
     const released = await releaseMine(true);
@@ -209,7 +220,7 @@ export async function run(given, args, { clients, me, can, role = 'general', cei
       Object.assign(out, {
         minutesToCeiling: room.left,
         fit: `Start this only if you judge it will be done, pushed and its PR updated within minutesToCeiling; otherwise run pass for the next one, and end the tick when none fits.${out.lock ? ` If you start it, run claim ${refTo(out.repo, out.lock)} first.` : ''}`,
-        ...after(out, { started: opt('started'), wrote: opt('wrote'), skip }),
+        ...after(out, { started: flags.started, wrote: flags.wrote, skip }),
       });
     }
     return done(out, async () => ({ ...offered(out), released, ...(passed.length ? { passed } : {}), ...(room.ok ? await choice(views, out, { wrote, skip: new Set(passed) }) : {}) }));
@@ -286,7 +297,7 @@ export async function run(given, args, { clients, me, can, role = 'general', cei
     if (!fn) throw new UsageError(`done: none of the ${role} role's functions works on ${number}; say which with --as=<function>.`);
     let out;
     try {
-      out = fn.complete ? await fn.complete(number, args, { client, me }) : await (async () => {
+      out = fn.complete ? await fn.complete.run(number, args, { client, me }) : await (async () => {
         await release(client, number, me);
         return { done: true, released: [number] };
       })();

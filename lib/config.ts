@@ -20,6 +20,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Untyped } from './untyped.ts';
+import type { RepoName } from './refs.ts';
+import type { MergeMethod } from './hosts/types.ts';
 
 /** The directory the tools are in: the parent of lib/. */
 export const toolsRoot = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -47,7 +49,83 @@ export const LABEL_NAMES = {
 };
 const PREFIXES = ['agent', 'needs'];
 
-export const DEFAULTS = {
+// The settings' types (docs/specs/2026-11-30-typescript.md, "The settings"): what a file
+// may say, the defaults, and what resolveConfig() returns. The code reads only the last.
+
+export type LabelKey = keyof typeof LABEL_NAMES;
+export type Scope = 'all' | 'focus';
+export interface TickTimes { minutes: number; ceiling: number }
+
+/** A role as swarm.config.json writes it. */
+export interface RoleSettings {
+  functions: string[];
+  scope?: Scope;
+  heartbeat?: boolean;
+  tick?: Partial<TickTimes>;
+  aliases?: string[];
+}
+
+/** A role's settings once checkRole() has filled in their defaults. Still names: the engine turns them into functions. */
+export interface RoleConfig {
+  functions: string[];
+  scope: Scope;
+  heartbeat: boolean;
+  aliases: string[];
+  tick?: Partial<TickTimes>;
+}
+
+export interface SweepSettings {
+  claimMinutes: number; readyHours: number; reviewHours: number; uiReviewHours: number;
+  fixHours: number; holdHours: number; heartbeatHours: number;
+}
+
+/** Every setting, as the defaults and a checked file both have it. */
+export interface Settings {
+  name: string;
+  owner: string | null;
+  toolsRepo: RepoName | null;
+  repos: RepoName[];
+  designRepo: RepoName | null;
+  baseBranch: string;
+  labels: {
+    namespace: string;                      // a lower-case word and a slash: swarm/
+    names: Partial<Record<LabelKey, string>>;
+    conflict: string;
+    aliases: Record<string, LabelKey>;
+  };
+  review: { status: string };
+  merge: { method: MergeMethod; keptBy: 'ticks' | 'tools' };
+  qa: { labels: string[]; skipLabels: string[] };
+  uiReview: { verdicts: string };
+  tick: TickTimes;
+  sweep: SweepSettings;
+  bots: { prefix: string | null; org: string | null; env: string };
+  tracker: string;
+  linear: {
+    teams: Record<RepoName, string>;
+    states: { qa: string; needsHuman: string };
+    groups: { agent: string | null; protocol: string | null; repo: string };
+    workspace: string | null;
+  };
+  moved: string | null;
+  notes: string | null;
+  roles: Record<string, RoleConfig>;
+}
+
+/** The defaults: every setting, with the roles in their short form. */
+export type Defaults = Omit<Settings, 'roles'> & { roles: Record<string, RoleSettings> };
+
+/** What resolveConfig() returns, and `config` is: the settings, checked, with what is derived from them. */
+export interface SwarmConfig extends Settings {
+  /** Every label's full name, by LABEL_NAMES' keys. */
+  label: Record<LabelKey, string>;
+  linear: Settings['linear'] & { groups: { agent: string; protocol: string; repo: string } };
+  /** The file the settings came from, and the directory relative paths (`moved`, `notes`) are read from. */
+  file: string | null;
+  dir: string | null;
+}
+
+export const DEFAULTS: Defaults = {
   // What a page calls this swarm ("<name> needs you").
   name: 'Swarm',
   // The person the agents answer to, as the documents name them.
@@ -235,7 +313,7 @@ function check(cfg) {
  * `dir`: the file they came from and its directory, which relative paths
  * (`moved`, `notes`) are read from.
  */
-export function resolveConfig(given: Untyped = {}, { file = null }: Untyped = {}): Untyped {
+export function resolveConfig(given: Untyped = {}, { file = null }: Untyped = {}): SwarmConfig {
   let cfg: Untyped;
   try {
     cfg = merge(DEFAULTS, given, '', OPEN);
@@ -261,7 +339,7 @@ export function configFile(env = process.env, root = toolsRoot) {
 }
 
 /** The settings in `file`, or the defaults for null. A file that is named and can't be read is an error, not the defaults. */
-export function loadConfig(file): Untyped {
+export function loadConfig(file): SwarmConfig {
   if (!file) return resolveConfig();
   let given;
   try {

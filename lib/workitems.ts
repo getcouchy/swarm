@@ -13,6 +13,7 @@ import { readFileSync } from 'node:fs';
 import { config, configPath } from './config.ts';
 import { FOCUS, bodyBlockers, labelNames, oldName } from './rules.ts';
 import type { Untyped } from './untyped.ts';
+import { isKey } from './refs.ts';
 
 /**
  * @typedef {'backlog' | 'unstarted' | 'started' | 'needs-human' | 'qa' | 'completed' | 'cancelled'} Stage
@@ -99,9 +100,8 @@ export function assertProvider(p) {
   return p;
 }
 
-const KEY = /^([A-Z][A-Z0-9]*)-(\d+)$/;
-/** Whether `ref` names a work item (`ABC-12`, or a moved item's old key) rather than a pull request number. */
-export const isKey = (ref) => typeof ref === 'string' && KEY.test(ref);
+// isKey lives with the other names now (refs.ts); callers still import it from here.
+export { isKey };
 
 /** `owner/name=VALUE` pairs, comma-separated, as a Map; the first pair for a value is its default repository. */
 export function parsePairs(text) {
@@ -113,7 +113,7 @@ export function parsePairs(text) {
   return map;
 }
 
-export const PRIORITIES = ['urgent', 'high', 'medium', 'low', 'none'];
+export const PRIORITIES = ['urgent', 'high', 'medium', 'low', 'none'] as const;
 /** An issue already carries another label from a group that takes one: another agent's lock, or a second `area`. A
  * tracker without such groups never throws it. */
 export class LabelGroupTaken extends Error {
@@ -126,7 +126,7 @@ export class LabelGroupTaken extends Error {
   }
 }
 
-export const STAGES = ['backlog', 'unstarted', 'started', 'needs-human', 'qa', 'completed', 'cancelled'];
+export const STAGES = ['backlog', 'unstarted', 'started', 'needs-human', 'qa', 'completed', 'cancelled'] as const;
 export const closedStage = (stage) => ['completed', 'cancelled', 'qa'].includes(stage);
 
 /**
