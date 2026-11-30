@@ -148,3 +148,30 @@ test('a git config whose helper names bots.mjs mends itself the next time git as
   assert.equal(run.stderr, '', 'it says nothing: git shows a helper\'s stderr');
   assert.deepEqual(gitConfig(repo, 'credential.https://github.com.helper'), ['', `!node ${JSON.stringify(path.join(root, 'identity.ts'))} git-credential codex`]);
 });
+
+test('a git config that can\'t be mended now is left for the next time, and never costs the credential', () => {
+  const repo = tmp();
+  execFileSync('git', ['init', '-q', repo]);
+  const key = 'credential.https://github.com.helper';
+  const old = `!node ${JSON.stringify(path.join(root, 'bots.mjs'))} git-credential codex`;
+  execFileSync('git', ['config', '--local', '--add', key, ''], { cwd: repo });
+  execFileSync('git', ['config', '--local', '--add', key, old], { cwd: repo });
+  const ask = (cwd, env = {}) => spawnSync('node', [path.join(root, 'bots.mjs'), 'git-credential', 'codex', 'store'], { cwd, env: { ...botEnv(), ...env }, input: '', encoding: 'utf8' });
+  // Another git holds the config's lock: the helper still ends well and says nothing, and the config is as it was.
+  const lock = path.join(repo, '.git', 'config.lock');
+  fs.writeFileSync(lock, '');
+  let run = ask(repo);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stderr, '', 'it says nothing: git shows a helper\'s stderr');
+  fs.rmSync(lock);
+  assert.deepEqual(gitConfig(repo, key), ['', old]);
+  // git ran the helper outside the clone: there is no config to mend, which is no failure either.
+  const outside = tmp();
+  run = ask(outside, { GIT_CEILING_DIRECTORIES: path.dirname(outside) });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stderr, '');
+  // The lock gone, the next time mends it, in one write: the line that drops inherited helpers stays first.
+  run = ask(repo);
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(gitConfig(repo, key), ['', `!node ${JSON.stringify(path.join(root, 'identity.ts'))} git-credential codex`]);
+});
