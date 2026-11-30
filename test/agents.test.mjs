@@ -1723,8 +1723,13 @@ test('done --as=ui-review posts its verdict under its own name', async () => {
   const { out } = await run('done', ['30', '--as=ui-review', '--verdict=changes', 'The list overflows at 390 px.'], { clients: [gh], me: 'claude-ui-1', can: new Set(), role: 'ui', ceiling: 45, minutes: 20, entry: 'agent.mjs' });
   assert.deepEqual(out, { function: 'ui-review', pull: 30, reviewed: true, verdict: 'changes' });
   assert.deepEqual(posted, ['The list overflows at 390 px.\n\n<!-- agent: claude-ui-1 ui-review: changes -->']);
-  // A ui tick's role says whose verdict it is, with no --as.
-  const { out: again } = await run('done', ['30', '--verdict=ok', 'Holds at both sizes.'], { clients: [gh], me: 'claude-ui-1', can: new Set(), role: 'ui', ceiling: 45, minutes: 20, entry: 'agent.mjs' });
-  assert.equal(again.function, 'ui-review');
-  assert.match(posted[1], /<!-- agent: claude-ui-1 ui-review: ok -->$/);
+  // A ui tick's role says whose verdict it is, with no --as. (The test settings have no ui role: it is the deployment's.)
+  config.roles.ui = { functions: ['ui-review'], scope: 'all', heartbeat: true, aliases: [] };
+  try {
+    const { out: again } = await run('done', ['30', '--verdict=ok', 'Holds at both sizes.'], { clients: [gh], me: 'claude-ui-1', can: new Set(), role: 'ui', ceiling: 45, minutes: 20, entry: 'agent.mjs' });
+    assert.equal(again.function, 'ui-review');
+    assert.match(posted[1], /<!-- agent: claude-ui-1 ui-review: ok -->$/);
+  } finally {
+    delete config.roles.ui;
+  }
 });
