@@ -14,6 +14,7 @@ import { FUNCTIONS, FunctionUsage, functionCommands } from './functions/index.ts
 import { readyCounts, roleFunctions } from './engine.ts';
 import type { Untyped } from './untyped.ts';
 import { inputs } from './args.ts';
+import type { CommandLine, EventItem } from './events.ts';
 
 // The functions' own commands (file-design, return-design: breakdown's), which any tick may run.
 const OWN = functionCommands();
@@ -38,7 +39,7 @@ const WORK = [...new Set(Object.values(FUNCTIONS).flatMap((f) => f.jobs))];
 // A work item goes out under its sequence number with its key beside it, so a
 // line's repo, number and type still name one thing.
 // A title that isn't there costs the field, nothing more.
-const item = (repo, ref, type, title?) => ({
+const item = (repo, ref, type, title?): EventItem => ({
   ...(isKey(ref) ? { repo, number: Number(ref.split('-').pop()), type: 'issue', key: ref } : { repo, number: ref, type }),
   ...(typeof title === 'string' ? { title } : {}),
 });
@@ -148,7 +149,7 @@ export async function run(given, args, { clients, me, can, role = 'general', cei
     if (!client) throw new UsageError(`${cmd} needs a work item's key (ABC-12), a PR number, or owner/name#number for one of: ${clients.map((c) => c.repo).join(', ')}.`);
     return { client, number: Number(m[2]) };
   };
-  const done = (out, fields) => ({ out, event: async () => {
+  const done = (out, fields) => ({ out, event: async (): Promise<CommandLine> => {
     const line = await withLinks(clients, await fields());
     const complexity = least(clients, 'workItemsComplexityRemaining');
     return {

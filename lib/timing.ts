@@ -4,6 +4,7 @@
 
 import { appendFileSync } from 'node:fs';
 import type { Untyped } from './untyped.ts';
+import type { TimingLine } from './events.ts';
 
 /**
  * Append a line to `file` now and another as the process exits, however it
@@ -16,7 +17,7 @@ export function timeCommand(file, cmd, { env = process.env, proc = process }: Un
   const started = Date.now();
   const id = `${proc.pid}-${started}`;
   env.AGENT_COMMAND_ID = id;
-  const write = (line) => {
+  const write = (line: Omit<TimingLine, 'v' | 'at'>) => {
     try {
       appendFileSync(file, `${JSON.stringify({ v: 1, at: new Date().toISOString(), ...line })}\n`);
     } catch (e) {

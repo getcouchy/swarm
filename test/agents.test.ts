@@ -1,6 +1,6 @@
 // node --test
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -12,6 +12,8 @@ import { LABELS, countLabelled, deskBody, migrateLabels, readCounters, sweep, sw
 import { registry } from '../lib/metrics.ts';
 import { claim, firstJob, focusOf, mayContinue, next, nextAcross, queueOf, releaseAll, returnedFrom } from '../lib/tick.ts';
 import { run, UsageError, writeEvent } from '../lib/commands.ts';
+import { timeCommand } from '../lib/timing.ts';
+import type { EventLine } from '../lib/events.ts';
 import { report, reportAll, status } from '../reviewed.ts';
 import { likelyWork, sync, toolsCommit, toolsStale } from '../lib/preflight.ts';
 import { snapshot } from '../lib/snapshot.ts';
@@ -1549,14 +1551,14 @@ test('github: auto-merge goes on and off by GraphQL, and a refusal is thrown wit
     return { ok: true, status: 200, headers: { get: () => null }, json: async () => answer };
   };
   const gh = client({ token: 't', repo: 'o/r', fetchImpl });
-  await gh.enableAutoMerge({ node_id: 'PR_1' }, 'squash');
+  await gh.enableAutoMerge({ node_id: 'PR_1' } as Untyped, 'squash');
   assert.equal(sent[0].url, 'https://api.github.com/graphql');
   assert.match(sent[0].body.query, /enablePullRequestAutoMerge/);
   assert.deepEqual(sent[0].body.variables, { id: 'PR_1', method: 'SQUASH' });
-  await gh.disableAutoMerge({ node_id: 'PR_1' });
+  await gh.disableAutoMerge({ node_id: 'PR_1' } as Untyped);
   assert.match(sent[1].body.query, /disablePullRequestAutoMerge/);
   answer = { errors: [{ type: 'FORBIDDEN', message: 'Resource not accessible by integration' }] };
-  await assert.rejects(gh.enableAutoMerge({ node_id: 'PR_1' }), (e: Untyped) => e.status === 403 && /not accessible/.test(e.message));
+  await assert.rejects(gh.enableAutoMerge({ node_id: 'PR_1' } as Untyped), (e: Untyped) => e.status === 403 && /not accessible/.test(e.message));
 });
 
 test('auto-merge moves to the sweep and reviewed.mjs once the tools keep it, and stays the ticks\' until then', async () => {
@@ -1878,4 +1880,42 @@ test('sweep: a ui tick\'s lock in Review lapses like any other, and the owner\'s
   const without = await sweep(gh, { now: NOW, limits: LIMITS, functions: functions.filter((f) => f.name !== 'ui-review') });
   assert.deepEqual(without.overdue.filter((o) => o.section === 'Waiting for your review').map((o) => o.number), ['COU-1', 'COU-2', 'COU-3', 'COU-4', 'COU-5', 'COU-8']);
   assert.equal(without.overdue.some((o) => o.kind === 'ui-review'), false);
+});
+
+// One line of every shape a run's events file gets, as test/fixtures/events.jsonl holds them
+// (docs/specs/2026-11-30-typescript.md, "Event lines"). agent-runner decodes a copy of that file
+// in a Go test that refuses a field it doesn't know, so a line that changes shape here shows up
+// there. UPDATE_GOLDEN=1 writes the file afresh; commit it with the change that made it differ.
+test('event lines: one of every shape, as test/fixtures/events.jsonl holds them', async () => {
+  const AT = '2026-11-30T03:00:00.000Z';
+  const STARTED = new Date().toISOString();
+  const lines: EventLine[] = [];
+  const keep = async (clients, cmd, args = []) => lines.push({ at: AT, ...(await tickEvent(clients, cmd, args)).line });
+  // next: a job, a work item to start (with the queue it came from), and nothing to do.
+  await keep([fake({ pulls: [pull(20, ['swarm/pr'])], checks: { sha20: [{ name: 'check', conclusion: 'failure' }] } })], 'next');
+  await keep([fake({ issues: [issue(3, ['swarm/focus'])] })], 'next');
+  await keep([fake()], 'next');
+  // more: what this session wrote and passed over, and the locks it took off.
+  await keep([fake({ issues: [issue(4, ['swarm/focus', 'swarm/agent/codex'])], pulls: [pull(30, ['swarm/pr'])] })], 'more', [`--started=${STARTED}`, '--wrote=57', '--skip=COU-1']);
+  await keep([fake({ issues: [issue(3)] })], 'claim', ['3']);
+  await keep([fake({ issues: [issue(3, ['swarm/agent/codex'])] })], 'release', ['3', 'blocked on #9']);
+  await keep([fake({ issues: [issue(3)] })], 'needs-human', ['3', 'Keep the old rows?']);
+  await keep([fake({ pulls: [pull(13, ['swarm/pr'], { pull_request: {} })] })], 'hold', ['13', 'Waits for #12.']);
+  const reviewer = fake({ pulls: [pull(21, ['swarm/pr'], { body: 'Closes COU-4' })] });
+  reviewer.createReview = async () => {};
+  await keep([reviewer], 'done', ['21', '--verdict=ok', 'Meets all four checks.']);
+  await keep([fake({ issues: [issue(3, ['swarm/agent/codex'])] })], 'finish');
+  // A command's start and end (timing.ts): the same id, the end with its exit code and seconds.
+  const timed = join(mkdtempSync(join(tmpdir(), 'tick-events-')), 'events.jsonl');
+  const exits = [];
+  timeCommand(timed, 'next', { env: {}, proc: { pid: 4242, on: (_, f) => exits.push(f) } as Untyped });
+  exits[0](0);
+  for (const l of readFileSync(timed, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))) {
+    lines.push({ ...l, at: AT, id: '4242-1764471600000', ...('seconds' in l ? { seconds: 0.25 } : {}) });
+  }
+  // Values that depend on when the test ran: the start time more was handed.
+  const text = lines.map((l) => JSON.stringify(l).replaceAll(STARTED, AT)).join('\n') + '\n';
+  const file = new URL('fixtures/events.jsonl', import.meta.url);
+  if (process.env.UPDATE_GOLDEN) writeFileSync(file, text);
+  assert.equal(text, readFileSync(file, 'utf8'), 'the event lines changed shape: if that is meant, UPDATE_GOLDEN=1 npm test, and change agent-runner\'s copy in the same pair of PRs');
 });

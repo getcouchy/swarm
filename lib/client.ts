@@ -32,8 +32,8 @@ export interface ClientReads {
   inQA?(): Promise<WorkItem[]>;
   labelledItems?(name: string): Promise<WorkItem[]>;
   subIssues(ref: Ref, depth?: number): Promise<Ref[]>;
-  blockers(item: Issue): Promise<Ref[]>;
-  blocking(item: Issue): Promise<Ref[]>;
+  blockers(item: Issue): Promise<string[]>;           // keys, or `#12` and `owner/name#12` from the host
+  blocking(item: Issue): Promise<string[]>;
   links(ref: Ref): Promise<{ url: string; title: string }[]>;
   comments(ref: Ref): Promise<Comment[]>;
   events(ref: Ref): Promise<LabelEvent[]>;

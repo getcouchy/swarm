@@ -4,8 +4,10 @@
 import { config } from './config.ts';
 import { BASE_BRANCH, MERGE_METHOD, bodyBlockers, oldName, verdictIn } from './rules.ts';
 import type { Untyped } from './untyped.ts';
+import type { CodeHost } from './hosts/types.ts';
+import type { GitHubPull } from './hosts/github/types.ts';
 
-export function client({ token, repo, dryRun = false, log = console.error, fetchImpl = fetch }: Untyped) {
+export function client({ token, repo, dryRun = false, log = console.error, fetchImpl = fetch }: Untyped): CodeHost {
   let remaining = null; // requests left in the token's hour, as the last response gave it
   async function api(method, path, body?) {
     const url = path.startsWith('http') ? path : `https://api.github.com${path.startsWith('/repos') ? path : `/repos/${repo}${path}`}`;
@@ -149,10 +151,10 @@ export function client({ token, repo, dryRun = false, log = console.error, fetch
     /** Auto-merge on for a pull request (as the REST API shapes it: its `node_id`), merging by `method`. Needs permission to merge. */
     enableAutoMerge: (pr, method = MERGE_METHOD) => graphql(
       'mutation($id: ID!, $method: PullRequestMergeMethod!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: $method }) { clientMutationId } }',
-      { id: pr.node_id, method: method.toUpperCase() },
+      { id: (pr as GitHubPull).node_id, method: method.toUpperCase() },
     ),
     /** Auto-merge off for a pull request. */
-    disableAutoMerge: (pr) => graphql('mutation($id: ID!) { disablePullRequestAutoMerge(input: { pullRequestId: $id }) { clientMutationId } }', { id: pr.node_id }),
+    disableAutoMerge: (pr) => graphql('mutation($id: ID!) { disablePullRequestAutoMerge(input: { pullRequestId: $id }) { clientMutationId } }', { id: (pr as GitHubPull).node_id }),
     /** Names of the status checks a branch's rules require; [] when they can't be read. */
     requiredChecks: (branch = BASE_BRANCH) => {
       if (!required.has(branch)) required.set(branch, readRequired(branch));
@@ -165,7 +167,7 @@ export function client({ token, repo, dryRun = false, log = console.error, fetch
      * taking blocked work costs more than waiting for a person to look.
      */
     blockers: async (issue) => {
-      const open = new Set();
+      const open = new Set<string>();
       for (const { repo: other, number } of bodyBlockers(issue.body)) {
         const name = `${other && other !== repo ? other : ''}#${number}`;
         const path = `/repos/${other ?? repo}/issues/${number}`;

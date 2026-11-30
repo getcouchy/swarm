@@ -61,3 +61,54 @@ export interface CommitStatus {
   description: string;
   target_url?: string;
 }
+
+/** A comment on an issue or pull request, as the host has it. */
+export interface HostComment { id: number; body: string; user: { login: string } | null; created_at: string }
+
+/** An event on an issue or pull request: a label put on or taken off. */
+export interface HostEvent { event: string; label?: { name: string }; created_at: string; actor?: { login: string } | null }
+
+/**
+ * One repository on a code host: the interface a host's adapter implements. GitHub's is
+ * client() in lib/github.ts (lib/hosts/github/ from step 6). It speaks GitHub's REST nouns
+ * where the code already does; another host maps into them.
+ */
+export interface CodeHost {
+  readonly repo: string;
+  readonly dryRun: boolean;
+  rateLimitRemaining(): number | null;
+  // Pull requests
+  openPulls(): Promise<PullRequest[]>;
+  closedPulls(): Promise<PullRequest[]>;
+  pull(n: number): Promise<PullRequest>;
+  reviews(n: number): Promise<Review[]>;
+  createReview(n: number, body: string): Promise<unknown>;
+  checks(sha: string): Promise<CheckRun[]>;
+  allChecks(sha: string): Promise<CheckRun[]>;
+  commit(sha: string): Promise<Commit>;
+  /** How `head` stands to `base`. A commit the host doesn't know is a 404. */
+  compare(base: string, head: string): Promise<{ status: 'ahead' | 'behind' | 'identical' | 'diverged'; ahead_by: number; behind_by: number }>;
+  contains(head: string, base: string): Promise<boolean>;
+  statuses(sha: string): Promise<CommitStatus[]>;
+  setStatus(sha: string, status: CommitStatus): Promise<unknown>;
+  requiredChecks(branch?: string): Promise<string[]>;
+  enableAutoMerge(pr: PullRequest, method?: MergeMethod): Promise<unknown>;   // by number once the adapter keeps ids (step 6)
+  disableAutoMerge(pr: PullRequest): Promise<unknown>;
+  // Issues and their labels, comments and events: a PR is an issue here too
+  openIssues(labels?: string[]): Promise<HostIssue[]>;
+  labelled(label: string): Promise<HostIssue[]>;
+  issue(n: number): Promise<HostIssue>;
+  createIssue(title: string, body: string, labels?: string[]): Promise<HostIssue>;
+  editIssue(n: number, patch: { title?: string; body?: string; state?: 'open' | 'closed'; labels?: string[] }): Promise<unknown>;
+  blockers(issue: { number: number; body?: string | null }): Promise<string[]>;   // what blocks it, as `#12` or `owner/name#12`
+  subIssues(number: number, depth?: number): Promise<number[]>;
+  labels(): Promise<{ name: string; color?: string; description?: string | null }[]>;
+  ensureLabel(name: string, color: string, description: string): Promise<unknown>;
+  renameLabel(name: string, to: string): Promise<unknown>;
+  addLabel(n: number, name: string): Promise<unknown>;
+  removeLabel(n: number, name: string): Promise<unknown>;
+  comments(n: number): Promise<HostComment[]>;
+  comment(n: number, body: string): Promise<unknown>;
+  editComment(id: number, body: string): Promise<unknown>;
+  events(n: number): Promise<HostEvent[]>;
+}
