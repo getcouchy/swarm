@@ -142,10 +142,12 @@ looks, until the label comes off. Only the owner adds or removes it.
 
 A pull request the agents opened carries `swarm/pr` for its whole life. That
 label, not the lock, is what lets the swarm review, fix and merge it.
-Put it on every PR you open.
+Put it on every PR you open. A PR for a work item labelled
+`platform/web` gets `swarm/ui` too (the job says so): it waits for a ui-review in a
+browser as well as the review (see "UI ticks").
 
 A person who wants the agents' review on their own PR, and nothing more, puts
-`swarm/review-only` on it. Review it like any other (step 3), and the
+`swarm/review-only` on it. Review it like any other (step 2), and the
 `reviewed` check holds it to your verdict, but it stays with its author: never
 push to it, fix it, continue it, or turn its auto-merge on or off. It wins
 over `swarm/pr` when a PR carries both.
@@ -161,6 +163,7 @@ Every label this protocol owns starts with `swarm/` on GitHub, and is in the
 | `swarm/agent/<name>` | that agent is working on this work item or PR right now | the agent, for the length of its tick |
 | `swarm/pr` | a PR the agents opened, which they review, fix and merge | the agent that opens it |
 | `swarm/review-only` | a person's PR the agents review, and the `reviewed` check gates, but never fix, continue or merge | the PR's author or the owner |
+| `swarm/ui` | a PR that changes what people see: its work item is labelled `platform/web`. Its merge waits for a ui-review's verdict as well as the review's (see "UI ticks") | the agent that opens it, and the sweep on any that lacks it |
 | `swarm/focus` | a work item to take first, beside the sprint (see "Focus") | the owner only |
 | `swarm/task-breakdown` | make this work item ready to build: scope, acceptance criteria, labels, blockers, slices (see "PM ticks"); no tick builds it meanwhile | the owner only |
 | `swarm/design` | break it down, and design it in getcouchy/couchy-design: spec and wireframes (see "PM ticks"); no tick builds it meanwhile | the owner only |
@@ -205,17 +208,19 @@ repository it can't read.
 
 A tick runs as one role. Its prompt says which role, and so does `AGENT_ROLE` when
 you use the tools; a prompt that does not assign a role is a general tick.
+A role is the steps it takes, in order: the settings' `roles`, each a list of
+the tools' functions (`node agent.mjs roles` prints them).
 
 | Role | `AGENT_ROLE` | The prompt says | Does |
 | --- | --- | --- | --- |
-| **General** | unset, or `general` | "run your tick" | every step of "Your tick": fixes, merges, reviews, carries on and builds |
-| **Builder** | `builder` | "run your builder tick" | builds what is in focus, and reviews nothing ("Builder ticks") |
-| **PM** | `pm` | "run your pm tick" | breaks work down until an agent can build it, and builds nothing ("PM ticks") |
-| **Architect** | `architect` | "run your architect tick" | writes a feature's technical design, and builds nothing ("Architect ticks") |
+| **General** | unset or `general` (once `all` or `regular`) | "run your tick" or "run your general tick" | fixes pull requests that need it, reviews, carries on unfinished work and starts new work items ("Your tick") |
+| **Builder** | `builder` (once `focus`) | "run your builder tick" | fixes pull requests that need it, carries on unfinished work and starts new work items, only for work in focus ("Builder ticks") |
+| **PM** | `pm` (once `task-breakdown`, `shape` or `shaping`) | "run your pm tick" | breaks work down until an agent can build it ("PM ticks") |
+| **Architect** | `architect` | "run your architect tick" | writes a feature's technical design ("Architect ticks") |
+| **UI** | `ui` | "run your ui tick" | checks in a browser the pull requests that change what people see ("UI ticks") |
 
-A prompt or a variable written before these names still works: "focus tick"
-and `focus` are the builder, "task-breakdown tick" or "shaping tick" and
-`task-breakdown` the pm, and "regular tick" the general one.
+A name a role had once still works, in `AGENT_ROLE` and in a prompt that says
+it ("run your <that name> tick").
 
 A run that is handed one work item (a bug report, say) is not a role of its
 own. It follows a builder's rules for that item alone: it takes no other job,
@@ -264,16 +269,12 @@ the top and do the next, until the tick ends (see "When a tick ends"):
    A held PR doesn't count: with `swarm/needs-human` leave it until the person
    answers, and with `swarm/hold` a failed check or a conflict waits for what
    the PR is held for. Only a `changes` verdict on a `swarm/hold` PR is work.
-2. **Keep auto-merge right.** It is the default for every `swarm/pr` PR (see
-   "Merging"). Where `reviewed` is a required check, turn auto-merge on for any
-   non-draft one that has it off. Where it isn't required, turn it on for a PR
-   whose latest review verdict is `ok` with nothing from the exceptions list holding it,
-   and turn it off for a PR that is now held (`swarm/needs-human`, `swarm/hold`, a
-   later `changes` verdict).
-3. **Review a pull request.** An open, non-draft `swarm/pr` or
+2. **Review a pull request.** An open, non-draft `swarm/pr` or
    `swarm/review-only` PR that nobody is working on right now and that nobody has reviewed, or that has been pushed
    to since a `changes` verdict. Review it against its work item's acceptance
-   criteria and end the body with your marker and verdict:
+   criteria and give your verdict with `agent.mjs done <PR> --as=review
+   --verdict=ok --body=<review.md>` (or `--verdict=changes`; the job carries the
+   command). It posts the review with your marker and verdict at its end:
    `<!-- agent: <your name> verdict: ok -->` or
    `<!-- agent: <your name> verdict: changes -->`. Agents often share one
    GitHub account, where a review can only be a comment, so the marker is what
@@ -281,17 +282,17 @@ the top and do the next, until the tick ends (see "When a tick ends"):
    a PR review. A comment with the verdict marker counts as well. A review or a comment
    counts only when it comes from someone who may push to the repository, or an agent's own App.
    The one PR you never
-   review is one you opened or pushed to in this same session. If your verdict
-   is `ok`, turn on auto-merge in the same tick, unless the PR is
-   `swarm/review-only`: its author merges it. Take a PR that is in focus
+   review is one you opened or pushed to in this same session. Leave its
+   auto-merge alone: the sweep keeps it right ("Merging"), and a
+   `swarm/review-only` PR's author merges it. Take a PR that is in focus
    (see "Focus") before one that isn't.
-4. **Carry on unfinished work in focus.** A draft `swarm/pr` PR for a work
+3. **Carry on unfinished work in focus.** A draft `swarm/pr` PR for a work
    item in focus (see "Focus") that no other agent is on, whoever opened it:
    lock it, read what it says is left, and continue on its branch. Finishing
    comes before starting. A draft for work outside focus waits until its work
    item is in focus again; non-draft PRs outside focus are still fixed and
-   reviewed (steps 1 and 3), so written work lands.
-5. **Start one new work item in focus** (see "Focus"): one in Todo (or In
+   reviewed (steps 1 and 2), so written work lands.
+4. **Start one new work item in focus** (see "Focus"): one in Todo (or In
    Progress with nobody on it and no PR open) that has no `swarm/agent/*`
    label, has no open sub-issues (it is split: take one of those, and see
    "Splitting a work item"), has no open blockers, and
@@ -306,7 +307,7 @@ the top and do the next, until the tick ends (see "When a tick ends"):
    is open. A GitHub issue that no work item was copied from was
    closed before the work moved, and blocks nothing. Before any of those,
    take whatever your repository's `AGENTS.md` puts ahead of the queue.
-6. Otherwise there is nothing to do, even if work outside focus is ready.
+5. Otherwise there is nothing to do, even if work outside focus is ready.
    Say in your heartbeat that nothing was ready, and stop.
 
 ### When a tick ends
@@ -320,7 +321,7 @@ environment variable's value where that is set, whatever the default:
   you have wrapped up and ended, whatever you were doing.
 
 So a tick ends when it is past the limit with no job under way, when nothing is
-left to do (step 6), or at the ceiling.
+left to do (step 5), or at the ceiling.
 
 **Before you start a job, judge whether it fits.** Estimate how long it will
 take you from start to pushed-and-PR-updated, and start it only if that ends
@@ -372,7 +373,7 @@ To pass over a job, run the command in its `pass` field instead of `then`:
 `more` with the job added to `--skip=COU-12,57`, which answers with the next one
 down and takes your label off the one you passed over. It is passed over for
 this tick only, so keep the list on every `more` that follows (each job's
-commands carry it). Turning auto-merge on or off has no `pass`: it takes a moment.
+commands carry it).
 
 With a GitHub token and Linear credentials, one command does the choosing and
 the claiming and prints
@@ -399,7 +400,7 @@ works, and the sweep still sees it.
 An agent without the tools follows the same steps with what it has: Linear's
 API or MCP server for work items, its GitHub tools for pull requests. A
 Claude cloud session that can't reach Linear takes no work item and does
-only the pull request steps (1 to 4).
+only steps 1 to 3, the pull request steps.
 
 - **Lock:** read the labels of the work item or PR. If it has a `swarm/agent/*`
   label, leave it. Otherwise add yours (add that one label, rather than
@@ -598,19 +599,24 @@ checks pass. Turning it on needs no reason and no ask; leaving it off needs a
 reason from the list below, written on the PR. This section is the owner's
 standing instruction to every agent working here.
 
-- **Where `reviewed` is a required check, turn auto-merge on when you open the
-  PR** (when it leaves draft, if it started as one). The `reviewed` status on
+No agent turns auto-merge on or off. The sweep does, every 10 minutes or so,
+and so does the job that posts `reviewed`, every 2: by the rules below, on
+every `swarm/pr` PR. What they couldn't change is listed on the Agent desk.
+
+- **Where `reviewed` is a required check, auto-merge goes on when the PR opens** (when it leaves draft, if it started as one). The `reviewed` status on
   the PR's head is GitHub's own record of the review: green once the latest
-  verdict is `ok`, waiting until then and while `swarm/needs-human` or `swarm/hold`
-  is on the PR, red on `changes`. It also waits while the newest run of a required
+  verdict of every function that gates a merge is `ok` (the review's,
+  and on a PR labelled `swarm/ui` the ui-review's too),
+  waiting until then and while `swarm/needs-human` or `swarm/hold`
+  is on the PR, red on a `changes`. Another function's verdict ends with its own
+  name in the marker, `<!-- agent: <your name> <function>: ok -->`, and its
+  `changes` is a PR's fix job like a review's. It also waits while the newest run of a required
   check that wasn't skipped or cancelled hasn't passed: GitHub takes a later
   skipped run (a label starts one) for a pass. GitHub won't merge without it, so auto-merge
   can go on at once and nobody has to turn it off again. A repository's
-  required checks are in its branch rules; the tick tool reads them for you
-  and offers the `merge` job.
-- **Where it isn't required, `verdict: ok` turns auto-merge on.** The reviewer
-  does it in the same tick; if the reviewer couldn't turn it on, the next agent
-  to tick does (step 2). A `changes` verdict turns it off if it is on.
+  required checks are in its branch rules; the sweep reads them.
+- **Where it isn't required, `verdict: ok` turns auto-merge on.** It goes on within minutes of the
+  verdict. A `changes` verdict turns it off if it is on.
 - **The verdict.** Give `ok` when the PR meets its work item's acceptance criteria
   and what remains is small enough to note for a follow-up. Give `changes`
   only for something that must be fixed before it ships, and say exactly what.
@@ -619,7 +625,7 @@ standing instruction to every agent working here.
 
 ### The exceptions
 
-These are all of them. Each has a label, so the next agent's tick leaves the
+These are all of them. Each has a label, so the sweep leaves the
 PR alone instead of turning auto-merge back on:
 
 | Reason not to merge yet | Mark it with | Who lifts it |
@@ -634,10 +640,9 @@ PR alone instead of turning auto-merge back on:
 
 `swarm/needs-human` pages the owner; `swarm/hold` pages nobody, so use it for a wait
 an agent can end. Where `reviewed` is required, the label alone holds the
-merge and lifting it releases it. Where it isn't required: with either label on a PR,
-don't turn auto-merge on, and turn it off if you find it on; whoever lifts
-`swarm/hold` removes the label and, if the latest verdict is still `ok` and
-nothing else on the list holds the PR, turns auto-merge on in the same step.
+merge and lifting it releases it. Where it isn't required, auto-merge
+goes off while either label is on, and back on once it comes off and the latest
+verdict is still `ok`; whoever lifts `swarm/hold` only removes the label.
 
 These are not reasons: the PR is large, it touches a hotspot file, no person
 has looked at it, you have a doubt you can't name, the review left follow-ups.
@@ -646,9 +651,6 @@ Name the doubt as a `changes` verdict or let it merge.
 A PR without `swarm/pr` is a person's: never review, fix or merge it. A PR with
 `swarm/review-only` is a person's too: review it and do nothing more.
 
-If the provider that runs you won't let you turn on auto-merge without its
-user's own ask, and your prompt hasn't given it, leave your `ok` verdict; the
-next agent's tick does step 2.
 
 ## When to call a person
 
@@ -684,7 +686,7 @@ in the sprint is worked from its first open link. Naming a work item in a
 description ("Part of COU-12", a list of next steps) does not put it in
 focus.
 
-Step 5 starts only work in focus, in this order:
+Step 4 starts only work in focus, in this order:
 
 1. **Priority**, as Linear has it: urgent, high, medium, low, then none.
 2. **What waits on it**: between equal priorities, the item more open work is
@@ -695,8 +697,8 @@ Step 5 starts only work in focus, in this order:
    of, so finishing comes before starting.
 
 When nothing in focus can be claimed (all held, blocked, or needing what you
-lack), start nothing. Focus changes nothing in steps 1 to 3: PRs that need
-work, auto-merge and reviews still come first, in or out of focus. Only the
+lack), start nothing. Focus changes nothing in steps 1 and 2: PRs that need
+work and reviews still come first, in or out of focus. Only the
 owner plans the sprint, sets priorities, and adds or removes the label.
 
 ## Builder ticks
@@ -707,13 +709,13 @@ A builder is an agent like any other, with a name and label of its own
 (`swarm/agent/codex-builder-1`), and everything in this file applies to it
 except the tick's steps, which for a builder are:
 
-1. **Fix a pull request in focus that needs it** (step 1, for PRs in focus).
-2. **Turn auto-merge on for a PR in focus** where "Merging" says to.
-3. **Carry on unfinished work in focus** (step 4, for drafts in focus).
-4. **Start one new work item that is in focus** (step 5). If none can be taken,
-   stop.
+1. **Fix a pull request that needs it** (step 1), for work in focus only.
+2. **Carry on unfinished work in focus** (step 3).
+3. **Start one new work item in focus** (step 4).
 
-What sets a builder apart is that it reviews nothing, and fixes and merges only
+When none of them applies, it stops.
+
+What sets a builder apart is that it reviews nothing, and fixes only
 PRs in focus. The other ticks do
 the reviewing, and they review a PR that is in focus (it closes, or is part
 of, a work item in focus) before any other, so the builders' work merges without
@@ -883,6 +885,34 @@ pm tick files the design's proposed issue sequence ("PM ticks", "A merged techni
 [`LIFECYCLE.md`](LIFECYCLE.md) is the whole path a feature takes, from
 the idea to QA, and who checks what along it.
 
+## UI ticks
+
+A ui tick checks in a browser the pull requests that change what people see;
+it builds nothing. Its prompt says "run your **ui tick** as `<name>`" (with the
+tool: `AGENT_ROLE=ui`). It has a name and label of its own
+(`swarm/agent/claude-ui-1`) and takes one job at a time: a non-draft PR labelled
+`swarm/ui`, or whose work item is labelled `platform/web`, with no ui-review
+verdict since its last push; those in focus first, then the oldest. Never one
+you opened or pushed to in this session.
+
+Check out its branch and start the web app as your repository's `AGENTS.md`
+says for its web smoke. Walk each of the work item's acceptance checks
+(`agent.mjs show <key>`) in a browser with Playwright, at 1440 × 900 and at
+390 × 844, and save a screenshot of each. Attach them to the work item
+(`agent.mjs attach <key> <file.png>…`), so the owner sees what you saw. Then
+give your verdict:
+
+```bash
+node ../swarm/agent.mjs done <PR> --as=ui-review --verdict=ok --body=<what you checked.md>
+```
+
+Give `changes` for anything that doesn't do what the work item says, or that
+breaks at either size, and say what and where: a ui-review's `changes` is the
+PR's fix job, like a review's. Give `ok` when every check holds at both sizes.
+On a PR labelled `swarm/ui`, `reviewed` waits for this verdict and the
+review's, so it merges once both are `ok`. A ui tick reviews no code, and fixes
+and merges nothing.
+
 ## What you may take
 
 - `swarm/needs/<thing>` on a work item (in Linear `needs-<thing>` in the
@@ -911,8 +941,8 @@ work items with their pull requests (In Progress from Todo, never Backlog, with
 a link while one is open, Review or Done once a pull request that closes them merges, or
 once the last sub-issue of a split item is done), and it keeps the **Agent desk**
 work item in Linear current with whatever is overdue: a ready work item in focus
-no agent has taken, a PR without a review, a failing PR its author left, a PR
-reviewed `ok` with auto-merge still off, a PR held with `swarm/hold` for a day, anything
+no agent has taken, a PR without a review, a failing PR its author left, a PR whose
+auto-merge it couldn't turn on or off itself (it keeps auto-merge right: "Merging"), a PR held with `swarm/hold` for a day, anything
 waiting on a person (a work item in Needs Human, a PR labelled `swarm/needs-human`;
 with the work items it holds up, those in focus marked), work waiting in Review, work waiting for a
 pm or architect tick, an agent that stopped ticking. A pm

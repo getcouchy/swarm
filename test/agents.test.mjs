@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
-  agentFromLogin, agentOf, checkToWaitFor, bodyBlockers, claimWinner, closingIssues, fixReasons, independentReviews, canonical, lockLapsed, openParents, pullState, isReviewOnly, isSwarmPull, oldName, providers, linkedPulls, reviewedStatus, requestKind, whyNotClaimable, whyNotBreakdown,
+  agentFromLogin, agentOf, refText, markerIn, verdictMarker, lastVerdict, needsReview, whyNotMerge, verdictGate, labelNames, checkToWaitFor, bodyBlockers, claimWinner, closingIssues, fixReasons, independentReviews, canonical, lockLapsed, openParents, pullState, isReviewOnly, isSwarmPull, oldName, providers, linkedPulls, reviewedStatus, requestKind, whyNotClaimable, whyNotBreakdown,
 } from '../lib/rules.mjs';
 import { client } from '../lib/github.mjs';
 import { LABELS, countLabelled, deskBody, migrateLabels, readCounters, sweep, sweepMetrics, writeDesk } from '../sweep.mjs';
@@ -14,6 +14,9 @@ import { claim, firstJob, focusOf, mayContinue, next, nextAcross, queueOf, relea
 import { run, UsageError, writeEvent } from '../lib/commands.mjs';
 import { report, reportAll, status } from '../reviewed.mjs';
 import { likelyWork, sync, toolsCommit, toolsStale } from '../lib/preflight.mjs';
+import { snapshot } from '../lib/snapshot.mjs';
+import { config } from '../lib/config.mjs';
+import { FUNCTIONS } from '../lib/functions/index.mjs';
 
 const NOW = Date.parse('2026-11-10T12:00:00Z');
 const ago = (h) => new Date(NOW - h * 3_600_000).toISOString();
@@ -1117,6 +1120,8 @@ test('every label the sweep creates has a description GitHub will accept', () =>
 });
 
 const NO_QUEUE = { queue: { size: 0, items: [] }, rank: null };
+// What a general tick's functions could take besides the job offered: nothing.
+const READY0 = { fix: 0, 'auto-merge': 0, review: 0, resume: 0, start: 0 };
 /** Run an agent.mjs command on fake clients and read back the one line it wrote to TICK_EVENTS_FILE, less its time. */
 async function tickEvent(clients, cmd, args = []) {
   const file = join(mkdtempSync(join(tmpdir(), 'tick-events-')), 'events.jsonl');
@@ -1136,15 +1141,15 @@ test('TICK_EVENTS_FILE: next writes the job it offered, with its title, and what
   const limited = (gh, left) => Object.assign(gh, { rateLimitRemaining: () => left });
   let { line } = await tickEvent([limited(fake({ issues: [issue(3)] }), 4900), limited(fake({ repo: agent }), 4870), limited(fake({ repo: 'o/r' }), null)], 'next');
   const three = { repo: home, number: 3, type: 'issue', title: 'Issue 3' };
-  assert.deepEqual(line, { v: 1, cmd: 'next', job: 'implement', ...three, claimed: [three], queue: { size: 1, items: [{ key: 3, repo: home, priority: 'none', unblocks: 0 }] }, rank: 1, rateLimitRemaining: 4870 });
+  assert.deepEqual(line, { v: 1, cmd: 'next', role: 'general', job: 'implement', function: 'start', ...three, claimed: [three], queue: { size: 1, items: [{ key: 3, repo: home, priority: 'none', unblocks: 0 }] }, rank: 1, ready: READY0, rateLimitRemaining: 4870 });
 
   // A PR's job is on the PR; a fix takes its lock, a review takes none, and --look takes nothing.
   const red = { sha20: [{ name: 'check', conclusion: 'failure' }] };
   ({ line } = await tickEvent([fake({ pulls: [pull(20, ['swarm/pr'])], checks: red })], 'next'));
   const twenty = { repo: home, number: 20, type: 'pull', title: 'PR 20' };
-  assert.deepEqual(line, { v: 1, cmd: 'next', job: 'fix', ...twenty, claimed: [twenty], ...NO_QUEUE, rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'next', role: 'general', job: 'fix', function: 'fix', ...twenty, claimed: [twenty], ...NO_QUEUE, ready: READY0, rateLimitRemaining: null });
   ({ line } = await tickEvent([fake({ issues: [issue(3)] }), fake({ repo: agent, pulls: [pull(13, ['swarm/pr'])] })], 'next'));
-  assert.deepEqual(line, { v: 1, cmd: 'next', job: 'review', repo: agent, number: 13, type: 'pull', title: 'PR 13', claimed: [], queue: { size: 1, items: [{ key: 3, repo: home, priority: 'none', unblocks: 0 }] }, rank: null, rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'next', role: 'general', job: 'review', function: 'review', repo: agent, number: 13, type: 'pull', title: 'PR 13', claimed: [], queue: { size: 1, items: [{ key: 3, repo: home, priority: 'none', unblocks: 0 }] }, rank: null, ready: { ...READY0, start: 1 }, rateLimitRemaining: null });
   const looked = fake({ issues: [issue(3)] });
   ({ line } = await tickEvent([looked], 'next', ['--look']));
   assert.deepEqual([line.job, line.number, line.claimed, looked.log], ['implement', 3, [], []]);
@@ -1159,7 +1164,7 @@ test('TICK_EVENTS_FILE: next writes the job it offered, with its title, and what
   // Nothing to do: why, and what was passed by in each repository.
   let out;
   ({ out, line } = await tickEvent([fake({ issues: [issue(4, ['couchy-ux/approved', 'swarm/focus', 'swarm/needs/design'])] }), fake({ repo: agent })], 'next'));
-  assert.deepEqual(line, { v: 1, cmd: 'next', job: 'none', claimed: [], why: out.why, skipped: [{ repo: home, issue: 4, why: out.repos[0].skipped[0].why }], ...NO_QUEUE, rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'next', role: 'general', job: 'none', claimed: [], why: out.why, skipped: [{ repo: home, issue: 4, why: out.repos[0].skipped[0].why }], ...NO_QUEUE, ready: READY0, rateLimitRemaining: null });
   assert.match(line.skipped[0].why, /needs design/);
 });
 
@@ -1237,14 +1242,14 @@ test('TICK_EVENTS_FILE: more and finish write what they released, with titles', 
   const mine = () => fake({ issues: [issue(1, ['couchy-ux/approved', 'swarm/agent/codex'])], pulls: [pull(50, ['swarm/pr', 'swarm/agent/codex'])] });
   const released = [{ repo: home, number: 1, type: 'issue', title: 'Issue 1' }, { repo: home, number: 50, type: 'pull', title: 'PR 50' }];
   let { out, line } = await tickEvent([mine()], 'more', [`--started=${new Date().toISOString()}`]);
-  assert.deepEqual(line, { v: 1, cmd: 'more', job: 'review', repo: home, number: 50, type: 'pull', title: 'PR 50', released, ...NO_QUEUE, rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'more', role: 'general', job: 'review', function: 'review', repo: home, number: 50, type: 'pull', title: 'PR 50', released, ...NO_QUEUE, ready: READY0, rateLimitRemaining: null });
   assert.deepEqual(out.released, ['getcouchy/couchy#1', 'getcouchy/couchy#50'], 'what it prints is unchanged');
   ({ line } = await tickEvent([fake({ issues: [issue(3)] })], 'more', [`--started=${new Date(Date.now() - 3_600_000).toISOString()}`]));
-  assert.deepEqual(line, { v: 1, cmd: 'more', job: 'none', released: [], why: '60 minutes into this tick (limit 20)', skipped: [], rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'more', role: 'general', job: 'none', released: [], why: '60 minutes into this tick (limit 20)', skipped: [], rateLimitRemaining: null });
 
   const agent = fake({ repo: 'getcouchy/couchy-agent', issues: [issue(12, ['couchy-ux/approved', 'swarm/agent/codex'])] });
   ({ out, line } = await tickEvent([mine(), agent], 'finish'));
-  assert.deepEqual(line, { v: 1, cmd: 'finish', released: [...released, { repo: 'getcouchy/couchy-agent', number: 12, type: 'issue', title: 'Issue 12' }], rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'finish', role: 'general', released: [...released, { repo: 'getcouchy/couchy-agent', number: 12, type: 'issue', title: 'Issue 12' }], rateLimitRemaining: null });
   assert.deepEqual(out, { finished: true, released: ['getcouchy/couchy#1', 'getcouchy/couchy#50', 'getcouchy/couchy-agent#12'] });
 });
 
@@ -1253,21 +1258,21 @@ test('TICK_EVENTS_FILE: claim and release write the item, typed and titled, and 
   const clients = () => [fake({ issues: [issue(3)] }), fake({ repo: agent, pulls: [pull(13, ['swarm/pr', 'swarm/agent/grok'], { pull_request: {} }), pull(14, ['swarm/pr', 'swarm/agent/codex'], { pull_request: {} })] })];
   let { out, line } = await tickEvent(clients(), 'claim', ['3']);
   const three = { repo: 'getcouchy/couchy', number: 3, type: 'issue', title: 'Issue 3' };
-  assert.deepEqual(line, { v: 1, cmd: 'claim', ...three, claimed: [three], rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'claim', role: 'general', ...three, claimed: [three], rateLimitRemaining: null });
   ({ out, line } = await tickEvent(clients(), 'claim', [`${agent}#13`]));
   assert.equal(out.claimed, false);
-  assert.deepEqual(line, { v: 1, cmd: 'claim', repo: agent, number: 13, type: 'pull', title: 'PR 13', claimed: [], lost: true, rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'claim', role: 'general', repo: agent, number: 13, type: 'pull', title: 'PR 13', claimed: [], lost: true, rateLimitRemaining: null });
 
   const both = clients();
   ({ out, line } = await tickEvent(both, 'release', [`${agent}#14`, 'blocked on #9']));
   const fourteen = { repo: agent, number: 14, type: 'pull', title: 'PR 14' };
-  assert.deepEqual(line, { v: 1, cmd: 'release', ...fourteen, released: [fourteen], rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'release', role: 'general', ...fourteen, released: [fourteen], rateLimitRemaining: null });
   assert.deepEqual(both[1].log, ['remove 14 swarm/agent/codex', 'comment 14']);
 
   // A title GitHub didn't give costs the field, not the line.
   ({ line } = await tickEvent([fake({ issues: [issue(3, undefined, { title: undefined })] })], 'claim', ['3']));
   const bare = { repo: 'getcouchy/couchy', number: 3, type: 'issue' };
-  assert.deepEqual(line, { v: 1, cmd: 'claim', ...bare, claimed: [bare], rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'claim', role: 'general', ...bare, claimed: [bare], rateLimitRemaining: null });
 });
 
 test('TICK_EVENTS_FILE: a pull request names its work item, and a work item its open pull requests', async () => {
@@ -1283,12 +1288,12 @@ test('TICK_EVENTS_FILE: a pull request names its work item, and a work item its 
   const seven = { repo: home, number: 7, type: 'issue', key: 'COUCHYUX-7', title: 'Issue COUCHYUX-7', pulls: [50, 51] };
   const fifty = { repo: home, number: 50, type: 'pull', title: 'PR 50', workItem: 'COUCHYUX-7' };
   let { line } = await tickEvent([gh()], 'finish');
-  assert.deepEqual(line, { v: 1, cmd: 'finish', released: [seven, fifty], rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'finish', role: 'general', released: [seven, fifty], rateLimitRemaining: null });
 
   // The command's own item carries it too; a PR that names no work item by key carries nothing.
   const one = { repo: home, number: 51, type: 'pull', title: 'PR 51', workItem: 'COUCHYUX-7' };
   ({ line } = await tickEvent([gh()], 'claim', ['51']));
-  assert.deepEqual(line, { v: 1, cmd: 'claim', ...one, claimed: [one], rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'claim', role: 'general', ...one, claimed: [one], rateLimitRemaining: null });
   ({ line } = await tickEvent([gh()], 'claim', ['52']));
   assert.deepEqual([line.workItem, line.pulls, line.claimed], [undefined, undefined, [{ repo: home, number: 52, type: 'pull', title: 'PR 52' }]]);
 
@@ -1296,7 +1301,7 @@ test('TICK_EVENTS_FILE: a pull request names its work item, and a work item its 
   const closed = Object.assign(gh(), { openPulls: async () => { throw new Error('403'); } });
   ({ line } = await tickEvent([closed], 'release', ['COUCHYUX-7']));
   const bare = { repo: home, number: 7, type: 'issue', key: 'COUCHYUX-7' };
-  assert.deepEqual(line, { v: 1, cmd: 'release', ...bare, released: [bare], rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'release', role: 'general', ...bare, released: [bare], rateLimitRemaining: null });
 });
 
 test('TICK_EVENTS_FILE unset: nothing is written or asked of GitHub; a failed write is not the command\'s', async () => {
@@ -1330,11 +1335,11 @@ test('needs-human and hold: the comment, then the label, then the line the runne
   assert.deepEqual(home.log, ['comment 3', 'add 3 swarm/needs-human'], 'the label pages with the latest comment, so it comes second');
   assert.equal(comments[3][0].body, 'Keep the old rows or drop them? I would keep them.\n\n<!-- agent: codex -->');
   assert.deepEqual(out, { repo: 'getcouchy/couchy', issue: 3, label: 'swarm/needs-human', commented: true, labelled: true });
-  assert.deepEqual(line, { v: 1, cmd: 'needs-human', repo: 'getcouchy/couchy', number: 3, type: 'issue', title: 'Issue 3', rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'needs-human', role: 'general', repo: 'getcouchy/couchy', number: 3, type: 'issue', title: 'Issue 3', rateLimitRemaining: null });
 
   ({ out, line } = await tickEvent([home, other], 'hold', [`${agent}#13`, 'Waits for #12 to merge.']));
   assert.deepEqual(other.log, ['comment 13', 'add 13 swarm/hold']);
-  assert.deepEqual(line, { v: 1, cmd: 'hold', repo: agent, number: 13, type: 'pull', title: 'PR 13', rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'hold', role: 'general', repo: agent, number: 13, type: 'pull', title: 'PR 13', rateLimitRemaining: null });
 
   // A step that fails stops it there, says how far it got, and writes nothing.
   const broken = (step) => Object.assign(fake({ issues: [issue(3)] }), { [step]: async () => { throw new Error(`${step}: 502`); } });
@@ -1453,11 +1458,36 @@ test('TICK_EVENTS_FILE: next says where its offer ranked, and caps the queue at 
 });
 
 test('TICK_EVENTS_FILE: a queue that cannot be read costs its fields, not the line', async () => {
-  let reads = 0;
-  const gh = fake({ issues: [issue(3)] });
-  gh.openPulls = async () => { if (++reads > 1) throw new Error('GitHub is down'); return []; };
-  const { line } = await tickEvent([gh], 'next');
-  assert.deepEqual([line.job, line.number, 'queue' in line, 'rank' in line], ['implement', 3, false, false]);
+  // The queue reads through the same snapshot as the choice, so only what the
+  // queue alone reads can fail it: what waits on an item the agent passed over.
+  const gh = fake({ issues: [issue(3), issue(4)] });
+  const blocking = gh.blocking;
+  gh.blocking = async (i) => { if (i.number === 3) throw new Error('GitHub is down'); return blocking(i); };
+  const { line } = await tickEvent([gh], 'more', [`--started=${new Date().toISOString()}`, '--skip=3']);
+  assert.deepEqual([line.job, line.number, 'queue' in line, 'rank' in line], ['implement', 4, false, false]);
+});
+
+test('a snapshot reads each thing once per command, and a fresh one reads again', async () => {
+  const calls = [];
+  const gh = fake({ issues: [issue(3), issue(4)], pulls: [pull(20, ['swarm/pr'], { body: 'Closes #9' })] });
+  for (const name of ['openPulls', 'openIssues', 'checks', 'reviews', 'commit', 'requiredChecks', 'blockers']) {
+    const read = gh[name];
+    gh[name] = async (...args) => { calls.push(name); return read(...args); };
+  }
+  const view = snapshot(gh);
+  assert.equal(snapshot(view), view, 'a snapshot of a snapshot is the same one');
+  await next(view, { me: 'codex', doClaim: false });
+  await queueOf([view], { me: 'codex' });
+  const count = (name) => calls.filter((c) => c === name).length;
+  assert.deepEqual(['openPulls', 'checks', 'reviews', 'commit', 'requiredChecks'].map(count), [1, 1, 1, 1, 1]);
+  assert.equal(count('openIssues'), 2, 'all of them, and those labelled swarm/focus');
+  assert.equal(count('blockers'), 2, 'one per candidate');
+  await view.fresh().openPulls();
+  assert.equal(count('openPulls'), 2);
+  // Writes and the read a claim is decided on go to the client.
+  await view.addLabel(3, 'swarm/agent/codex');
+  assert.deepEqual(gh.log, ['add 3 swarm/agent/codex']);
+  assert.equal(providers(await view.issue(3))[0], 'codex');
 });
 
 test("TICK_EVENTS_FILE: a line carries the tools' commit when it is known", async () => {
@@ -1475,4 +1505,231 @@ test("TICK_EVENTS_FILE: a line says what is left of the tracker's complexity bud
   const left = (n) => Object.assign(fake(), { workItemsComplexityRemaining: () => n });
   assert.equal((await tickEvent([left(9000), left(120000), left(null)], 'finish')).line.trackerComplexityRemaining, 9000);
   assert.equal('trackerComplexityRemaining' in (await tickEvent([left(null)], 'finish')).line, false);
+});
+
+test('sweep: each function in use says what of its work is overdue, in the order the roles name them', async () => {
+  const labeled = (name, h) => ({ event: 'labeled', label: { name }, created_at: ago(h) });
+  const gh = () => fake({
+    issues: [
+      issue(4, undefined, { updated_at: ago(6) }), // ready for long
+      issue(7, ['swarm/needs-human'], { stage: 'needs-human', updated_at: ago(2) }), // needs a person
+      issue(8, ['swarm/design', 'swarm/agent/claude-pm-1'], { stage: 'needs-human', updated_at: ago(2) }), // a pm lock left in Needs Human
+      issue(9, ['swarm/task-breakdown'], { stage: 'backlog', updated_at: ago(6) }),
+    ],
+    pulls: [pull(30, ['swarm/pr'], { created_at: ago(9) }), pull(31, ['swarm/pr'], { created_at: ago(9) })],
+    checks: { sha31: [{ name: 'check', conclusion: 'failure', completed_at: ago(3) }] },
+    pushed: { sha31: ago(4) },
+    events: { 8: [labeled('swarm/agent/claude-pm-1', 0.5)] },
+  });
+  const { overdue } = await sweep(gh(), { now: NOW, limits: LIMITS });
+  assert.deepEqual([...new Set(overdue.map((o) => o.section))], [
+    'Claims', 'Pull requests that need work', 'Pull requests waiting for review', 'Waiting for an agent', 'Waiting for task breakdown', 'Needs you',
+  ]);
+  // A lock is expected only where a function takes the item: a pm tick's in Backlog or Todo, not in Needs Human.
+  assert.match(overdue.find((o) => o.key === 'unapproved:8').line, /held by claude-pm-1 but is not ready \(it is in needs-human\)/);
+
+  // A function no role runs flags nothing; one that is new flags its own, with nothing asked of the sweep.
+  const nudge = { name: 'nudge', overdue: async (view) => (await view.openPulls()).map((p) => ({ section: 'Pull requests to nudge', key: `nudge:${p.number}`, line: `${refText(p.number)} wants a nudge.`, number: p.number })) };
+  const only = await sweep(gh(), { now: NOW, limits: LIMITS, functions: [FUNCTIONS.review, nudge] });
+  assert.deepEqual(only.overdue.map((o) => o.key), ['unapproved:8', 'review:30', 'nudge:30', 'nudge:31', 'human:7']);
+});
+
+test('github: auto-merge goes on and off by GraphQL, and a refusal is thrown with its status', async () => {
+  const sent = [];
+  let answer = { data: { enablePullRequestAutoMerge: { clientMutationId: null } } };
+  const fetchImpl = async (url, opts) => {
+    sent.push({ url, body: JSON.parse(opts.body) });
+    return { ok: true, status: 200, headers: { get: () => null }, json: async () => answer };
+  };
+  const gh = client({ token: 't', repo: 'o/r', fetchImpl });
+  await gh.enableAutoMerge({ node_id: 'PR_1' }, 'squash');
+  assert.equal(sent[0].url, 'https://api.github.com/graphql');
+  assert.match(sent[0].body.query, /enablePullRequestAutoMerge/);
+  assert.deepEqual(sent[0].body.variables, { id: 'PR_1', method: 'SQUASH' });
+  await gh.disableAutoMerge({ node_id: 'PR_1' });
+  assert.match(sent[1].body.query, /disablePullRequestAutoMerge/);
+  answer = { errors: [{ type: 'FORBIDDEN', message: 'Resource not accessible by integration' }] };
+  await assert.rejects(gh.enableAutoMerge({ node_id: 'PR_1' }), (e) => e.status === 403 && /not accessible/.test(e.message));
+});
+
+test('auto-merge moves to the sweep and reviewed.mjs once the tools keep it, and stays the ticks\' until then', async () => {
+  const ok = (h) => [{ body: '<!-- agent: grok verdict: ok -->', state: 'COMMENTED', user: { login: 'owner', type: 'User' }, submitted_at: ago(h) }];
+  const board = (over = {}) => {
+    const gh = fake({
+      pulls: [
+        pull(40, ['swarm/pr'], { node_id: 'PR_40', created_at: ago(9) }), // reviewed ok, auto-merge off
+        pull(41, ['swarm/pr', 'swarm/hold'], { node_id: 'PR_41', auto_merge: {} }), // held, yet set to merge
+        pull(42, [], { node_id: 'PR_42' }), // a person's
+      ],
+      reviews: { 40: ok(6), 41: ok(6), 42: ok(6) },
+    });
+    gh.enableAutoMerge = async (pr) => { gh.log.push(`auto-merge on ${pr.node_id}`); if (over.refuse) throw Object.assign(new Error('graphql: Resource not accessible by integration'), { status: 403 }); };
+    gh.disableAutoMerge = async (pr) => { gh.log.push(`auto-merge off ${pr.node_id}`); };
+    return gh;
+  };
+  const noTick = Object.values(FUNCTIONS).filter((f) => f.name !== 'auto-merge');
+
+  // While a role runs it, the sweep only lists, as before.
+  let gh = board();
+  let result = await sweep(gh, { now: NOW, limits: LIMITS });
+  assert.ok(!gh.log.some((l) => l.startsWith('auto-merge')));
+  assert.ok(result.overdue.some((o) => o.key === 'merge:40') && result.overdue.some((o) => o.key === 'held:41'));
+
+  // Once the tools keep it (merge.keptBy), the sweep turns it on and off, says so in the log, and lists nothing it changed.
+  gh = board();
+  result = await sweep(gh, { now: NOW, limits: LIMITS, functions: noTick, keepMerge: true });
+  assert.deepEqual(gh.log.filter((l) => l.startsWith('auto-merge')), ['auto-merge on PR_40', 'auto-merge off PR_41']);
+  assert.deepEqual(result.merges, ['#40: auto-merge on: merges by squash once its checks pass.', '#41: auto-merge off: `swarm/hold`: its author is holding it.']);
+  assert.deepEqual([result.fixedCounts.auto_merge_on, result.fixedCounts.auto_merge_off], [1, 1]);
+  assert.ok(!result.overdue.some((o) => ['merge', 'held'].includes(o.kind)));
+  assert.equal(result.pulls.find((p) => p.number === 40).state, 'merging', 'its state follows');
+
+  // What GitHub refuses (an App that may not merge) is listed, with why.
+  result = await sweep(board({ refuse: true }), { now: NOW, limits: LIMITS, functions: noTick, keepMerge: true });
+  assert.match(result.overdue.find((o) => o.key === 'merge:40').line, /couldn't turn auto-merge on: graphql: Resource not accessible by integration/);
+
+  // reviewed.mjs does the same as it posts the status, within its two minutes.
+  gh = board();
+  const pr = (await gh.openPulls())[0];
+  const { line } = await status(gh, pr, { keepMerge: true });
+  assert.match(line, /^#40: success \(Reviewed ok\); auto-merge on$/);
+  assert.deepEqual((await status(board(), pr, {})).line, '#40: success (Reviewed ok)', 'not while the ticks keep it');
+  // A ready PR's checks are read, to see none failed; one not ready isn't, and an error is said on the line, not thrown.
+  const asked = [];
+  gh = board();
+  gh.checks = async (sha) => { asked.push(sha); throw new Error('GitHub is down'); };
+  const [ready, held] = await gh.openPulls();
+  assert.match((await status(gh, ready, { keepMerge: true })).line, /^#40: success \(Reviewed ok\); auto-merge not looked at: GitHub is down$/);
+  await status(gh, { ...held, auto_merge: null, labels: L('swarm/pr', 'swarm/hold') }, { keepMerge: true });
+  assert.deepEqual(asked, ['sha40'], 'a held PR would not be set to merge whatever its checks say');
+});
+
+test("verdicts name their function: the review's says `verdict`, another its own name", () => {
+  assert.deepEqual(markerIn('LGTM <!-- agent: codex verdict: ok -->'), { agent: 'codex', fn: 'review', verdict: 'ok' });
+  assert.deepEqual(markerIn('<!-- agent: grok ui-review: changes -->'), { agent: 'grok', fn: 'ui-review', verdict: 'changes' });
+  assert.deepEqual(markerIn('<!-- agent: grok -->'), { agent: 'grok', fn: null, verdict: null });
+  assert.equal(verdictMarker('codex', 'review', 'ok'), '<!-- agent: codex verdict: ok -->');
+  assert.equal(verdictMarker('codex', 'ui-review', 'changes'), '<!-- agent: codex ui-review: changes -->');
+  const pr = pull(20, ['swarm/pr']);
+  const said = (body, h) => by({ body, state: 'COMMENTED', user: { login: 'owner', type: 'User' }, submitted_at: ago(h) });
+  const reviews = [said('<!-- agent: grok verdict: ok -->', 3), said('<!-- agent: grok ui-review: changes -->', 2)];
+  assert.equal(lastVerdict(pr, reviews).verdict, 'ok', 'a ui-review verdict is not the review\'s');
+  assert.equal(lastVerdict(pr, reviews, 'ui-review').verdict, 'changes');
+  assert.equal(needsReview(pr, [reviews[0]], ago(4), 'ui-review'), true, 'the review\'s verdict is no ui-review');
+  assert.equal(needsReview(pr, [reviews[1]], ago(4)), true, 'nor the other way round');
+  // Any function's `changes` since the push is the author's turn, and holds an ungated merge.
+  assert.deepEqual(fixReasons(pr, { reviews, pushedAt: ago(5) }), ['changes requested (ui-review)']);
+  assert.match(whyNotMerge(pr, { reviews }).why, /its latest ui-review verdict asks for changes/);
+});
+
+test('reviewed: every gate that applies has its part; red over waiting over green, and no gate waits', () => {
+  const pr = pull(20, ['swarm/pr']);
+  const said = (body) => by({ body, state: 'COMMENTED', user: { login: 'owner', type: 'User' }, submitted_at: ago(1) });
+  const both = [verdictGate(), verdictGate('ui-review')];
+  const ok = said('<!-- agent: grok verdict: ok -->');
+  assert.deepEqual(reviewedStatus(pr, [ok]), { state: 'success', description: 'Reviewed ok' }, 'the review\'s alone, as before');
+  assert.deepEqual(reviewedStatus(pr, [ok], both), { state: 'pending', description: 'Waiting for a ui-review verdict' });
+  assert.deepEqual(reviewedStatus(pr, [ok, said('<!-- agent: codex ui-review: ok -->')], both), { state: 'success', description: 'Reviewed ok; ui-review: ok' });
+  assert.deepEqual(reviewedStatus(pr, [said('<!-- agent: codex ui-review: changes -->')], both), { state: 'failure', description: 'The latest ui-review verdict asks for changes' });
+  const onlyUi = (p) => (labelNames(p).includes('platform/web') ? verdictGate('ui-review')(p, []) : null);
+  assert.deepEqual(reviewedStatus(pr, [ok], [onlyUi]), { state: 'pending', description: 'No role runs a function that reviews it' }, 'never let through for want of a gate');
+  assert.equal(reviewedStatus(pull(21, []), [], []).state, 'success', 'a person\'s PR is no gate\'s');
+});
+
+test('done: a review is given by the tools, with its marker; a job with nothing to write takes the lock off', async () => {
+  const posted = [];
+  const gh = fake({ issues: [issue('COU-4', ['swarm/focus', 'swarm/agent/codex'])], pulls: [pull(21, ['swarm/pr'], { body: 'Closes COU-4' })] });
+  gh.createReview = async (n, body) => { posted.push([n, body]); };
+  const go = (args) => run('done', args, { clients: [gh], me: 'codex', can: new Set(), role: 'general', ceiling: 45, minutes: 20, entry: 'agent.mjs' });
+  let { out, event } = await go(['21', '--verdict=ok', 'Meets', 'all', 'four', 'checks.']);
+  assert.deepEqual(posted, [[21, 'Meets all four checks.\n\n<!-- agent: codex verdict: ok -->']], 'a PR is the review\'s, unless --as says');
+  assert.deepEqual(out, { function: 'review', pull: 21, reviewed: true, verdict: 'ok' });
+  const line = await event();
+  assert.deepEqual([line.cmd, line.function, line.verdict, line.number, line.type], ['done', 'review', 'ok', 21, 'pull']);
+  await assert.rejects(go(['21', '--verdict=maybe', 'Hmm.']), (e) => e instanceof UsageError && /--verdict=ok or --verdict=changes/.test(e.message));
+  await assert.rejects(go(['21', '--as=review', '--verdict=ok']), (e) => e instanceof UsageError && /needs the review itself/.test(e.message));
+  await assert.rejects(go(['21', '--as=reveiw']), (e) => e instanceof UsageError && /no such function/.test(e.message));
+  // A work item is the general role's resume's (or start's): neither writes anything, so done is the lock off.
+  ({ out } = await go(['COU-4']));
+  assert.deepEqual(out, { function: 'resume', done: true, released: ['COU-4'] });
+  assert.ok(gh.log.includes('remove COU-4 swarm/agent/codex'));
+  // What none of the role's functions works on needs --as.
+  await assert.rejects(run('done', ['21', '--verdict=ok', 'Fine.'], { clients: [gh], me: 'codex', can: new Set(), role: 'pm', ceiling: 45, minutes: 20, entry: 'agent.mjs' }),
+    (e) => e instanceof UsageError && /none of the pm role's functions works on 21; say which with --as/.test(e.message));
+});
+
+test('a review job carries the done that gives its verdict', async () => {
+  const { out } = await tickEvent([fake({ pulls: [pull(21, ['swarm/pr'])] })], 'next');
+  assert.equal(out.job, 'review');
+  assert.equal(out.done, 'node agent.mjs done 21 --as=review --verdict=<ok|changes> --body=<review.md>');
+  const fix = await tickEvent([fake({ pulls: [pull(22, ['swarm/pr'])], checks: { sha22: [{ name: 'check', conclusion: 'failure' }] } })], 'next');
+  assert.equal('done' in fix.out, false, 'a fix has nothing for done to write: then takes its lock off');
+});
+
+test("done on a pm's work item is its submit, found from the item's label", async () => {
+  const gh = fake({ issues: [issue('COU-7', ['swarm/task-breakdown', 'swarm/agent/codex'], { stage: 'backlog' })] });
+  const { out, event } = await run('done', ['COU-7', 'Rewrote it; three slices.'], { clients: [gh], me: 'codex', can: new Set(), role: 'pm', ceiling: 45, minutes: 20, entry: 'agent.mjs' });
+  assert.deepEqual(out, { function: 'breakdown', key: 'COU-7', submitted: true, released: ['COU-7'] });
+  assert.deepEqual(gh.log, ['comment COU-7', 'remove COU-7 swarm/task-breakdown', 'remove COU-7 swarm/agent/codex']);
+  const line = await event();
+  assert.deepEqual([line.function, line.key, line.released.map((r) => r.key)], ['breakdown', 'COU-7', ['COU-7']]);
+});
+
+test('ui-review: the sweep labels a PR from its work item, its gate waits on that PR alone, and a build job says to label it', async () => {
+  const before = config.uiReview.labels;
+  config.uiReview.labels = ['platform/web'];
+  try {
+    const said = (body) => by({ body, state: 'COMMENTED', user: { login: 'owner', type: 'User' }, submitted_at: ago(1) });
+    const gh = fake({
+      issues: [issue('COU-5', ['swarm/focus', 'platform/web']), issue('COU-6', ['swarm/focus', 'area/api']), issue('COU-8', ['swarm/focus', 'platform/web'])],
+      pulls: [pull(30, ['swarm/pr'], { body: 'Closes COU-5', created_at: ago(9) }), pull(31, ['swarm/pr'], { body: 'Closes COU-6' })],
+    });
+    const ui = FUNCTIONS['ui-review'];
+    // Before the sweep has been, the PR is ui-review's already: its work item says so.
+    let found = await ui.candidates(snapshot(gh), { me: 'claude-ui-1', can: new Set(), wrote: new Set(), skip: new Set(), scope: 'all' });
+    assert.deepEqual(found.map((c) => c.ref), [30]);
+    assert.match((await ui.offer(found[0], snapshot(gh), {})).how, /Playwright, at 1440×900 and at 390×844/);
+    // The sweep puts swarm/ui on it, once.
+    const functions = [...Object.values(FUNCTIONS).filter((f) => f.name !== 'auto-merge')];
+    let result = await sweep(gh, { now: NOW, limits: LIMITS, functions });
+    assert.deepEqual(result.tended, ['#30: swarm/ui, since COU-5 changes what people see.']);
+    assert.ok(gh.log.includes('add 30 swarm/ui'));
+    assert.ok(result.overdue.some((o) => o.key === 'ui-review:30'), 'waiting nine hours for its ui-review');
+    result = await sweep(gh, { now: NOW, limits: LIMITS, functions });
+    assert.deepEqual(result.tended, []);
+    // Its gate is on the labelled PR alone: the review's ok isn't enough there, and is elsewhere.
+    const gates = [verdictGate(), ui.gate];
+    const [labelled, other] = await gh.openPulls();
+    assert.deepEqual(reviewedStatus(labelled, [said('<!-- agent: grok verdict: ok -->')], gates), { state: 'pending', description: 'Waiting for a ui-review verdict' });
+    assert.equal(reviewedStatus(labelled, [said('<!-- agent: grok verdict: ok -->'), said('<!-- agent: codex ui-review: ok -->')], gates).state, 'success');
+    assert.deepEqual(reviewedStatus(other, [said('<!-- agent: grok verdict: ok -->')], gates), { state: 'success', description: 'Reviewed ok' });
+    // Once it has a verdict since its last push, it is nobody's ui-review job.
+    gh.reviews = async (n) => (n === 30 ? [said('<!-- agent: codex ui-review: ok -->')] : []);
+    found = await ui.candidates(snapshot(gh), { me: 'claude-ui-1', can: new Set(), wrote: new Set(), skip: new Set(), scope: 'all' });
+    assert.deepEqual(found, []);
+    // A builder starting work that changes what people see is told to label its PR.
+    const job = await next(fake({ issues: [issue('COU-8', ['swarm/focus', 'platform/web'])] }), { me: 'codex', doClaim: false });
+    assert.match(job.ui, /put swarm\/ui on its PR beside swarm\/pr/);
+    assert.equal('ui' in await next(fake({ issues: [issue('COU-6', ['swarm/focus', 'area/api'])] }), { me: 'codex', doClaim: false }), false);
+  } finally {
+    config.uiReview.labels = before;
+  }
+});
+
+test('done --as=ui-review posts its verdict under its own name', async () => {
+  const posted = [];
+  const gh = fake({ pulls: [pull(30, ['swarm/pr', 'swarm/ui'])] });
+  gh.createReview = async (n, body) => { posted.push(body); };
+  const { out } = await run('done', ['30', '--as=ui-review', '--verdict=changes', 'The list overflows at 390 px.'], { clients: [gh], me: 'claude-ui-1', can: new Set(), role: 'ui', ceiling: 45, minutes: 20, entry: 'agent.mjs' });
+  assert.deepEqual(out, { function: 'ui-review', pull: 30, reviewed: true, verdict: 'changes' });
+  assert.deepEqual(posted, ['The list overflows at 390 px.\n\n<!-- agent: claude-ui-1 ui-review: changes -->']);
+  // A ui tick's role says whose verdict it is, with no --as. (The test settings have no ui role: it is the deployment's.)
+  config.roles.ui = { functions: ['ui-review'], scope: 'all', heartbeat: true, aliases: [] };
+  try {
+    const { out: again } = await run('done', ['30', '--verdict=ok', 'Holds at both sizes.'], { clients: [gh], me: 'claude-ui-1', can: new Set(), role: 'ui', ceiling: 45, minutes: 20, entry: 'agent.mjs' });
+    assert.equal(again.function, 'ui-review');
+    assert.match(posted[1], /<!-- agent: claude-ui-1 ui-review: ok -->$/);
+  } finally {
+    delete config.roles.ui;
+  }
 });

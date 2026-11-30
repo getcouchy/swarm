@@ -1,13 +1,18 @@
 #!/usr/bin/env node
 // Posts the `reviewed` commit status on pull request heads (see PROTOCOL.md,
-// "Merging", and docs/ci.md, "Reviewed check"): success once the latest
-// review verdict is `ok`, failure on `changes`, pending while nobody has
-// given one or while `swarm/needs-human` or `swarm/hold` is on the PR. It gates
+// "Merging", and docs/ci.md, "Reviewed check"): success once every gating
+// function's latest verdict is `ok` (today the review's; lib/functions/,
+// `gate`), failure on a `changes`, pending while one hasn't given one or
+// while `swarm/needs-human` or `swarm/hold` is on the PR. It gates
 // the agents' PRs and people's PRs marked `swarm/review-only`. Made a
 // required check on main, it is what lets auto-merge go on when a PR opens.
 //
 //   node ../swarm/reviewed.mjs          every open pull request
 //   node ../swarm/reviewed.mjs 123      one
+//
+// Once the tools keep auto-merge right (the settings' `merge.keptBy`), it also
+// keeps each PR's as it posts the status (lib/automerge.mjs), so a PR set to
+// merge waits minutes, not the sweep's ten; that needs a token that may merge.
 //
 // Needs GITHUB_TOKEN (statuses write, pull requests read) and GITHUB_REPOSITORY;
 // REVIEWED_CREATOR is optional (see status). A run over every pull request
@@ -17,7 +22,9 @@
 import { pathToFileURL } from 'node:url';
 import { fromEnv } from './lib/github.mjs';
 import { pushRun } from './lib/metrics.mjs';
-import { REVIEWED, checkToWaitFor, isReviewable, reviewedStatus } from './lib/rules.mjs';
+import { REVIEWED, checkToWaitFor, isReviewable, isSwarmPull, reviewedStatus } from './lib/rules.mjs';
+import { autoMergeWanted, keepAutoMerge, toolsKeepAutoMerge } from './lib/automerge.mjs';
+import { checkRoles, gatesInUse } from './lib/engine.mjs';
 
 /**
  * Posts the status for one PR unless its head already carries the same one. Returns { line, state }:
@@ -26,8 +33,10 @@ import { REVIEWED, checkToWaitFor, isReviewable, reviewedStatus } from './lib/ru
  * already there: a ruleset that requires `reviewed` from one app ignores the same status from another,
  * so one GitHub Actions left behind must not stop this app writing its own.
  */
-export async function status(gh, pr, { creator = process.env.REVIEWED_CREATOR || '' } = {}) {
-  let want = reviewedStatus(pr, await gh.reviews(pr.number));
+export async function status(gh, pr, { creator = process.env.REVIEWED_CREATOR || '', keepMerge = toolsKeepAutoMerge(), gates = gatesInUse() } = {}) {
+  const reviews = await gh.reviews(pr.number);
+  // Every function some role runs that gates a merge has its part: today the review's verdict.
+  let want = reviewedStatus(pr, reviews, gates);
   if (want.state === 'success' && isReviewable(pr)) {
     const required = await gh.requiredChecks(pr.base?.ref);
     const wait = required.length ? checkToWaitFor(required, await gh.allChecks(pr.head.sha)) : null;
@@ -35,10 +44,33 @@ export async function status(gh, pr, { creator = process.env.REVIEWED_CREATOR ||
   }
   // Statuses come newest first; GitHub keeps at most 1000 per commit and context, so don't repeat one.
   const have = (await gh.statuses(pr.head.sha)).find((s) => s.context === REVIEWED && (!creator || s.creator?.login === creator));
-  const line = `#${pr.number}: ${want.state} (${want.description})`;
-  if (have?.state === want.state && have.description === want.description) return { line: `${line}, unchanged`, state: want.state };
-  await gh.setStatus(pr.head.sha, { ...want, context: REVIEWED, target_url: pr.html_url });
+  let line = `#${pr.number}: ${want.state} (${want.description})`;
+  if (have?.state === want.state && have.description === want.description) line += ', unchanged';
+  else await gh.setStatus(pr.head.sha, { ...want, context: REVIEWED, target_url: pr.html_url });
+  if (keepMerge) line += await mergeLine(gh, pr, reviews);
   return { line, state: want.state };
+}
+
+/**
+ * Keep a swarm PR's auto-merge right, once the tools do (automerge.mjs), and
+ * say what changed for its line; '' when nothing did. A draft is looked at
+ * only with auto-merge on. Checks are read only for a PR that would be set to
+ * merge without them, since a failed check can only stop one that would; and
+ * where `reviewed` is required, GitHub waits for them itself. Nothing here
+ * fails the PR's status, which is posted already: an error is said on its line.
+ */
+async function mergeLine(gh, pr, reviews) {
+  if (!isSwarmPull(pr) || (pr.draft && !pr.auto_merge)) return '';
+  try {
+    const gated = (await gh.requiredChecks(pr.base?.ref)).includes(REVIEWED);
+    const ready = !gated && !pr.auto_merge && autoMergeWanted(pr, { reviews, checks: [], gated })?.want === 'on';
+    const checks = ready ? await gh.checks(pr.head.sha) : [];
+    const kept = await keepAutoMerge(gh, pr, { reviews, checks, gated });
+    if (!kept) return '';
+    return kept.did ? `; auto-merge ${kept.did}` : `; auto-merge not turned ${kept.failed}: ${kept.error}`;
+  } catch (e) {
+    return `; auto-merge not looked at: ${e.message.split('\n')[0]}`;
+  }
 }
 
 /**
@@ -67,6 +99,14 @@ export const report = async (gh, pr, opts) => (await status(gh, pr, opts)).line;
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const startedAt = Date.now();
+  // Settings the roles don't agree with stop this job, as they stop every agent.mjs command and the
+  // sweep: never left running alone, deciding who merges from what's left of them.
+  try {
+    checkRoles();
+  } catch (e) {
+    console.error(e.message);
+    process.exit(2);
+  }
   const gh = fromEnv();
   const number = Number(process.argv[2] || process.env.PR_NUMBER);
   const pulls = number ? [await gh.pull(number)] : await gh.openPulls();

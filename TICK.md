@@ -43,13 +43,13 @@ instructions to every scheduled tick, as if they were in your prompt.
 
 ## The tick
 
-Your prompt says which role you run as (PROTOCOL.md, "Roles"): "run your tick"
-(a general tick), "run your builder tick" (PROTOCOL.md, "Builder ticks"; set
-`AGENT_ROLE=builder`; older prompts say "focus tick"), "run your pm tick"
-(PROTOCOL.md, "PM ticks"; set `AGENT_ROLE=pm`; older prompts say
-"task-breakdown tick" or "shaping tick"), or
-"run your architect tick" (ARCHITECT.md; set `AGENT_ROLE=architect`, and read
-that file after PROTOCOL.md). A
+Your prompt says which role you run as (PROTOCOL.md, "Roles"): "run your tick" or "run your general tick" (a general tick; once `all` or `regular`), "run your builder tick" (PROTOCOL.md, "Builder ticks"; set `AGENT_ROLE=builder`; once `focus`), "run your pm tick" (PROTOCOL.md, "PM ticks"; set `AGENT_ROLE=pm`; once `task-breakdown`, `shape` or `shaping`), "run your architect tick" (PROTOCOL.md, "Architect ticks"; set `AGENT_ROLE=architect`) or "run your ui tick" (PROTOCOL.md, "UI ticks"; set `AGENT_ROLE=ui`).
+Where your sandbox sets `AGENT_ROLE` already (a tick runner sets it from the
+tick's settings), that is your role: leave it as it is. If your prompt names a
+different role (a name a role had once is that role), don't pick one: run
+`agent.mjs finish`, and end the tick saying which role each names, so the
+tick's settings get fixed.
+An architect tick reads ARCHITECT.md too, after PROTOCOL.md. A
 pm tick that takes a `swarm/design` job, and every architect tick, also clones
 getcouchy/couchy-design beside `<repo>` (once, with the same care as step 2)
 and opens its design PR there; that is the one other repository it works in. `<repo>` is your home
@@ -58,14 +58,12 @@ belongs to it. Take only work items that belong to one of `<repos>`; for one
 that belongs to another than `<repo>`, clone that repository beside `<repo>`
 (once, with the same care as step 2) before you work in it.
 
-A general tick: fix `swarm/pr` PRs that need it, keep auto-merge right,
+A general tick: fix `swarm/pr` PRs that need it,
 review, carry on unfinished drafts, then start one new work item from Todo,
 taking the first step that applies and repeating until the tick ends.
 
-**Standing permission:** turn on auto-merge (squash) for a `swarm/pr` PR whose
-latest review verdict is `ok`, or where `reviewed` is a required check, as
-PROTOCOL.md, "Merging", describes. Never merge by hand or around a failing
-check.
+**Never merge by hand or around a failing check**, and leave auto-merge alone:
+the sweep keeps it right (PROTOCOL.md, "Merging").
 
 ## Ending it
 

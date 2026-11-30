@@ -64,10 +64,13 @@ released and the handoffs it made (each with its repository, number, `issue`
 or `pull` and title; a work item also with its `key`, its number being its
 sequence number in Linear, and `pulls`, the open pull requests that close it or
 are part of it; a pull request also with `workItem`, the key its body closes or
-is part of), and the GitHub requests left on the token. A general tick's `next`
-and `more` lines also carry `queue`, the items it could have started (its size
-and the first 20, best first, with priority and how many open items each
-unblocks), and `rank`, where the job offered stood in it; a `more` line has
+is part of), and the GitHub requests left on the token. Every line has the
+tick's `role`, and one that offers a job the `function` that offered it. The
+`next` and `more` lines carry `ready`, how many candidates each of the role's
+functions could take besides the job offered; those of a role that starts work
+items (general, builder) also carry `queue`, the items it could have started
+(its size and the first 20, best first, with priority and how many open items
+each unblocks), and `rank`, where the job offered stood in it; a `more` line has
 `passed`, what the agent passed over this tick; every line has,
 when it is known, `swarm`, the commit of these tools, and, once Linear has said,
 `trackerComplexityRemaining`, what is left of its complexity budget. Every command
@@ -106,13 +109,15 @@ two can't disagree.
 | `labels.namespace`, `labels.names` | the prefix of every label the protocol owns (`swarm/`), and another name for any one of them |
 | `labels.conflict`, `review.status` | the label CI puts on a conflicting PR, and the commit status `reviewed.mjs` writes |
 | `labels.aliases` | names labels had before, which are still read and which the sweep renames |
-| `merge.method` | how auto-merge merges: `squash`, `merge` or `rebase` |
+| `merge.method`, `merge.keptBy` | how auto-merge merges: `squash`, `merge` or `rebase`; and who keeps it right: `ticks` (a role runs the `auto-merge` function) or `tools` (the sweep and `reviewed.mjs`, once the GitHub App may merge). The roles must agree, or every tool stops |
 | `qa.labels`, `qa.skipLabels` | which work goes to the owner's QA when it merges: any with one of the first, or with none of the second |
+| `uiReview.labels` | which work changes what people see in a browser: its PRs carry `swarm/ui` and wait for the `ui-review` function's verdict as well as the review's |
 | `tick` | a tick's limit and ceiling, in minutes |
 | `sweep` | when the sweep frees a lock and reports what is overdue |
 | `bots` | the prefix of each agent's GitHub App, its org, and the first word of its sandbox's variables |
 | `tracker`, `linear` | where the work items are; for Linear, each repository's team, the state names and the label groups |
 | `moved`, `notes` | a file of what moved work items used to be called, and a directory of this deployment's own paragraphs for the documents |
+| `roles` | the roles a tick runs as (`AGENT_ROLE`), each the functions in `lib/functions/` it runs, in order, with its `scope` (`all` or `focus`), whether it leaves a `heartbeat`, its own `tick` times, and the `aliases` it had before; `general` is the role when none is named, and `node agent.mjs roles` prints them |
 
 The file is the one beside the tools, or the one `SWARM_CONFIG` names. It is
 never read from the checkout a tick works in: a pull request must not be able
@@ -127,9 +132,12 @@ the overrides named above; where a variable and the file both say, the variable
 wins.
 
 **The documents are rendered.** `templates/` holds `PROTOCOL.md`, `TICK.md` and
-`ARCHITECT.md` with `{{…}}` where a setting goes, and `notes/` holds what only
-this deployment says (its repositories, where its sweep runs). After changing
-a template, a note or the settings:
+`ARCHITECT.md` with `{{…}}` where a setting goes, `templates/functions/` each
+function's section (the steps of a tick, a pm's and an architect's work), and
+`notes/` holds what only this deployment says (its repositories, where its
+sweep runs). The roles in the settings put the sections together: the Roles
+table, each role's steps and every step's number (`lib/render.mjs` lists the
+directives). After changing a template, a note or the settings:
 
 ```sh
 npm run docs     # writes the three documents; commit them with the change

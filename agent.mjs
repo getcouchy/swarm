@@ -24,10 +24,16 @@
 //                                                hand it to a person: the comment, then swarm/needs-human
 //   node ../swarm/agent.mjs hold 57 "what it waits for"
 //                                                hold a PR's merge: the comment, then swarm/hold
+//   node ../swarm/agent.mjs done 57 --verdict=ok --body=review.md
+//                                                a job done, as its function says (--as=<function>, else the
+//                                                item's): a review's verdict posted with its marker, a pm's or
+//                                                architect's submit, else the lock off; each job carries its own
 //   node ../swarm/agent.mjs show ABC-12      a work item as Markdown, with its comments and attachments
 //   node ../swarm/agent.mjs images ABC-12    download its description's images and its attachments to read
-// A pm tick also has describe, create, blocked-by, labels, attach and
-// submit (breakdown.mjs; PROTOCOL.md, "PM ticks").
+// Every tick also has describe, create, blocked-by, labels, attach and
+// submit on a work item (breakdown.mjs; PROTOCOL.md, "PM ticks"), and each
+// function's own commands (lib/functions/): file-design and return-design are
+// breakdown's, and return-design hands a design back to tech-design.
 //
 // Work items are in the tracker (workitems.mjs) and pull requests on GitHub (github.mjs).
 // A tick covers every repository in AGENT_REPOS (default: GITHUB_REPOSITORY and
@@ -42,12 +48,13 @@
 // AGENT_NAME is this agent's name (codex, grok, claude-2…), which makes its
 // label swarm/agent/<name>; AGENT_CAN lists what its sandbox has, matching
 // swarm/needs/* labels ("ios-sim,design"); AGENT_ROLE is the tick's role
-// (PROTOCOL.md, "Roles"): general when unset, builder ("Builder ticks"), pm
-// ("PM ticks") or architect (ARCHITECT.md). The names roles had before still
-// work: focus for builder, task-breakdown and shape for pm.
+// (PROTOCOL.md, "Roles"), one of the settings' `roles`: by default general
+// when unset, builder ("Builder ticks"), pm ("PM ticks") or architect
+// (ARCHITECT.md), and a role's `aliases` still work (focus for builder,
+// task-breakdown and shape for pm). `node agent.mjs roles` prints them.
 // AGENT_TICK_MINUTES and AGENT_TICK_CEILING are the tick's limit and
-// ceiling, in minutes (PROTOCOL.md, "When a tick ends"; the settings' `tick`
-// when unset: 20 and 45 by default).
+// ceiling, in minutes (PROTOCOL.md, "When a tick ends"; the role's `tick`,
+// else the settings' `tick`, when unset: 20 and 45 by default).
 // Needs GITHUB_TOKEN and GITHUB_REPOSITORY (else the settings' first repository), and
 // the work item tracker's credentials (Linear's: linear.mjs).
 // TICK_EVENTS_FILE, when set, gets one JSON line per command that ran: the
@@ -63,9 +70,21 @@ import { providerFromEnv, tracker } from './lib/workitems.mjs';
 import { syncHere, toolsCommit, toolsFromMain } from './lib/preflight.mjs';
 import { config } from './lib/config.mjs';
 import { ROLES, isValidProvider, roleOf } from './lib/rules.mjs';
+import { checkRoles, tickTimes } from './lib/engine.mjs';
 import { timeCommand } from './lib/timing.mjs';
 
 const [cmd, ...args] = process.argv.slice(2);
+try {
+  checkRoles(); // a role that runs a function there isn't stops every command
+} catch (e) {
+  console.error(e.message);
+  process.exit(2);
+}
+if (cmd === 'roles') {
+  // The roles this clone's settings define, for an operator or a runner's check; needs no name or token.
+  console.log(JSON.stringify({ default: 'general', roles: config.roles }, null, 2));
+  process.exit(0);
+}
 const me = process.env.AGENT_NAME || process.env.AGENT_PROVIDER; // the old variable still works
 if (!isValidProvider(me)) {
   console.error('Set AGENT_NAME to your name: lower-case letters, digits and hyphens (codex, grok, claude-2).');
@@ -80,7 +99,8 @@ if (!role) {
   console.error(`AGENT_ROLE=${process.env.AGENT_ROLE}: no such role. Leave it unset for a general tick, or set one of: ${ROLES.join(', ')}.`);
   process.exit(2);
 }
-const ceiling = Number(process.env.AGENT_TICK_CEILING) || config.tick.ceiling;
+const times = tickTimes(role);
+const ceiling = Number(process.env.AGENT_TICK_CEILING) || times.ceiling;
 // How the agent ran this script, for the `then` commands it prints; a copy run
 // from origin/main is handed the original's path.
 const entry = process.env.SWARM_ENTRY || relative(process.cwd(), fileURLToPath(import.meta.url));
@@ -119,7 +139,7 @@ if (cmd === 'next' && !process.env.AGENT_NO_SYNC) {
 }
 let result;
 try {
-  result = await run(cmd, args, { clients, me, can, role, ceiling, minutes: Number(process.env.AGENT_TICK_MINUTES) || config.tick.minutes, entry, checkout, swarm: toolsCommit() });
+  result = await run(cmd, args, { clients, me, can, role, ceiling, minutes: Number(process.env.AGENT_TICK_MINUTES) || times.minutes, entry, checkout, swarm: toolsCommit() });
 } catch (e) {
   if (!(e instanceof UsageError)) throw e;
   console.error(e.message);
