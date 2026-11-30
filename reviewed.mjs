@@ -9,8 +9,8 @@
 //   node ../swarm/reviewed.mjs          every open pull request
 //   node ../swarm/reviewed.mjs 123      one
 //
-// Once no role runs the `auto-merge` function, it also keeps each PR's
-// auto-merge right as it posts the status (lib/automerge.mjs), so a PR set to
+// Once the tools keep auto-merge right (the settings' `merge.keptBy`), it also
+// keeps each PR's as it posts the status (lib/automerge.mjs), so a PR set to
 // merge waits minutes, not the sweep's ten; that needs a token that may merge.
 //
 // Needs GITHUB_TOKEN (statuses write, pull requests read) and GITHUB_REPOSITORY;
@@ -22,7 +22,8 @@ import { pathToFileURL } from 'node:url';
 import { fromEnv } from './lib/github.mjs';
 import { pushRun } from './lib/metrics.mjs';
 import { REVIEWED, checkToWaitFor, isReviewable, isSwarmPull, reviewedStatus } from './lib/rules.mjs';
-import { keepAutoMerge, toolsKeepAutoMerge } from './lib/automerge.mjs';
+import { autoMergeWanted, keepAutoMerge, toolsKeepAutoMerge } from './lib/automerge.mjs';
+import { checkRoles } from './lib/engine.mjs';
 
 /**
  * Posts the status for one PR unless its head already carries the same one. Returns { line, state }:
@@ -49,18 +50,25 @@ export async function status(gh, pr, { creator = process.env.REVIEWED_CREATOR ||
 }
 
 /**
- * Keep a swarm PR's auto-merge right, once no role does (automerge.mjs), and
+ * Keep a swarm PR's auto-merge right, once the tools do (automerge.mjs), and
  * say what changed for its line; '' when nothing did. A draft is looked at
- * only with auto-merge on, and checks are read only when they could matter:
- * where `reviewed` is required, GitHub waits for them itself.
+ * only with auto-merge on. Checks are read only for a PR that would be set to
+ * merge without them, since a failed check can only stop one that would; and
+ * where `reviewed` is required, GitHub waits for them itself. Nothing here
+ * fails the PR's status, which is posted already: an error is said on its line.
  */
 async function mergeLine(gh, pr, reviews) {
   if (!isSwarmPull(pr) || (pr.draft && !pr.auto_merge)) return '';
-  const gated = (await gh.requiredChecks(pr.base?.ref)).includes(REVIEWED);
-  const checks = gated || pr.auto_merge ? [] : await gh.checks(pr.head.sha);
-  const kept = await keepAutoMerge(gh, pr, { reviews, checks, gated });
-  if (!kept) return '';
-  return kept.did ? `; auto-merge ${kept.did}` : `; auto-merge not turned ${kept.failed}: ${kept.error}`;
+  try {
+    const gated = (await gh.requiredChecks(pr.base?.ref)).includes(REVIEWED);
+    const ready = !gated && !pr.auto_merge && autoMergeWanted(pr, { reviews, checks: [], gated })?.want === 'on';
+    const checks = ready ? await gh.checks(pr.head.sha) : [];
+    const kept = await keepAutoMerge(gh, pr, { reviews, checks, gated });
+    if (!kept) return '';
+    return kept.did ? `; auto-merge ${kept.did}` : `; auto-merge not turned ${kept.failed}: ${kept.error}`;
+  } catch (e) {
+    return `; auto-merge not looked at: ${e.message.split('\n')[0]}`;
+  }
 }
 
 /**
@@ -89,6 +97,14 @@ export const report = async (gh, pr, opts) => (await status(gh, pr, opts)).line;
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const startedAt = Date.now();
+  // Settings the roles don't agree with stop this job, as they stop every agent.mjs command and the
+  // sweep: never left running alone, deciding who merges from what's left of them.
+  try {
+    checkRoles();
+  } catch (e) {
+    console.error(e.message);
+    process.exit(2);
+  }
   const gh = fromEnv();
   const number = Number(process.argv[2] || process.env.PR_NUMBER);
   const pulls = number ? [await gh.pull(number)] : await gh.openPulls();

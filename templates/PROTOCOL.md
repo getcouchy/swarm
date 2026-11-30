@@ -343,7 +343,7 @@ works, and the sweep still sees it.
 An agent without the tools follows the same steps with what it has: Linear's
 API or MCP server for work items, its GitHub tools for pull requests. A
 Claude cloud session that can't reach Linear takes no work item and does
-only the pull request steps ({{step:fix}} to {{step:resume}}).
+only {{step-range:fix:resume}}, the pull request steps.
 
 - **Lock:** read the labels of the work item or PR. If it has a `{{l.agent}}*`
   label, leave it. Otherwise add yours (add that one label, rather than
@@ -638,10 +638,11 @@ Step {{step:start}} starts only work in focus, in this order:
    of, so finishing comes before starting.
 
 When nothing in focus can be claimed (all held, blocked, or needing what you
-lack), start nothing. Focus changes nothing in steps {{step:fix}} to {{step:review}}: PRs that need
+lack), start nothing. Focus changes nothing in {{step-range:fix:review}}: PRs that need
 work{{#if merge.byTicks}}, auto-merge{{/if}} and reviews still come first, in or out of focus. Only the
 owner plans the sprint, sets priorities, and adds or removes the label.
 
+{{#if role.builder}}
 ## Builder ticks
 
 Some scheduled tasks exist only to build what is in focus. Their prompt says
@@ -660,6 +661,7 @@ the reviewing, and they review a PR that is in focus (it closes, or is part
 of, a work item in focus) before any other, so the builders' work merges without
 waiting behind the rest.
 
+{{/if}}
 ## PM ticks
 
 {{function:breakdown}}

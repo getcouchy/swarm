@@ -1551,7 +1551,7 @@ test('github: auto-merge goes on and off by GraphQL, and a refusal is thrown wit
   await assert.rejects(gh.enableAutoMerge({ node_id: 'PR_1' }), (e) => e.status === 403 && /not accessible/.test(e.message));
 });
 
-test('auto-merge moves to the sweep and reviewed.mjs once no role runs it, and stays the ticks\' until then', async () => {
+test('auto-merge moves to the sweep and reviewed.mjs once the tools keep it, and stays the ticks\' until then', async () => {
   const ok = (h) => [{ body: '<!-- agent: grok verdict: ok -->', state: 'COMMENTED', user: { login: 'owner', type: 'User' }, submitted_at: ago(h) }];
   const board = (over = {}) => {
     const gh = fake({
@@ -1574,9 +1574,9 @@ test('auto-merge moves to the sweep and reviewed.mjs once no role runs it, and s
   assert.ok(!gh.log.some((l) => l.startsWith('auto-merge')));
   assert.ok(result.overdue.some((o) => o.key === 'merge:40') && result.overdue.some((o) => o.key === 'held:41'));
 
-  // Once none does, the sweep turns it on and off, says so in the log, and lists nothing it changed.
+  // Once the tools keep it (merge.keptBy), the sweep turns it on and off, says so in the log, and lists nothing it changed.
   gh = board();
-  result = await sweep(gh, { now: NOW, limits: LIMITS, functions: noTick });
+  result = await sweep(gh, { now: NOW, limits: LIMITS, functions: noTick, keepMerge: true });
   assert.deepEqual(gh.log.filter((l) => l.startsWith('auto-merge')), ['auto-merge on PR_40', 'auto-merge off PR_41']);
   assert.deepEqual(result.merges, ['#40: auto-merge on: merges by squash once its checks pass.', '#41: auto-merge off: `swarm/hold`: its author is holding it.']);
   assert.deepEqual([result.fixedCounts.auto_merge_on, result.fixedCounts.auto_merge_off], [1, 1]);
@@ -1584,7 +1584,7 @@ test('auto-merge moves to the sweep and reviewed.mjs once no role runs it, and s
   assert.equal(result.pulls.find((p) => p.number === 40).state, 'merging', 'its state follows');
 
   // What GitHub refuses (an App that may not merge) is listed, with why.
-  result = await sweep(board({ refuse: true }), { now: NOW, limits: LIMITS, functions: noTick });
+  result = await sweep(board({ refuse: true }), { now: NOW, limits: LIMITS, functions: noTick, keepMerge: true });
   assert.match(result.overdue.find((o) => o.key === 'merge:40').line, /couldn't turn auto-merge on: graphql: Resource not accessible by integration/);
 
   // reviewed.mjs does the same as it posts the status, within its two minutes.
@@ -1592,5 +1592,13 @@ test('auto-merge moves to the sweep and reviewed.mjs once no role runs it, and s
   const pr = (await gh.openPulls())[0];
   const { line } = await status(gh, pr, { keepMerge: true });
   assert.match(line, /^#40: success \(Reviewed ok\); auto-merge on$/);
-  assert.deepEqual((await status(board(), pr, {})).line, '#40: success (Reviewed ok)', 'not while a role runs it');
+  assert.deepEqual((await status(board(), pr, {})).line, '#40: success (Reviewed ok)', 'not while the ticks keep it');
+  // A ready PR's checks are read, to see none failed; one not ready isn't, and an error is said on the line, not thrown.
+  const asked = [];
+  gh = board();
+  gh.checks = async (sha) => { asked.push(sha); throw new Error('GitHub is down'); };
+  const [ready, held] = await gh.openPulls();
+  assert.match((await status(gh, ready, { keepMerge: true })).line, /^#40: success \(Reviewed ok\); auto-merge not looked at: GitHub is down$/);
+  await status(gh, { ...held, auto_merge: null, labels: L('swarm/pr', 'swarm/hold') }, { keepMerge: true });
+  assert.deepEqual(asked, ['sha40'], 'a held PR would not be set to merge whatever its checks say');
 });

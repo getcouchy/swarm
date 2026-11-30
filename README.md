@@ -109,7 +109,7 @@ two can't disagree.
 | `labels.namespace`, `labels.names` | the prefix of every label the protocol owns (`swarm/`), and another name for any one of them |
 | `labels.conflict`, `review.status` | the label CI puts on a conflicting PR, and the commit status `reviewed.mjs` writes |
 | `labels.aliases` | names labels had before, which are still read and which the sweep renames |
-| `merge.method` | how auto-merge merges: `squash`, `merge` or `rebase` |
+| `merge.method`, `merge.keptBy` | how auto-merge merges: `squash`, `merge` or `rebase`; and who keeps it right: `ticks` (a role runs the `auto-merge` function) or `tools` (the sweep and `reviewed.mjs`, once the GitHub App may merge). The roles must agree, or every tool stops |
 | `qa.labels`, `qa.skipLabels` | which work goes to the owner's QA when it merges: any with one of the first, or with none of the second |
 | `tick` | a tick's limit and ceiling, in minutes |
 | `sweep` | when the sweep frees a lock and reports what is overdue |
