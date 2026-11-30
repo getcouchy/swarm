@@ -25,11 +25,15 @@ import { fromEnv } from './lib/github.mjs';
 import { config } from './lib/config.mjs';
 import { pushRun } from './lib/metrics.mjs';
 import { providerFromEnv, tracker } from './lib/workitems.mjs';
-import { finishedParts, focusOf } from './lib/tick.mjs';
+import { finishedParts } from './lib/tick.mjs';
+import { checkRoles, functionsInUse, lockExpected } from './lib/engine.mjs';
+import { snapshot } from './lib/snapshot.mjs';
+import { age, board, lastLabeled } from './lib/work.mjs';
+import { keepAutoMerge, toolsKeepAutoMerge } from './lib/automerge.mjs';
 import {
-  AGENT_PREFIX, BLOCKED, CONFLICT, DESK, HANDS_OFF, HOLD, REVIEW_ONLY, SWARM_PR, NEEDS_HUMAN, REVIEWED, agentOf, canonical, claimWinner, closingIssues, fixReasons,
-  handsOff, heartbeatId, isReady, isReviewOnly, isReviewable, isSwarmPull, pullState, freeFor, lockLapsed, hoursSince, lastVerdict, mergeHeld, mergeReady, needsReview, labelNames, linkedPulls,
-  blockGraph, downstream, linkedTo, needsQA, openParents, partOfIssues, providers, refText, whyNotClaimable, FAILED, requestKind, whyNotBreakdown,
+  AGENT_PREFIX, BLOCKED, DESK, HANDS_OFF, HOLD, REVIEW_ONLY, SWARM_PR, NEEDS_HUMAN, agentOf, canonical, claimWinner, closingIssues, handsOff,
+  heartbeatId, isReady, isReviewOnly, isReviewable, isSwarmPull, pullState, lockLapsed, hoursSince, labelNames, linkedPulls, blockGraph, downstream,
+  linkedTo, needsQA, openParents, partOfIssues, providers, refText, whyNotClaimable, lastVerdict,
 } from './lib/rules.mjs';
 
 // The labels the swarm puts on pull requests. GitHub refuses a label
@@ -105,7 +109,6 @@ const RECENT = /<!-- swarm-recent: (.*?) -->/s;
 const ANNOUNCED = new Set(['human', 'quiet', 'hold', 'held', 'unapproved']);
 const REMEMBER_HOURS = 24;
 
-// An event keeps the name its label had at the time, so old names are read as today's.
 /**
  * The open Agent desk: the item labelled swarm/desk, else (a label lost when
  * Linear's labels were regrouped) the open work item titled "Agent desk",
@@ -121,10 +124,6 @@ export async function findDesk(gh, issues) {
   return titled;
 }
 
-const lastEvent = (events, type, test) =>
-  events.filter((e) => e.event === type && test(canonical(e.label?.name ?? ''))).map((e) => e.created_at).sort().at(-1) ?? null;
-const lastLabeled = (events, test) => lastEvent(events, 'labeled', test);
-const age = (h) => (h >= 48 ? `${Math.round(h / 24)} days` : `${Math.round(h)} hours`);
 
 /**
  * limits: { claim (minutes), ready, review, fix, hold, heartbeat } in hours.
@@ -139,7 +138,7 @@ const age = (h) => (h >= 48 ? `${Math.round(h / 24)} days` : `${Math.round(h)} h
  *   fixedCounts  { lock_lapsed, lock_doubled }
  *   labelled     { needsHuman: [{ number, type, agent }], hold: [{ number, agent }] }
  */
-export async function sweep(gh, { now = Date.now(), limits }) {
+export async function sweep(gh, { now = Date.now(), limits, functions = functionsInUse(), keepMerge = toolsKeepAutoMerge() }) {
   const fixed = [];
   const overdue = [];
   const flag = (section, key, line, { number = null, agent = '', since = null } = {}) =>
@@ -150,9 +149,13 @@ export async function sweep(gh, { now = Date.now(), limits }) {
   const states = new Map(); // PR number -> its state, where a loop below worked it out
 
   const [issues, pulls] = await Promise.all([gh.openIssues(), gh.openPulls()]);
+  // The functions read through a snapshot of these same lists, which the run
+  // changes in place as it frees locks and labels PRs: they see what it did.
+  const view = snapshot(gh, { openIssues: issues, openPulls: pulls });
+  const b = board(view);
   if (gh.findIssue) fixed.push(...await moveHandedOff(gh, issues));
   const linked = linkedPulls(pulls);
-  const gated = (await gh.requiredChecks()).includes(REVIEWED);
+  const gated = await b.gated();
   const released = new Set(); // freed in this run: their wait starts now
 
   // Every PR an agent has touched keeps `swarm/pr`, so it stays the swarm's once the lock is off.
@@ -199,8 +202,9 @@ export async function sweep(gh, { now = Date.now(), limits }) {
       locks = locks.filter((l) => !(l.number === issue.number && l.agent === loser));
     }
     const holder = claimWinner(issue);
-    // A pm tick holds Backlog work by design.
-    if (!isReady(issue) && !requestKind(issue)) {
+    // Expected where a function some role runs takes the item in its stage: a
+    // pm tick holds the Backlog work it breaks down by design (engine.mjs, lockExpected).
+    if (!lockExpected(issue, functions)) {
       flag('Claims', `unapproved:${issue.number}`, `${refText(issue.number)} is held by ${holder} but is not ready (it is in ${issue.stage ?? 'no state'}).`, { number: issue.number, agent: holder });
     }
   }
@@ -209,7 +213,7 @@ export async function sweep(gh, { now = Date.now(), limits }) {
   // filter on; it comes off once none is left, or the item closes. The sweep
   // alone keeps it: agents still ask for blockers themselves.
   for (const issue of issues) {
-    const blocked = (await gh.blockers(issue)).length > 0;
+    const blocked = (await view.blockers(issue)).length > 0;
     const has = labelNames(issue).includes(BLOCKED);
     if (blocked && !has) await gh.addLabel(issue.number, BLOCKED);
     if (!blocked && has) await gh.removeLabel(issue.number, BLOCKED);
@@ -218,87 +222,57 @@ export async function sweep(gh, { now = Date.now(), limits }) {
     await gh.removeLabel(item.number, BLOCKED);
   }
 
-  // The queue: ready, unblocked, in focus, and nobody has taken it. Agents
-  // start nothing outside focus, so ready work there is not overdue.
-  const focused = await focusOf(gh, issues);
-  const ctx = { can: { has: () => true }, linked, parents: openParents(issues) };
-  for (const issue of issues.filter((i) => !released.has(i.number) && focused.of(i) && !whyNotClaimable(i, ctx))) {
-    // Since its last change: it became ready, or an agent let go of it, or
-    // someone edited it. That can only make the wait look shorter, and costs
-    // no request per item.
-    const since = issue.updated_at ?? issue.created_at;
-    const waited = hoursSince(since, now);
-    if (waited <= limits.ready) continue;
-    if ((await gh.blockers(issue)).length) continue;
-    flag('Waiting for an agent', `ready:${issue.number}`, `${refText(issue.number)} has been ready for ${age(waited)} and no agent has taken it.`, { number: issue.number, since });
-  }
-
-  // Pull requests an agent opened.
-  // Unfinished work nobody is on: a draft PR, with no push for a while.
-  for (const pr of pulls.filter((p) => isSwarmPull(p) && p.draft && !providers(p).length)) {
-    const pushedAt = (await gh.commit(pr.head.sha)).commit.committer.date;
-    if (hoursSince(pushedAt, now) > limits.fix) {
-      flag('Unfinished work nobody is on', `draft:${pr.number}`, `${refText(pr.number)} is a draft with no push for ${age(hoursSince(pushedAt, now))} and no agent on it.`, { number: pr.number, agent: agentOf(pr), since: pushedAt });
+  // Auto-merge, once the tools keep it right (merge.keptBy): the sweep turns it
+  // on and off itself, by the same rules (automerge.mjs). What it changed goes to
+  // the log and the metrics, not the desk; what GitHub wouldn't let it change
+  // is listed there, as a tick's leaving it was.
+  const merges = [];
+  if (keepMerge) {
+    Object.assign(fixedCounts, { auto_merge_on: 0, auto_merge_off: 0 });
+    for (const pr of pulls.filter((p) => isSwarmPull(p) && (!p.draft || p.auto_merge))) {
+      const detail = await b.detail(pr);
+      const kept = await keepAutoMerge(gh, pr, { ...detail, gated });
+      if (!kept) continue;
+      const author = providers(pr)[0] ?? 'nobody on it';
+      const item = { number: pr.number, agent: agentOf(pr) };
+      if (kept.did) {
+        merges.push(`${refText(pr.number)}: auto-merge ${kept.did}: ${kept.why}.`);
+        fixedCounts[`auto_merge_${kept.did}`] += 1;
+      } else if (kept.failed === 'off') {
+        flag('Pull requests set to merge that should not be', `held:${pr.number}`, `${refText(pr.number)} (${author}) has auto-merge on, but ${kept.why}; the sweep couldn't turn it off: ${kept.error}.`, item);
+      } else {
+        const since = lastVerdict(pr, detail.reviews)?.at ?? pr.created_at;
+        if (hoursSince(since, now) > limits.review) {
+          flag('Pull requests not set to merge', `merge:${pr.number}`, `${refText(pr.number)} (${author}) should be set to merge, and the sweep couldn't turn auto-merge on: ${kept.error}.`, { ...item, since });
+        }
+      }
     }
   }
 
-  // A person's PR marked review-only is only ever late for its review.
+  // What has waited too long: each function some role runs says for its own
+  // work (lib/functions/), in the order the roles name them. The run's own
+  // checks (Needs you, Review, heartbeats) follow.
+  for (const fn of functions) {
+    for (const o of (await fn.overdue?.(view, { now, limits, released })) ?? []) flag(o.section, o.key, o.line, o);
+  }
+  // A PR held with `swarm/hold` for longer than the limit, whoever keeps its auto-merge.
+  for (const pr of pulls.filter((p) => isSwarmPull(p) && !p.draft && labelNames(p).includes(HOLD))) {
+    const since = lastLabeled(await gh.events(pr.number), (n) => n === HOLD) ?? pr.created_at;
+    if (hoursSince(since, now) <= limits.hold) continue;
+    flag('Pull requests held from merging', `hold:${pr.number}`, `${refText(pr.number)} (${providers(pr)[0] ?? 'nobody on it'}) has carried \`${HOLD}\` for ${age(hoursSince(since, now))}.`, { number: pr.number, agent: agentOf(pr), since });
+  }
+
+  // The state of every PR the agents review, for the metrics, from the reads
+  // the functions made. A review-only PR's checks aren't read.
   for (const pr of pulls.filter((p) => isReviewOnly(p) && !p.draft)) {
-    const [reviews, commit] = await Promise.all([gh.reviews(pr.number), gh.commit(pr.head.sha)]);
-    const pushedAt = commit.commit.committer.date;
-    states.set(pr.number, pullState(pr, { reviews, pushedAt, gated }));
-    const waitingSince = lastVerdict(pr, reviews) ? pushedAt : pr.created_at;
-    if (needsReview(pr, reviews, pushedAt) && hoursSince(waitingSince, now) > limits.review) {
-      flag('Pull requests waiting for review', `review:${pr.number}`, lastVerdict(pr, reviews)
-        ? `${refText(pr.number)} (review-only) has waited ${age(hoursSince(pushedAt, now))} for another review since its author pushed.`
-        : `${refText(pr.number)} (review-only) has been open ${age(hoursSince(pr.created_at, now))} with no review from an agent.`,
-      { number: pr.number, agent: agentOf(pr), since: waitingSince });
-    }
+    const [reviews, commit] = await Promise.all([view.reviews(pr.number), view.commit(pr.head.sha)]);
+    states.set(pr.number, pullState(pr, { reviews, pushedAt: commit.commit.committer.date, gated }));
   }
-
   for (const pr of pulls.filter((p) => isSwarmPull(p) && !p.draft)) {
-    const author = providers(pr)[0] ?? 'nobody on it';
-    const [reviews, checks, commit] = await Promise.all([gh.reviews(pr.number), gh.checks(pr.head.sha), gh.commit(pr.head.sha)]);
-    const pushedAt = commit.commit.committer.date;
-    const reasons = fixReasons(pr, { checks, reviews, pushedAt });
-    const item = { number: pr.number, agent: agentOf(pr) };
-    states.set(pr.number, pullState(pr, { reviews, checks, pushedAt, gated }));
-    if (mergeHeld(pr, { reviews, checks, gated })) {
-      flag('Pull requests set to merge that should not be', `held:${pr.number}`, `${refText(pr.number)} (${author}) has auto-merge on, but ${mergeHeld(pr, { reviews, checks, gated })}.`, item);
-    }
-    if (labelNames(pr).includes(HOLD)) {
-      const since = lastLabeled(await gh.events(pr.number), (n) => n === HOLD) ?? pr.created_at;
-      if (hoursSince(since, now) > limits.hold) {
-        flag('Pull requests held from merging', `hold:${pr.number}`, `${refText(pr.number)} (${author}) has carried \`${HOLD}\` for ${age(hoursSince(since, now))}.`, { ...item, since });
-      }
-    }
-    if (reasons.length) {
-      // Its author's turn since the latest of: the push, the failure, the review, the conflict.
-      const since = [
-        pushedAt,
-        ...checks.filter((c) => FAILED.has(c.conclusion)).map((c) => c.completed_at),
-        ...reviews.filter((r) => r.state === 'CHANGES_REQUESTED').map((r) => r.submitted_at),
-        labelNames(pr).includes(CONFLICT) ? lastLabeled(await gh.events(pr.number), (n) => n === CONFLICT) : null,
-      ].filter(Boolean).sort().at(-1);
-      if (hoursSince(since, now) > limits.fix) {
-        flag('Pull requests that need work', `fix:${pr.number}`, `${refText(pr.number)} (${author}): ${reasons.join('; ')}, and no push for ${age(hoursSince(since, now))}.`, { ...item, since });
-      }
-    }
-    // Auto-merge is the default: off for longer than the limit is overdue.
-    const mergeSince = lastVerdict(pr, reviews)?.at ?? pr.created_at;
-    if (!reasons.length && !pr.auto_merge && mergeReady(pr, { reviews, checks, gated }) && hoursSince(mergeSince, now) > limits.review) {
-      flag('Pull requests not set to merge', `merge:${pr.number}`, lastVerdict(pr, reviews)
-        ? `${refText(pr.number)} (${author}) was reviewed ok ${age(hoursSince(mergeSince, now))} ago and auto-merge is off.`
-        : `${refText(pr.number)} (${author}) has been open ${age(hoursSince(mergeSince, now))} and auto-merge is off.`, { ...item, since: mergeSince });
-    }
-    if (!reasons.length && needsReview(pr, reviews, pushedAt) && hoursSince(lastVerdict(pr, reviews) ? pushedAt : pr.created_at, now) > limits.review) {
-      const again = lastVerdict(pr, reviews);
-      flag('Pull requests waiting for review', `review:${pr.number}`, again
-        ? `${refText(pr.number)} (${author}) has waited ${age(hoursSince(pushedAt, now))} for another review since its author pushed.`
-        : `${refText(pr.number)} (${author}) has been open ${age(hoursSince(pr.created_at, now))} with no review from an agent or a person.`,
-      { ...item, since: again ? pushedAt : pr.created_at });
-    }
+    states.set(pr.number, pullState(pr, { ...await b.detail(pr), gated }));
   }
+  const focused = await b.focusedAll();
+  const ctx = { can: { has: () => true }, linked, parents: openParents(issues) };
 
   // Anything an agent handed to a person, with the work it holds up: a PR
   // labelled swarm/needs-human, a work item in Needs Human.
@@ -318,13 +292,6 @@ export async function sweep(gh, { now = Date.now(), limits }) {
   // Merged work waiting for the owner to walk its acceptance criteria, and technical designs to merge.
   for (const item of (await gh.inQA?.()) ?? []) {
     flag('Waiting for your review', `qa:${item.number}`, `${refText(item.number)} ${item.title}`, { number: item.number, since: item.updated_at });
-  }
-
-  // Work the owner asked a task-breakdown or architect tick for that none has taken.
-  for (const item of issues.filter((i) => !whyNotBreakdown(i))) {
-    const since = item.updated_at ?? item.created_at;
-    if (hoursSince(since, now) <= limits.ready) continue;
-    flag('Waiting for task breakdown', `task-breakdown:${item.number}`, `${refText(item.number)} ${item.title} (${requestKind(item)})`, { number: item.number, since });
   }
 
   // Agents that stopped ticking.
@@ -355,7 +322,7 @@ export async function sweep(gh, { now = Date.now(), limits }) {
   const pullStates = pulls.filter(isReviewable)
     .map((pr) => ({ number: pr.number, state: states.get(pr.number) ?? (pr.draft ? 'draft' : 'waiting'), agent: agentOf(pr) }));
   const { lines: followed, linked: linkedPairs } = await followPulls(gh, { pulls: pulls.filter((p) => !handsOff(p)), stored: deskState(desk, stateComment), now });
-  return { fixed, overdue, desk, stateComment, pulls: pullStates, issues: issueStates, locks, heartbeats, fixedCounts, labelled, followed, linked: linkedPairs };
+  return { fixed, overdue, desk, stateComment, pulls: pullStates, issues: issueStates, locks, heartbeats, fixedCounts, labelled, followed, linked: linkedPairs, merges };
 }
 
 const LINKED = /<!-- swarm-linked: (.*?) -->/s;
@@ -611,6 +578,7 @@ export function sweepMetrics(reg, { result, counters, migrated = 0, limits, now 
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const startedAt = Date.now();
+  checkRoles(); // a role that runs a function there isn't stops the sweep, as it stops every agent.mjs command
   // The settings' `sweep`, unless the job's own variable says otherwise.
   const hours = (name, dflt) => Number(process.env[name] || dflt);
   const github = fromEnv();
@@ -630,6 +598,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   };
   const result = await sweep(gh, { limits });
   for (const f of result.fixed) console.log(`fixed: ${f}`);
+  for (const m of result.merges) console.log(`auto-merge: ${m}`);
   for (const f of result.followed) console.log(`followed: ${f}`);
   for (const o of result.overdue) console.log(`overdue: ${o.line}`);
   // DESK_COMMENTS=false: the desk's body is still rewritten, but nothing is commented.

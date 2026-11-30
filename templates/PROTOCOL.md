@@ -139,7 +139,7 @@ label, not the lock, is what lets the swarm review, fix and merge it.
 Put it on every PR you open.
 
 A person who wants the agents' review on their own PR, and nothing more, puts
-`{{l.reviewOnly}}` on it. Review it like any other (step 3), and the
+`{{l.reviewOnly}}` on it. Review it like any other (step {{step:review}}), and the
 `{{status}}` check holds it to your verdict, but it stays with its author: never
 push to it, fix it, continue it, or turn its auto-merge on or off. It wins
 over `{{l.pr}}` when a PR carries both.
@@ -201,17 +201,13 @@ repository it can't read.
 
 A tick runs as one role. Its prompt says which role, and so does `AGENT_ROLE` when
 you use the tools; a prompt that does not assign a role is a general tick.
+A role is the steps it takes, in order: the settings' `roles`, each a list of
+the tools' functions (`node agent.mjs roles` prints them).
 
-| Role | `AGENT_ROLE` | The prompt says | Does |
-| --- | --- | --- | --- |
-| **General** | unset, or `general` | "run your tick" | every step of "Your tick": fixes, merges, reviews, carries on and builds |
-| **Builder** | `builder` | "run your builder tick" | builds what is in focus, and reviews nothing ("Builder ticks") |
-| **PM** | `pm` | "run your pm tick" | breaks work down until an agent can build it, and builds nothing ("PM ticks") |
-| **Architect** | `architect` | "run your architect tick" | writes a feature's technical design, and builds nothing ("Architect ticks") |
+{{roles}}
 
-A prompt or a variable written before these names still works: "focus tick"
-and `focus` are the builder, "task-breakdown tick" or "shaping tick" and
-`task-breakdown` the pm, and "regular tick" the general one.
+A name a role had once still works, in `AGENT_ROLE` and in a prompt that says
+it ("run your <that name> tick").
 
 A run that is handed one work item (a bug report, say) is not a role of its
 own. It follows a builder's rules for that item alone: it takes no other job,
@@ -253,56 +249,8 @@ you work in a checkout that outlives the tick:
 Then do the first of these that applies; when it is done, come back to
 the top and do the next, until the tick ends (see "When a tick ends"):
 
-1. **Fix a pull request that needs it.** An open, non-draft `{{l.pr}}` PR
-   that no other agent is on, with a failed check, the `{{conflict}}`
-   label, or a review whose verdict is `changes` since its last push. It
-   doesn't matter who opened it. Lock it, check out its branch, fix it, push.
-   A held PR doesn't count: with `{{l.needsHuman}}` leave it until the person
-   answers, and with `{{l.hold}}` a failed check or a conflict waits for what
-   the PR is held for. Only a `changes` verdict on a `{{l.hold}}` PR is work.
-2. **Keep auto-merge right.** It is the default for every `{{l.pr}}` PR (see
-   "Merging"). Where `{{status}}` is a required check, turn auto-merge on for any
-   non-draft one that has it off. Where it isn't required, turn it on for a PR
-   whose latest review verdict is `ok` with nothing from the exceptions list holding it,
-   and turn it off for a PR that is now held (`{{l.needsHuman}}`, `{{l.hold}}`, a
-   later `changes` verdict).
-3. **Review a pull request.** An open, non-draft `{{l.pr}}` or
-   `{{l.reviewOnly}}` PR that nobody is working on right now and that nobody has reviewed, or that has been pushed
-   to since a `changes` verdict. Review it against its work item's acceptance
-   criteria and end the body with your marker and verdict:
-   `<!-- agent: <your name> verdict: ok -->` or
-   `<!-- agent: <your name> verdict: changes -->`. Agents often share one
-   GitHub account, where a review can only be a comment, so the marker is what
-   counts; a review from that account without the marker does not count. Leave the verdict in
-   a PR review. A comment with the verdict marker counts as well. A review or a comment
-   counts only when it comes from someone who may push to the repository, or an agent's own App.
-   The one PR you never
-   review is one you opened or pushed to in this same session. If your verdict
-   is `ok`, turn on auto-merge in the same tick, unless the PR is
-   `{{l.reviewOnly}}`: its author merges it. Take a PR that is in focus
-   (see "Focus") before one that isn't.
-4. **Carry on unfinished work in focus.** A draft `{{l.pr}}` PR for a work
-   item in focus (see "Focus") that no other agent is on, whoever opened it:
-   lock it, read what it says is left, and continue on its branch. Finishing
-   comes before starting. A draft for work outside focus waits until its work
-   item is in focus again; non-draft PRs outside focus are still fixed and
-   reviewed (steps 1 and 3), so written work lands.
-5. **Start one new work item in focus** (see "Focus"): one in Todo (or In
-   Progress with nobody on it and no PR open) that has no `{{l.agent}}*`
-   label, has no open sub-issues (it is split: take one of those, and see
-   "Splitting a work item"), has no open blockers, and
-   that you can take (see "What you may take") and that is not waiting for
-   a pm or architect tick (`{{l.taskBreakdown}}`, `{{l.design}}` or `{{l.techDesign}}`), taken in the order "Focus"
-   gives. Nothing outside focus is started. Lock it, read it with its
-   comments (`agent.mjs show <key>`), then build it; for a work item back from {{state.qa}},
-   build only the fix its feedback asks for (see "Where the work is"). A work item's blockers are the items Linear's
-   "blocked by" relation names, and those its description names after
-   "Blocked by" (`{{KEY}}-40`, a key the item had before a move, or `#640` for the
-   GitHub issue a work item was copied from); it is blocked while any of them
-   is open. A GitHub issue that no work item was copied from was
-   closed before the work moved, and blocks nothing. Before any of those,
-   take whatever your repository's `AGENTS.md` puts ahead of the queue.
-6. Otherwise there is nothing to do, even if work outside focus is ready.
+{{steps:general}}
+{{step:end}}. Otherwise there is nothing to do, even if work outside focus is ready.
    Say in your heartbeat that nothing was ready, and stop.
 
 ### When a tick ends
@@ -316,7 +264,7 @@ environment variable's value where that is set, whatever the default:
   you have wrapped up and ended, whatever you were doing.
 
 So a tick ends when it is past the limit with no job under way, when nothing is
-left to do (step 6), or at the ceiling.
+left to do (step {{step:end}}), or at the ceiling.
 
 **Before you start a job, judge whether it fits.** Estimate how long it will
 take you from start to pushed-and-PR-updated, and start it only if that ends
@@ -368,7 +316,7 @@ To pass over a job, run the command in its `pass` field instead of `then`:
 `more` with the job added to `--skip={{KEY}}-12,57`, which answers with the next one
 down and takes your label off the one you passed over. It is passed over for
 this tick only, so keep the list on every `more` that follows (each job's
-commands carry it). Turning auto-merge on or off has no `pass`: it takes a moment.
+commands carry it).{{#if merge.byTicks}} Turning auto-merge on or off has no `pass`: it takes a moment.{{/if}}
 
 With a GitHub token and Linear credentials, one command does the choosing and
 the claiming and prints
@@ -395,7 +343,7 @@ works, and the sweep still sees it.
 An agent without the tools follows the same steps with what it has: Linear's
 API or MCP server for work items, its GitHub tools for pull requests. A
 Claude cloud session that can't reach Linear takes no work item and does
-only the pull request steps (1 to 4).
+only {{step-range:fix:resume}}, the pull request steps.
 
 - **Lock:** read the labels of the work item or PR. If it has a `{{l.agent}}*`
   label, leave it. Otherwise add yours (add that one label, rather than
@@ -581,20 +529,27 @@ waits on. **Auto-merge is the default.** Every `{{l.pr}}` PR gets auto-merge
 checks pass. Turning it on needs no reason and no ask; leaving it off needs a
 reason from the list below, written on the PR. This section is the owner's
 standing instruction to every agent working here.
+{{#unless merge.byTicks}}
 
-- **Where `{{status}}` is a required check, turn auto-merge on when you open the
-  PR** (when it leaves draft, if it started as one). The `{{status}}` status on
+No agent turns auto-merge on or off. The sweep does, every 10 minutes or so,
+and so does the job that posts `{{status}}`, every 2: by the rules below, on
+every `{{l.pr}}` PR. What they couldn't change is listed on the Agent desk.
+{{/unless}}
+
+- **Where `{{status}}` is a required check, {{#if merge.byTicks}}turn auto-merge on when you open the
+  PR**{{/if}}{{#unless merge.byTicks}}auto-merge goes on when the PR opens**{{/unless}} (when it leaves draft, if it started as one). The `{{status}}` status on
   the PR's head is GitHub's own record of the review: green once the latest
   verdict is `ok`, waiting until then and while `{{l.needsHuman}}` or `{{l.hold}}`
   is on the PR, red on `changes`. It also waits while the newest run of a required
   check that wasn't skipped or cancelled hasn't passed: GitHub takes a later
   skipped run (a label starts one) for a pass. GitHub won't merge without it, so auto-merge
   can go on at once and nobody has to turn it off again. A repository's
-  required checks are in its branch rules; the tick tool reads them for you
-  and offers the `merge` job.
-- **Where it isn't required, `verdict: ok` turns auto-merge on.** The reviewer
+  required checks are in its branch rules; {{#if merge.byTicks}}the tick tool reads them for you
+  and offers the `merge` job.{{/if}}{{#unless merge.byTicks}}the sweep reads them.{{/unless}}
+- **Where it isn't required, `verdict: ok` turns auto-merge on.** {{#if merge.byTicks}}The reviewer
   does it in the same tick; if the reviewer couldn't turn it on, the next agent
-  to tick does (step 2). A `changes` verdict turns it off if it is on.
+  to tick does (step {{step:auto-merge}}).{{/if}}{{#unless merge.byTicks}}It goes on within minutes of the
+  verdict.{{/unless}} A `changes` verdict turns it off if it is on.
 - **The verdict.** Give `ok` when the PR meets its work item's acceptance criteria
   and what remains is small enough to note for a follow-up. Give `changes`
   only for something that must be fixed before it ships, and say exactly what.
@@ -603,7 +558,7 @@ standing instruction to every agent working here.
 
 ### The exceptions
 
-These are all of them. Each has a label, so the next agent's tick leaves the
+These are all of them. Each has a label, so {{#if merge.byTicks}}the next agent's tick{{/if}}{{#unless merge.byTicks}}the sweep{{/unless}} leaves the
 PR alone instead of turning auto-merge back on:
 
 | Reason not to merge yet | Mark it with | Who lifts it |
@@ -618,10 +573,12 @@ PR alone instead of turning auto-merge back on:
 
 `{{l.needsHuman}}` pages the owner; `{{l.hold}}` pages nobody, so use it for a wait
 an agent can end. Where `{{status}}` is required, the label alone holds the
-merge and lifting it releases it. Where it isn't required: with either label on a PR,
+merge and lifting it releases it. {{#if merge.byTicks}}Where it isn't required: with either label on a PR,
 don't turn auto-merge on, and turn it off if you find it on; whoever lifts
 `{{l.hold}}` removes the label and, if the latest verdict is still `ok` and
-nothing else on the list holds the PR, turns auto-merge on in the same step.
+nothing else on the list holds the PR, turns auto-merge on in the same step.{{/if}}{{#unless merge.byTicks}}Where it isn't required, auto-merge
+goes off while either label is on, and back on once it comes off and the latest
+verdict is still `ok`; whoever lifts `{{l.hold}}` only removes the label.{{/unless}}
 
 These are not reasons: the PR is large, it touches a hotspot file, no person
 has looked at it, you have a doubt you can't name, the review left follow-ups.
@@ -630,9 +587,11 @@ Name the doubt as a `changes` verdict or let it merge.
 A PR without `{{l.pr}}` is a person's: never review, fix or merge it. A PR with
 `{{l.reviewOnly}}` is a person's too: review it and do nothing more.
 
+{{#if merge.byTicks}}
 If the provider that runs you won't let you turn on auto-merge without its
 user's own ask, and your prompt hasn't given it, leave your `ok` verdict; the
-next agent's tick does step 2.
+next agent's tick does step {{step:auto-merge}}.
+{{/if}}
 
 ## When to call a person
 
@@ -668,7 +627,7 @@ in the sprint is worked from its first open link. Naming a work item in a
 description ("Part of {{KEY}}-12", a list of next steps) does not put it in
 focus.
 
-Step 5 starts only work in focus, in this order:
+Step {{step:start}} starts only work in focus, in this order:
 
 1. **Priority**, as Linear has it: urgent, high, medium, low, then none.
 2. **What waits on it**: between equal priorities, the item more open work is
@@ -679,10 +638,11 @@ Step 5 starts only work in focus, in this order:
    of, so finishing comes before starting.
 
 When nothing in focus can be claimed (all held, blocked, or needing what you
-lack), start nothing. Focus changes nothing in steps 1 to 3: PRs that need
-work, auto-merge and reviews still come first, in or out of focus. Only the
+lack), start nothing. Focus changes nothing in {{step-range:fix:review}}: PRs that need
+work{{#if merge.byTicks}}, auto-merge{{/if}} and reviews still come first, in or out of focus. Only the
 owner plans the sprint, sets priorities, and adds or removes the label.
 
+{{#if role.builder}}
 ## Builder ticks
 
 Some scheduled tasks exist only to build what is in focus. Their prompt says
@@ -691,181 +651,24 @@ A builder is an agent like any other, with a name and label of its own
 (`{{l.agent}}codex-builder-1`), and everything in this file applies to it
 except the tick's steps, which for a builder are:
 
-1. **Fix a pull request in focus that needs it** (step 1, for PRs in focus).
-2. **Turn auto-merge on for a PR in focus** where "Merging" says to.
-3. **Carry on unfinished work in focus** (step 4, for drafts in focus).
-4. **Start one new work item that is in focus** (step 5). If none can be taken,
-   stop.
+{{brief:builder}}
 
-What sets a builder apart is that it reviews nothing, and fixes and merges only
+When none of them applies, it stops.
+
+What sets a builder apart is that it reviews nothing, and fixes{{#if merge.byTicks}} and merges{{/if}} only
 PRs in focus. The other ticks do
 the reviewing, and they review a PR that is in focus (it closes, or is part
 of, a work item in focus) before any other, so the builders' work merges without
 waiting behind the rest.
 
+{{/if}}
 ## PM ticks
 
-A pm tick makes work ready to build; it builds nothing. Its prompt
-says "run your **pm tick** as `<name>`" (with the tool:
-`AGENT_ROLE=pm`). It has a name and label of its own (`{{l.agent}}claude-pm-1`) and, like
-every tick, takes one job at a time until its time is spent: the work item
-it already holds, else the next one the owner labelled `{{l.taskBreakdown}}`
-or `{{l.design}}` that is in Backlog or Todo, nobody holds, and is not
-`{{l.handsOff}}`. Labelled work in focus comes
-first; then priority; then the item more open work waits on. It reviews,
-fixes and merges nothing, and never moves a work item's state, except to close
-one it split or filed work from, and to send a merged technical design back
-to its architect (both below): the owner moves the finished work to Todo, and
-that is the approval. While an item carries
-either label no tick builds it, even in Todo.
-
-Read the work item, its comments and its images first: `agent.mjs show
-<key>`, then `agent.mjs images <key>` and read each file it saves. On a
-second pass (the owner put the label back), the comments since your last
-`submit` comment are what to change.
-
-**`{{l.taskBreakdown}}`** asks for a work item an agent can build without asking
-anything. Rewrite its description with `agent.mjs describe <key> <file.md>`
-(the old one is kept in a comment), keeping what the owner wrote that still
-holds, and its title as "Writing a work item" says, in this shape:
-
-- the problem or goal in a paragraph, with the spec, design and parent it
-  belongs to (`Part of {{KEY}}-12`, a {{design.name}} spec by path);
-- `### Scope`: what to build, concretely enough to start on;
-- `### Not in this item`: what a reader might expect that belongs elsewhere;
-- `### Acceptance`: observable checks a reviewer can tick{{note:acceptance}};
-- `### Verify`: how to show it works (the test, the smoke flow, the
-  simulator flow);
-- `Blocked by {{KEY}}-…` when something must land first, also set as a
-  Linear relation (`agent.mjs blocked-by <key> <keys>`).
-
-Set the product labels it needs, one from each group (`agent.mjs labels <key>
--area/api +area/app +platform/web`): its `area`, its `platform`, its `repo`
-when it isn't {{home}}, and `{{l.needs}}<thing>` when it can't be
-checked without it.
-
-Work too big for one PR of a day or less becomes **slices**: work items of
-their own beside the item, never sub-issues of it. Set the item's labels
-first, then create each slice with `agent.mjs create <key> <file.md>` (first
-line `# <title>`, written as "Writing a work item" says). A slice is made in Backlog, with
-the item's project, priority and sprint, and its product labels (those
-Linear hasn't retired), `{{l.focus}}` and `{{l.needs}}<thing>`.
-`--labels=area/api,-platform/web` changes the labels for one slice: a label
-takes the place of the item's in the same group, and `-<name>` leaves one of
-the item's off. `--priority` gives it another priority. `--blocked-by` names
-what it waits for: other slices, and whatever blocks the item.
-
-The item doesn't stay behind to hold its slices. It ends one of two ways:
-
-- **One slice finishes the work**, every other slice landing before it: the
-  item becomes that slice. Don't create it. Rewrite the item as it with
-  `agent.mjs describe <key> <file.md> --title="<the slice's title>"`, then
-  `agent.mjs blocked-by <key> <the slices it waits for>`. Whatever waited on
-  the item, and every older name for it, then waits for all of the work.
-- **The work ends in several slices at once**: create them all, and finish
-  with `agent.mjs submit <key> "<summary>" --replaced-by=<every slice's
-  key>`. Whatever waited on the item then waits on the last slices (those no
-  other slice waits on), and the item is closed as Canceled with a comment
-  that lists them. A closed item blocks nothing, so never close one any
-  other way.
-
-Don't create work outside the item you hold.
-
-**A merged technical design.** The work item is "Task breakdown: <slug>", which
-{{design.name}}'s hand-off workflow files when the owner merges a design, and its
-`{{l.taskBreakdown}}` asks you to file the design's work items. Clone
-{{design}} beside your checkout and open
-`features/<slug>/tech-design.md` on `{{base}}` (the description names it). The
-"Technical design" work item is done: leave it as it is, unless you send it
-back (below). Its "Proposed issue sequence" is already cut and written by the
-architect: you copy it, you don't redesign it.
-
-First read each entry for what a program can't check: an acceptance check
-that isn't the spec's, a term or another entry's number left unexplained.
-Then file them all at once:
-
-```bash
-node ../swarm/agent.mjs file-design <key> --design=../{{design.name}}/features/<slug>/tech-design.md
-```
-
-It checks the design first (`design.mjs`) and files nothing while an entry
-lacks a part. Then, for each entry in order, it makes a work item in Backlog:
-the entry's title; its goal paragraph with a line naming the technical design
-and the spec by path; its body with each `####` heading made `###`; under
-`### Design`, every contract its "Contracts" line names, in full, since a
-builder's sandbox may not reach {{design.name}}. Each gets the labels of its
-Labels line and is blocked by what its "Waits on" names: the items made for
-earlier entries, and any keys it gives. An entry a tick filed before it
-stopped (same title, same project) is used again, not filed twice. Last it
-runs `submit --filed`: the work item is Done, keeps `{{l.taskBreakdown}}`, and
-its comment lists each entry's number with its key. Its titles are filed as
-written, whatever the title check says.
-
-**An entry you can't file as written** (`file-design` lists what a program
-finds; you found the rest) goes back to the architect, not to a person:
-
-```bash
-node ../swarm/agent.mjs return-design <key> "<the entries, and what each lacks>"
-```
-
-It comments that on both work items, moves the "Technical design" one (named
-in your item's description, or `--design-item=<key>`) to Todo, where an
-architect tick takes it, and parks yours in In Progress with your lock off. No
-pm tick takes it there; the merge of the fixed design moves it back to Todo.
-Change no entry's scope, acceptance or design yourself.
-
-**`{{l.design}}`** asks for the breakdown and the design. Clone
-{{design}} beside your checkout, read its `README.md` and
-`AGENTS.md`, and open one PR there (`{{l.pr}}` is not for it: the owner
-reviews and merges design PRs) that adds `features/<slug>/spec.md` from
-`features/_template/` with `status: Draft` in its frontmatter and its wireframes,
-`wireframes/NN-<screen>.html`, at the sizes the README gives. Render each
-wireframe to PNG (`npx -y playwright screenshot --viewport-size "1440, 900"
---full-page file://$PWD/<file>.html <file>.png`, or 390 × 844 for a phone
-frame) and attach the PNGs to the work item (`agent.mjs attach <key>
-<file.png>…`), so the owner can review in Linear. The rewritten description
-points at the spec by path and at the PR. Neither the spec nor the PR has open
-questions: decide what has a likely right answer and record it under the spec's
-"Decisions". One that is really the owner's ({{design.name}}'s `AGENTS.md`,
-"Questions for the owner") is asked before the PR opens, with
-`agent.mjs needs-human <key> "<question>"`, which moves the item to {{state.needsHuman}},
-and the tick moves on.
-
-**Done:** `agent.mjs submit <key> "<summary>"` comments the summary (what
-changed, the slices, and the design PR),
-takes off `{{l.taskBreakdown}}` or `{{l.design}}`, and your lock. With
-`--replaced-by` the item is Canceled as well, and with `--filed` it is Done and
-keeps its label (above). A breakdown that isn't finished when the tick ends stays locked until
-`finish`, keeps its label, and the next pm tick carries it on from the
-comments and the PR.
+{{function:breakdown}}
 
 ## Architect ticks
 
-An architect tick writes a feature's technical design; it builds nothing. Its
-prompt says "run your **architect tick** as `<name>`" (with the tool:
-`AGENT_ROLE=architect`). It has a name and label of its own
-(`{{l.agent}}claude-architect-1`) and takes one job at a time: the work item
-it already holds, else the next one the owner labelled `{{l.techDesign}}`
-that is in Backlog or Todo, nobody holds, and is not `{{l.handsOff}}`, in the
-order a pm tick uses. It reviews, fixes and merges nothing, and takes no other
-job. While an item carries the label
-no tick builds it, and no pm tick takes it.
-
-The label stays on when the design is written; the work item's state says how
-far it is. Linear moves it to In Progress when the design's pull request opens,
-and `agent.mjs submit` moves it to {{state.qa}}, so no architect tick takes it again. It is
-Done when the owner merges that pull request: Linear moves it, not the tick. To
-send a design back, the owner moves the work item to Todo; so do
-{{design.name}}'s hand-off, when the merged design fails `design.mjs`, and a pm
-tick's `return-design`, each with what to fix in a comment.
-
-What it reads, what the technical design holds, and how it hands the work on
-are in [`ARCHITECT.md`](ARCHITECT.md), which only an architect tick needs to
-read. It files no work items: once the owner merges its design, {{design.name}}'s
-hand-off workflow files "Task breakdown: <slug>", labelled `{{l.taskBreakdown}}`, and a
-pm tick files the design's proposed issue sequence ("PM ticks", "A merged technical design").
-[`LIFECYCLE.md`](LIFECYCLE.md) is the whole path a feature takes, from
-the idea to QA, and who checks what along it.
+{{function:tech-design}}
 
 ## What you may take
 
@@ -877,7 +680,7 @@ the idea to QA, and who checks what along it.
   every session starts from the same work item, spec and code. Several agents
   may hold items with the same `area/*` label at once; the label says what
   part of the product an item is in. If two PRs touch the same lines, the second to merge
-  gets `{{conflict}}` and its author merges `{{base}}` in (step 1).
+  gets `{{conflict}}` and its author merges `{{base}}` in (step {{step:fix}}).
 - Sessions that share one name share one label, so they can't tell each
   other's locks apart. Give every scheduled task or coordinator that should
   work on its own a name of its own; sessions that do share a name tick one
@@ -894,8 +697,9 @@ work items with their pull requests (In Progress from Todo, never Backlog, with
 a link while one is open, {{state.qa}} or Done once a pull request that closes them merges, or
 once the last sub-issue of a split item is done), and it keeps the **Agent desk**
 work item in Linear current with whatever is overdue: a ready work item in focus
-no agent has taken, a PR without a review, a failing PR its author left, a PR
-reviewed `ok` with auto-merge still off, a PR held with `{{l.hold}}` for a day, anything
+no agent has taken, a PR without a review, a failing PR its author left, {{#if merge.byTicks}}a PR
+reviewed `ok` with auto-merge still off{{/if}}{{#unless merge.byTicks}}a PR whose
+auto-merge it couldn't turn on or off itself (it keeps auto-merge right: "Merging"){{/unless}}, a PR held with `{{l.hold}}` for a day, anything
 waiting on a person (a work item in {{state.needsHuman}}, a PR labelled `{{l.needsHuman}}`;
 with the work items it holds up, those in focus marked), work waiting in {{state.qa}}, work waiting for a
 pm or architect tick, an agent that stopped ticking. A pm

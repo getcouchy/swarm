@@ -67,7 +67,11 @@ the metrics. Once it shows what the Agent desk's comments told you, set
 
 Create a GitHub App owned by your org, with no webhook. Repository permissions:
 Contents read, Issues write, Pull requests write, Commit statuses write, Checks
-read, Metadata read. A script of yours that writes an org project also needs
+read, Metadata read. Once the settings' `merge.keptBy` is `tools` (and no
+role runs the `auto-merge` function), the sweep and `reviewed.mjs` turn
+auto-merge on and off themselves, and GitHub lets only an account that may
+merge do that: give the App Contents write first. Until it has it, they list
+each PR they couldn't change on the Agent desk. A script of yours that writes an org project also needs
 the organization permission Projects write. Install it on the repository in
 `github.repository`, on every repository a job names as its `repository`, and
 on any private repository a job names as its `source`, and generate a private

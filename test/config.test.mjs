@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { DEFAULTS, LABEL_NAMES, configFile, loadConfig, resolveConfig, toolsRoot } from '../lib/config.mjs';
-import { DOCUMENTS, render, renderDocument, vars } from '../lib/render.mjs';
+import { DOCUMENTS, render, renderDocument, roleParts, vars } from '../lib/render.mjs';
 import { ROLES, roleOf } from '../lib/rules.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -127,6 +127,27 @@ test('config: the tools read another deployment\'s settings', () => {
   });
 });
 
+test('config: roles are the settings\', checked, and a file\'s replace the defaults whole', () => {
+  const cfg = resolveConfig();
+  assert.deepEqual(cfg.roles.builder, { functions: ['fix', 'auto-merge', 'resume', 'start'], scope: 'focus', heartbeat: true, aliases: ['focus'] });
+  assert.deepEqual(cfg.roles.architect, { functions: ['tech-design'], scope: 'all', heartbeat: true, aliases: [] }, 'what a role leaves out is filled in');
+  const given = { roles: { general: { functions: ['fix', 'review'] }, qa: { functions: ['review'], heartbeat: false, tick: { minutes: 10 } } } };
+  const own = resolveConfig(given);
+  assert.deepEqual(Object.keys(own.roles), ['general', 'qa']);
+  assert.deepEqual(own.roles.qa, { functions: ['review'], scope: 'all', heartbeat: false, aliases: [], tick: { minutes: 10 } });
+  assert.deepEqual(Object.keys(given.roles.qa), ['functions', 'heartbeat', 'tick'], 'the file\'s object is left as it was');
+  const bad = (roles, re) => assert.throws(() => resolveConfig({ roles }), re);
+  bad({ builder: { functions: ['start'] } }, /roles must have a `general` role/);
+  bad({ general: { functions: [] } }, /roles\.general\.functions must be a list/);
+  bad({ general: { functions: ['fix', 'fix'] } }, /roles\.general\.functions names fix twice/);
+  bad({ general: { functions: ['fix'], scope: 'sprint' } }, /roles\.general\.scope must be all or focus/);
+  bad({ general: { functions: ['fix'], heartbeat: 'no' } }, /roles\.general\.heartbeat must be true or false/);
+  bad({ general: { functions: ['fix'], focus: true } }, /roles\.general\.focus: no such setting/);
+  bad({ general: { functions: ['fix'], tick: { minutes: 50 } } }, /roles\.general\.tick: its ceiling must not be below its minutes/);
+  bad({ general: { functions: ['fix'], aliases: ['all'] }, builder: { functions: ['start'], aliases: ['all'] } }, /"all" names both general and builder/);
+  bad({ general: { functions: ['fix'] }, Builder: { functions: ['start'] } }, /roles\.Builder: a role's name is lower-case/);
+});
+
 test('roles: general, builder, pm and architect, under the names they had before too', () => {
   assert.deepEqual(ROLES, ['general', 'builder', 'pm', 'architect']);
   for (const [asked, role] of [[undefined, 'general'], ['', 'general'], ['all', 'general'], ['general', 'general'], ['focus', 'builder'], ['builder', 'builder'],
@@ -137,6 +158,14 @@ test('roles: general, builder, pm and architect, under the names they had before
   const run = spawnSync(process.execPath, ['agent.mjs', 'next', '--look'], { cwd: root, env: { PATH: process.env.PATH, AGENT_NAME: 'codex', AGENT_ROLE: 'architekt', AGENT_NO_SYNC: '1' }, encoding: 'utf8' });
   assert.equal(run.status, 2);
   assert.match(run.stderr, /AGENT_ROLE=architekt: no such role.*general, builder, pm, architect/);
+});
+
+test('agent.mjs roles prints the roles, with no name or token needed', () => {
+  const run = spawnSync(process.execPath, ['agent.mjs', 'roles'], { cwd: root, env: { PATH: process.env.PATH, SWARM_CONFIG: process.env.SWARM_CONFIG, AGENT_NO_SYNC: '1' }, encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  const out = JSON.parse(run.stdout);
+  assert.equal(out.default, 'general');
+  assert.deepEqual(out.roles.general.functions, ['fix', 'auto-merge', 'review', 'resume', 'start']);
 });
 
 test('render: values, blocks and notes', () => {
@@ -190,4 +219,61 @@ test('render: the documents in this repository are what its templates and settin
   for (const doc of DOCUMENTS) {
     assert.equal(readFileSync(join(root, doc), 'utf8'), renderDocument(doc, cfg), `${doc} is stale: run npm run docs`);
   }
+});
+
+test('render: the steps, their numbers and the Roles table come from the roles', () => {
+  const cfg = resolveConfig({ roles: {
+    general: { functions: ['fix', 'review', 'start'] },
+    builder: { functions: ['fix', 'start'], scope: 'focus', aliases: ['focus'] },
+    qa: { functions: ['review'] },
+  } });
+  const parts = roleParts(cfg, root, '\n## Builder ticks\n');
+  const out = (t) => render(t, vars(cfg), () => '', parts);
+  assert.equal(out('steps {{step:fix}} to {{step:start}}, then {{step:end}}'), 'steps 1 to 3, then 4', 'numbered where the general role puts them');
+  assert.throws(() => out('{{step:auto-merge}}'), /auto-merge is not one of the general tick's steps \(fix, review, start\)/);
+  const steps = out('{{steps:general}}');
+  assert.match(steps, /^1\. \*\*Fix a pull request that needs it\.\*\*/);
+  assert.match(steps, /\n2\. \*\*Review a pull request\.\*\*/);
+  assert.match(steps, /\n3\. \*\*Start one new work item in focus\*\*/);
+  assert.ok(!/\{\{/.test(steps), 'what a section says is filled in too');
+  assert.equal(out('{{brief:builder}}'), '1. **Fix a pull request that needs it** (step 1), for work in focus only.\n2. **Start one new work item in focus** (step 3).');
+  const table = out('{{roles}}').split('\n');
+  assert.equal(table[2], '| **General** | unset or `general` | "run your tick" or "run your general tick" | fixes pull requests that need it, reviews and starts new work items ("Your tick") |');
+  assert.equal(table[3], '| **Builder** | `builder` (once `focus`) | "run your builder tick" | fixes pull requests that need it and starts new work items, only for work in focus ("Builder ticks") |');
+  assert.equal(table[4], '| **QA** | `qa` | "run your qa tick" | reviews |', 'a role with no section of its own names none');
+  assert.equal(out('{{role-phrases}}'), '"run your tick" or "run your general tick" (a general tick), "run your builder tick" (PROTOCOL.md, "Builder ticks"; set `AGENT_ROLE=builder`; once `focus`) or "run your qa tick" (set `AGENT_ROLE=qa`)');
+  assert.equal(out('{{step-range:fix:start}}, {{step-range:fix:review}}, {{step-range:start:start}}'), 'steps 1 to 3, steps 1 and 2, step 3');
+  // A role the settings don't have lists no steps, and its section goes with it.
+  assert.equal(out('{{brief:architect}}'), '');
+  assert.equal(out('{{#if role.builder}}has a builder{{/if}}{{#if role.architect}}, and an architect{{/if}}'), 'has a builder');
+  assert.throws(() => render('{{roles}}', vars(cfg)), /needs the roles/);
+});
+
+test('render: who keeps auto-merge right follows the roles, and the steps renumber when it leaves them', () => {
+  const roles = structuredClone(DEFAULTS.roles);
+  for (const r of Object.values(roles)) r.functions = r.functions.filter((f) => f !== 'auto-merge');
+  const cfg = resolveConfig({ ...acme, roles, merge: { keptBy: 'tools' } });
+  const protocol = renderDocument('PROTOCOL.md', cfg, root);
+  const tick = renderDocument('TICK.md', cfg, root);
+  assert.ok(!/Keep auto-merge right|\{\{/.test(protocol), 'no tick step for it, and nothing left unfilled');
+  assert.match(protocol, /No agent turns auto-merge on or off\. The sweep does/);
+  assert.match(protocol, /\n4\. \*\*Start one new work item in focus\*\*/);
+  assert.match(protocol, /Step 4 starts only work in focus/);
+  assert.match(protocol, /Focus changes nothing in steps 1 and 2:/);
+  assert.match(tick, /leave auto-merge alone/);
+  const ticks = renderDocument('PROTOCOL.md', resolveConfig(acme), root);
+  assert.match(ticks, /\n2\. \*\*Keep auto-merge right\.\*\*/);
+  assert.ok(!/No agent turns auto-merge on or off/.test(ticks));
+});
+
+test('render: a deployment without a builder, or any role but general, still renders', () => {
+  const cfg = resolveConfig({ ...acme, roles: { general: { functions: ['fix', 'auto-merge', 'review', 'resume', 'start'] }, qa: { functions: ['review'] } } });
+  const protocol = renderDocument('PROTOCOL.md', cfg, root);
+  assert.ok(!/## Builder ticks/.test(protocol) && /\| \*\*QA\*\* \| `qa` \|/.test(protocol));
+});
+
+test('config: who keeps auto-merge right is a setting, and the roles must agree with it', () => {
+  assert.equal(resolveConfig().merge.keptBy, 'ticks');
+  assert.throws(() => resolveConfig({ merge: { keptBy: 'sweep' } }), /merge\.keptBy must be ticks or tools/);
+  for (const asked of ['regular', 'shaping']) assert.ok(roleOf(asked), `${asked}: a name a role had once`);
 });

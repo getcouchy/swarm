@@ -13,7 +13,9 @@ Change the template in `templates/` (or a note in `notes/`, or
 `swarm.config.json`), run `npm run docs`, and commit the template and the
 rendered file together; `npm test` fails while they differ. A name or number
 that is a setting is written `{{…}}` in a template, never spelt out
-(`lib/render.mjs` lists them, README.md, "Settings").
+(`lib/render.mjs` lists them, README.md, "Settings"), and so is a step's number:
+`{{step:review}}`, from where its function is in the general role. Each
+function's section is `templates/functions/<name>.md`.
 
 The `.mjs` scripts at the top are run by path from other repositories, the
 chart's CronJobs and old clones of this one (which hand off to origin/main's
