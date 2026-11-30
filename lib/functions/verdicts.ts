@@ -10,7 +10,7 @@ import { completion, inputs } from '../args.ts';
 import type { Completion } from '../args.ts';
 
 /** `--name=value` among a command's arguments, or undefined. */
-export const opt = (args, name) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
+export const opt = (args: string[], name: string) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 
 /** The text a done was given: the file `--body` names, or the words after the ref. */
 export const bodyText = (body: { file: string } | { text: string } | undefined, readFile: (p: string, e: 'utf8') => string = readFileSync) =>

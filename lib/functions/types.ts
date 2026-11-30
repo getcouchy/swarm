@@ -51,7 +51,7 @@ export const takeable = <T extends Offer>(c: Candidate<T>): c is Takeable<T> => 
 export interface Gate { state: 'success' | 'pending' | 'failure'; description: string }
 
 /** The sweep's limits, as sweep() takes them: `claim` in minutes, the rest in hours. */
-export interface Limits { claim: number; ready: number; review: number; fix: number; hold: number; heartbeat: number; [more: string]: number }
+export interface Limits { claim: number; ready: number; review: number; uiReview: number; fix: number; hold: number; heartbeat: number; [more: string]: number }
 
 /** A line of the sweep's Agent desk. `key` tells one line from another across runs (`review:57`). */
 export interface DeskLine {

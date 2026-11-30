@@ -4,7 +4,6 @@
 
 import { requestFunction } from './requests.ts';
 
-/** @type {import('./index.ts').SwarmFunction} */
 export default requestFunction({
   name: 'tech-design',
   summary: "writes a feature's technical design",

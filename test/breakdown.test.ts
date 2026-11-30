@@ -49,7 +49,7 @@ const item = (labels = ['swarm/task-breakdown', 'swarm/agent/claude-task-breakdo
   labels: labels.map((name) => ({ name })), parent: null, body: 'Old text.\n\n![Board](https://uploads.linear.app/w/b.png)', ...extra,
 });
 const me = 'claude-task-breakdown-1';
-const run = (cmd, args, client, more = {}) => breakdownCommand(cmd, args, { client, me, readFile: (f) => client.files[f], ...more });
+const run = (cmd, args, client, more = {}): Promise<Untyped> => breakdownCommand(cmd, args, { client, me, readFile: (f) => client.files[f], ...more });
 
 test('show: the work item as Markdown, with its comments, children, blockers and attachments', async () => {
   const c = fakeClient(item(), { comments: [{ created_at: 't', body: 'Make it **smaller**.' }], attachments: [{ id: 'a1', name: 'board.png' }] });

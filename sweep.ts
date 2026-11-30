@@ -35,6 +35,7 @@ import {
   linkedTo, needsQA, openParents, partOfIssues, providers, refText, uiVerdict, uiVerdictLabels, whyNotClaimable, lastVerdict,
 } from './lib/rules.ts';
 import type { Untyped } from './lib/untyped.ts';
+import type { Ref } from './lib/refs.ts';
 import { isEntry } from './lib/entry.ts';
 
 // The labels the swarm puts on pull requests. GitHub refuses a label
@@ -159,7 +160,7 @@ export async function sweep(gh, { now = Date.now(), limits, functions = function
   if (gh.findIssue) fixed.push(...await moveHandedOff(gh, issues));
   const linked = linkedPulls(pulls);
   const gated = await b.gated();
-  const released = new Set(); // freed in this run: their wait starts now
+  const released = new Set<Ref>(); // freed in this run: their wait starts now
 
   // Every PR an agent has touched keeps `swarm/pr`, so it stays the swarm's once the lock is off.
   // A review-only PR stays its author's, whoever is on it.

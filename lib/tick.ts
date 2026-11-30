@@ -17,11 +17,17 @@ import { focusOf, byRank, isSweeps, rankCandidates } from './work.ts';
 import { cameBack } from './verified.ts';
 import { AGENT_PREFIX, BASE_BRANCH, DESK, handsOff, heartbeatId, heartbeatMarker, isReady, labelNames, linkedPulls, openParents, providers, whyNotClaimable } from './rules.ts';
 
+import type { Client } from './client.ts';
+import type { Checkout, LikelyWork } from './preflight.ts';
+import type { Key, RepoName } from './refs.ts';
+import type { Priority, WorkItem } from './trackers/types.ts';
+import type { Ranked } from './work.ts';
+
 export { claim, release, releaseAll } from './locks.ts';
 export { finishedParts, focusOf, rankCandidates, returnedFrom, startOrder } from './work.ts';
 
 /** Record that this agent ran, as one comment per agent on the Agent desk issue. */
-export async function heartbeat(gh, id, now = new Date()) {
+export async function heartbeat(gh: Pick<Client, 'openIssues' | 'comments' | 'editComment' | 'comment'>, id: string, now = new Date()): Promise<void> {
   const [desk] = await gh.openIssues([DESK]);
   if (!desk) return; // the sweep creates it on its first run
   const body = `\`${id}\` last ticked ${now.toISOString()}\n\n${heartbeatMarker(id)}`;
@@ -37,7 +43,7 @@ export async function heartbeat(gh, id, now = new Date()) {
  * finished. `left` (whole minutes to the ceiling) is for the agent to judge
  * the next job against: it starts one only if it will be done by then.
  */
-export function mayContinue({ startedAt, now = Date.now(), minutes = 20, ceiling = 45 }) {
+export function mayContinue({ startedAt, now = Date.now(), minutes = 20, ceiling = 45 }: { startedAt: string; now?: number; minutes?: number; ceiling?: number }): { ok: boolean; left?: number; why?: string } {
   const started = Date.parse(startedAt);
   if (Number.isNaN(started)) return { ok: false, why: 'no start time: pass --started with the time this tick began' };
   const spent = (now - started) / 60_000;
@@ -62,13 +68,13 @@ export function mayContinue({ startedAt, now = Date.now(), minutes = 20, ceiling
  * that nobody is on right now, since every session starts from the same
  * issue, PR and code whatever its name.
  */
-export const next = (client, opts) => nextIn(client, opts);
+export const next = (client: Client, opts: Parameters<typeof nextIn>[1]) => nextIn(client, opts);
 
 /**
  * `next` over several repositories: the job that comes first in the role's
  * order, wherever it is, with its `repo` (engine.ts, nextAcross).
  */
-export const nextAcross = (clients, opts) => across(clients, opts);
+export const nextAcross = (clients: Client[], opts: Parameters<typeof across>[1]) => across(clients, opts);
 
 /**
  * Every item `me` could start now, or has just claimed, across the
@@ -77,28 +83,32 @@ export const nextAcross = (clients, opts) => across(clients, opts);
  * them, for the record of what a run chose from. A repository this token can't
  * read is left out.
  */
-export async function queueOf(clients, { me, can = new Set() }) {
-  const ranked = [];
-  for (const gh of clients.map(snapshot)) {
+/** An item `queueOf` lists, in the order to start them. */
+export interface Queued { key: Key; repo: RepoName; priority: Priority; unblocks: number }
+
+export async function queueOf(clients: Client[], { me, can = new Set() }: { me: string; can?: ReadonlySet<string> }): Promise<Queued[]> {
+  const ranked: (Ranked & { repo: RepoName; back: boolean })[] = [];
+  for (const gh of clients.map((c) => snapshot(c))) {
     try {
       const issues = await gh.openIssues();
       const open = issues.filter((i) => !handsOff(i));
       const focused = await focusOf(gh, open);
       const ctx = { can, linked: linkedPulls(await gh.openPulls()), parents: openParents(issues) };
       // My own lock is no reason it couldn't be taken: it is on what this command claimed.
-      const mineOff = (i) => ({ ...i, labels: i.labels.filter((l) => labelNames({ labels: [l] })[0] !== AGENT_PREFIX + me) });
+      const mineOff = (i: WorkItem) => ({ ...i, labels: i.labels.filter((l) => labelNames({ labels: [l] })[0] !== AGENT_PREFIX + me) });
       const back = await cameBack(gh);
-      const candidates = [];
+      const candidates: WorkItem[] = [];
       for (const issue of open.filter((i) => isReady(i) && (focused.of(i) || back(i)) && !whyNotClaimable(mineOff(i), ctx))) {
         if ((await gh.blockers(issue)).length || (!providers(issue).includes(me) && await isSweeps(gh, issue))) continue;
         candidates.push(issue);
       }
       ranked.push(...(await rankCandidates(gh, candidates, open)).map((r) => ({ ...r, repo: gh.repo, back: back(r.issue) })));
     } catch (e) {
-      if (e.status !== 403 && e.status !== 404) throw e;
+      const status = (e as { status?: number }).status;
+      if (status !== 403 && status !== 404) throw e;
     }
   }
-  return ranked.sort((a, b) => b.back - a.back || byRank(a, b)).map(({ issue, repo, unblocks }) => ({ key: issue.number, repo, priority: issue.priority ?? 'none', unblocks }));
+  return ranked.sort((a, b) => Number(b.back) - Number(a.back) || byRank(a, b)).map(({ issue, repo, unblocks }) => ({ key: issue.number, repo, priority: issue.priority ?? 'none', unblocks }));
 }
 
 /**
@@ -108,9 +118,13 @@ export async function queueOf(clients, { me, can = new Set() }) {
  * agent has dealt with it and started again from a clean main.
  * clients: one per repository, the home repository first.
  */
-export async function firstJob(clients, checkout, opts) {
+export async function firstJob(
+  clients: Client[],
+  checkout: Checkout | null | undefined,
+  opts: Parameters<typeof across>[1],
+): Promise<Awaited<ReturnType<typeof across>> | (Extract<Checkout, { state: 'left' }> & LikelyWork & { job: 'checkout'; then: string })> {
   if (checkout?.state !== 'left') return nextAcross(clients, opts);
-  const gh = snapshot(clients[0]);
+  const gh = snapshot(clients[0]!); // the home repository: there is always one
   const [pulls, issues] = await Promise.all([gh.openPulls(), gh.openIssues()]);
   return {
     job: 'checkout',

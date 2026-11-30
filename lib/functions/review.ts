@@ -7,7 +7,7 @@ import { REVIEW, agentOf, fixReasons, freeFor, hoursSince, isReviewOnly, isSwarm
 import { age, board, passedOver } from '../work.ts';
 import { verdictCompletion } from './verdicts.ts';
 import type { ReviewOffer } from './jobs.ts';
-import type { SwarmFunction } from './types.ts';
+import type { SwarmFunction, Takeable } from './types.ts';
 
 export default {
   name: 'review',
@@ -25,8 +25,8 @@ export default {
   async candidates(view, ctx) {
     const b = board(view);
     const passed = passedOver(view, ctx.skip);
-    const inFocus = [];
-    const rest = [];
+    const inFocus: Takeable<ReviewOffer>[] = [];
+    const rest: Takeable<ReviewOffer>[] = [];
     for (const { pr, reviews, pushedAt } of await b.seen(ctx)) {
       if (pr.draft || ctx.wrote.has(pr.number) || passed(pr) || !freeFor(pr, ctx.me)) continue;
       if (!needsReview(pr, reviews, pushedAt)) continue;

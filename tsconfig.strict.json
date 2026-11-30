@@ -9,6 +9,7 @@
     "lib/config.ts", "lib/rules.ts", "lib/titles.ts", "lib/metrics.ts", "lib/snapshot.ts", "lib/timing.ts",
     "lib/design.ts", "lib/automerge.ts", "lib/preflight.ts",
     "lib/workitems.ts", "lib/linear.ts", "lib/github.ts", "lib/hosts/github/types.ts", "lib/events.ts",
-    "lib/locks.ts", "lib/work.ts", "lib/verified.ts"
+    "lib/locks.ts", "lib/work.ts", "lib/verified.ts",
+    "lib/functions/*.ts", "lib/engine.ts", "lib/tick.ts", "lib/render.ts", "lib/breakdown.ts"
   ]
 }

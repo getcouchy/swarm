@@ -28,8 +28,9 @@ export default {
       if (!pr.draft || isReviewOnly(pr) || !freeFor(pr, ctx.me)) continue;
       const focus = await b.pullFocus(pr);
       if (focus == null) continue;
-      const ref = closingIssues(pr.body)[0] ?? partOfIssues(pr.body)[0] ?? null;
-      if (passed(pr) || (ref !== null && passed(byRef.get(ref) ?? { number: ref }))) continue;
+      // In focus, so its body names the item that put it there: ref is that item, or one before it.
+      const ref = (closingIssues(pr.body)[0] ?? partOfIssues(pr.body)[0])!;
+      if (passed(pr) || passed(byRef.get(ref) ?? { number: ref })) continue;
       const item = byRef.get(ref);
       out.push({
         ref: pr.number, why: null, focus, lock: pr.number,
