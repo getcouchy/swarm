@@ -86,8 +86,12 @@ import { isEntry } from './lib/entry.ts';
 export const entryOf = (self: URL, { cwd = process.cwd(), env = process.env }: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) =>
   env.SWARM_ENTRY || relative(cwd, fileURLToPath(self));
 
-/** agent.ts when the shim ran this, else null. */
-export const viaOf = (self: URL) => (fileURLToPath(self).endsWith('.mjs') ? basename(fileURLToPath(self)) : null);
+/**
+ * The shim the agent ran (agent.mjs), else null: read off how it ran this
+ * script (entryOf()), so a copy run from origin/main still says what the agent
+ * typed in its own clone.
+ */
+export const viaOf = (entry: string) => (entry.endsWith('.mjs') ? basename(entry) : null);
 
 /** The command line: what the .mjs shim and a direct run call. `self` is the file the caller ran. */
 export async function main(argv: string[], { self }: { self: URL } = { self: new URL(import.meta.url) }) {
@@ -123,7 +127,7 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
   // from origin/main is handed the original's path.
   const entry = entryOf(self);
   // The shim a command came through, for its event line, until the shims go: what shows they've no callers left.
-  const via = viaOf(self);
+  const via = viaOf(entry);
   // A copy run from origin/main for an old clone: it brings that clone forward, so the handing off stops.
   if (process.env.AGENT_TOOLS_FROM_MAIN && process.env.SWARM_ENTRY) console.error(mendClone(resolve(process.env.SWARM_ENTRY)));
   // Every command runs origin/main's tools, whatever branch this checkout is on:
