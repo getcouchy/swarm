@@ -66,7 +66,7 @@ export function sync(git: Git, { main = BASE_BRANCH, remote = 'origin' }: { main
 /**
  * What a checkout that was left alone most likely holds, so the agent finishes
  * it instead of pulling over it: the open PR for its branch, else a work item
- * this agent holds that has no PR yet. pulls, issues: as from workitems.ts's tracker().
+ * this agent holds that has no PR yet. pulls, issues: as from joinClient() (client.ts).
  */
 export function likelyWork(
   { branch, dirty }: { branch: string; dirty: string[] },

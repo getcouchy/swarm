@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import {
   appJwt, botEmail, credentialAnswer, envExports, exportBlock, identityFromEnv, installationToken, loadIdentity,
   manifest, saveIdentity, tokenCache,
-} from '../bots.ts';
+} from '../lib/hosts/github/apps.ts';
 import type { Untyped } from './untyped.ts';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });

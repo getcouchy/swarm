@@ -1,6 +1,6 @@
 // A work item and the interface a tracker's adapter implements
 // (docs/specs/2026-11-30-typescript.md, "Work items and the provider"). Linear
-// is the one adapter, lib/linear.ts until step 6 moves it under trackers/.
+// is the one adapter, in trackers/linear/.
 
 import type { Key, RepoName } from '../refs.ts';
 /**

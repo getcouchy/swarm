@@ -37,7 +37,7 @@
 // function's own commands (lib/functions/): file-design and return-design are
 // breakdown's, and return-design hands a design back to tech-design.
 //
-// Work items are in the tracker (workitems.ts) and pull requests on GitHub (github.ts).
+// Work items are in the tracker (lib/trackers/) and pull requests on the code host (lib/hosts/).
 // A tick covers every repository in AGENT_REPOS (default: GITHUB_REPOSITORY and
 // the others the settings list), and each job names its `repo`. For a PR in another
 // repository than the first, write it with the repository:
@@ -58,7 +58,7 @@
 // ceiling, in minutes (PROTOCOL.md, "When a tick ends"; the role's `tick`,
 // else the settings' `tick`, when unset: 20 and 45 by default).
 // Needs GITHUB_TOKEN and GITHUB_REPOSITORY (else the settings' first repository), and
-// the work item tracker's credentials (Linear's: linear.ts).
+// the work item tracker's credentials (Linear's: lib/trackers/linear/).
 // TICK_EVENTS_FILE, when set, gets one JSON line per command that ran: the
 // job, the queue it came from, the locks taken and released, the handoff, the
 // GitHub requests left (commands.ts).
@@ -67,8 +67,9 @@ import { spawnSync } from 'node:child_process';
 import { relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { run, UsageError, writeEvent } from './lib/commands.ts';
-import { reposFromEnv } from './lib/github.ts';
-import { providerFromEnv, tracker } from './lib/workitems.ts';
+import { reposFromEnv } from './lib/hosts/index.ts';
+import { providerFromEnv } from './lib/trackers/index.ts';
+import { joinClient } from './lib/client.ts';
 import { syncHere, toolsCommit, toolsFromMain } from './lib/preflight.ts';
 import { config } from './lib/config.ts';
 import { isValidProvider } from './lib/rules.ts';
@@ -135,7 +136,7 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
     }
   }
 
-  const clients = await Promise.all(reposFromEnv().map(async (gh) => tracker(gh, await providerFromEnv(gh.repo))));
+  const clients = await Promise.all((await reposFromEnv()).map(async (gh) => joinClient(gh, await providerFromEnv(gh.repo))));
 
   let checkout = null;
   if (cmd === 'next' && !process.env.AGENT_NO_SYNC) {

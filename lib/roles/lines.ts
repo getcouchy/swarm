@@ -3,7 +3,7 @@
 // commands (commands.ts) build their lines here, so both write the same lines.
 // Moved from commands.ts and tick.ts as they were.
 
-import { isKey } from '../workitems.ts';
+import { isKey } from '../trackers/index.ts';
 import { AGENT_PREFIX, closingIssues, handsOff, isReady, labelNames, linkedPulls, openParents, partOfIssues, providers, whyNotClaimable } from '../rules.ts';
 import { FUNCTIONS } from '../functions/index.ts';
 import { snapshot } from '../snapshot.ts';

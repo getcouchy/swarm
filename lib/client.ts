@@ -1,13 +1,20 @@
 // The client every function reads (docs/specs/2026-11-30-typescript.md, "The client
 // every function reads"): one repository's code host and tracker joined behind one
-// ref type, by tracker() in workitems.ts (joinClient() once step 6 moves it). It comes
+// ref type, by joinClient() below. It comes
 // in two parts: what a function may read, and what the commands, the sweep and the
 // functions' writing methods may also do. A snapshot of it (snapshot.ts) is a View.
 
 import type { CheckRun, CodeHost, Commit, CommitStatus, HostComment, HostEvent, HostIssue, MergeMethod, PullRequest, Review } from './hosts/types.ts';
 import type { Key, Ref, RepoName } from './refs.ts';
-import type { WorkItems } from './workitems.ts';
+import type { WorkItems } from './trackers/index.ts';
 import type { Comment, LabelEvent, Stage, WorkItem } from './trackers/types.ts';
+
+import { isKey } from './refs.ts';
+import { moved, workItems } from './trackers/index.ts';
+import type { MovedMap } from './trackers/index.ts';
+import type { WorkItemProvider } from './trackers/types.ts';
+
+type AnyRef = number | string;
 
 /** An item the rules read: a work item, or the host's issue or pull request. */
 export type Issue = WorkItem | HostIssue;
@@ -63,8 +70,8 @@ export interface Client extends ClientReads {
   setStage(key: Key, stage: Stage): Promise<Stage>;
   createReview(n: number, body: string): Promise<unknown>;
   setStatus(sha: string, status: CommitStatus): Promise<unknown>;
-  enableAutoMerge(pr: PullRequest, method?: MergeMethod): Promise<unknown>;   // by number from step 6, when the adapter keeps ids
-  disableAutoMerge(pr: PullRequest): Promise<unknown>;
+  enableAutoMerge(n: number, method?: MergeMethod): Promise<unknown>;   // by number: the adapter finds its own id
+  disableAutoMerge(n: number): Promise<unknown>;
   rateLimitRemaining(): number | null;
   workItemsRateLimitRemaining?(): number | null;
   workItemsComplexityRemaining?(): number | null;
@@ -75,3 +82,52 @@ export type View = Client & { readonly client: Client; fresh(): View };
 
 /** The same snapshot, typed to read only: what candidates(), offer() and overdue() get. No fresh(): only a role reads again, after a lost claim. */
 export type ReadView = ClientReads;
+
+/** The client joinClient() makes: a Client, and the host's own label and issue methods besides (the sweep's). */
+export type JoinedClient = ReturnType<typeof joinClient>;
+
+/** One repository's client: its code host and its tracker, behind one ref type. A key reaches the tracker; a number, the host. */
+export function joinClient(gh: CodeHost, provider: WorkItemProvider, { map = moved() }: { map?: MovedMap } = {}) {
+  const items = workItems(provider, { map });
+  // A key is the tracker's; a number is the host's. Each method below asks the one its ref names.
+  return {
+    ...gh,
+    items,
+    openIssues: items.openIssues,
+    subIssues: items.subIssues,
+    blockers: items.blockers,
+    blocking: items.blocking,
+    inQA: items.inQA,
+    labelledItems: items.labelledItems,
+    createIssue: items.createIssue,
+    relate: items.relate,
+    attachments: items.attachments,
+    attach: items.attach,
+    download: items.download,
+    attachmentUrl: items.attachmentUrl,
+    setStage: items.setStage,
+    addLink: items.addLink,
+    links: items.links,
+    findIssue: items.find,
+    seen: items.seen,
+    // A key reaches a work item (or null); a number, the host's issue or PR.
+    issue: ((ref: AnyRef) => (isKey(ref) ? items.issue(ref) : gh.issue(ref as number))) as {
+      (ref: string): Promise<WorkItem | null>;
+      (ref: number): Promise<HostIssue>;
+      (ref: AnyRef): Promise<WorkItem | HostIssue | null>;
+    },
+    addLabel: (ref: AnyRef, name: string) => (isKey(ref) ? items.addLabel(ref, name) : gh.addLabel(ref as number, name)),
+    removeLabel: (ref: AnyRef, name: string) => (isKey(ref) ? items.removeLabel(ref, name) : gh.removeLabel(ref as number, name)),
+    comments: (ref: AnyRef) => (isKey(ref) ? items.comments(ref) : gh.comments(ref as number)),
+    comment: (ref: AnyRef, body: string) => (isKey(ref) ? items.comment(ref, body) : gh.comment(ref as number, body)),
+    editComment: (id: string | number, body: string) => (items.ownsComment(id as string) ? items.editComment(id as string, body) : gh.editComment(id as number, body)),
+    events: (ref: AnyRef) => (isKey(ref) ? items.events(ref) : gh.events(ref as number)),
+    editIssue: (ref: AnyRef, patch: { title?: string; body?: string }) => (isKey(ref) ? items.editIssue(ref, patch) : gh.editIssue(ref as number, patch)),
+    // GitHub's issues are not the swarm's; only its pull requests' labels are.
+    labelled: async (label: string) => (await gh.labelled(label)).filter((i) => i.pull_request),
+    workItemsRateLimitRemaining: items.rateLimitRemaining,
+    workItemsComplexityRemaining: items.complexityRemaining,
+  };
+}
+// The join is the client every function reads: this stops compiling when the two drift apart.
+joinClient satisfies (...args: Parameters<typeof joinClient>) => Client;

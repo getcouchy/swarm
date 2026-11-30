@@ -17,8 +17,10 @@ The scripts at the top are the ones run by path: `agent.mjs` and `sweep.mjs`
 run the protocol, `reviewed.mjs` writes the `reviewed` status, `page.mjs`
 pages a person, and `bots.mjs` gives each agent a GitHub identity of its own.
 What they share is in `lib/`: the settings (`config.ts`), the protocol's rules
-and tick (`rules.ts`, `tick.ts`), the work items in Linear (`linear.ts`, behind `workitems.ts`)
-and the pull requests on GitHub (`github.ts`). Tests are in `test/`:
+(`rules.ts`), the roles and the tick every role runs (`roles/`), what each kind of
+work does (`functions/`), the work items in a tracker (`trackers/`: Linear's in
+`trackers/linear/`), the pull requests on a code host (`hosts/`: GitHub's in
+`hosts/github/`), and the client that joins the two (`client.ts`). Tests are in `test/`:
 `npm test` (`node --test`, no dependencies).
 
 The tools are TypeScript, which Node 22.18 and later runs as it is: there is
@@ -54,8 +56,11 @@ work is"). `DRY_RUN=true` logs writes without making
 them. Linear allows an OAuth app 5,000 requests an hour; the tools wait out
 the limit rather than fail.
 
-`WORK_ITEMS` picks the tracker (else the settings' `tracker`). Another tracker is a
-provider that implements the interface in `lib/workitems.ts`, registered there.
+`WORK_ITEMS` picks the tracker (else the settings' `tracker`), and `CODE_HOST` the code
+host (else the settings' `host`). Another tracker is a provider that implements the
+interface in `lib/trackers/types.ts`, registered in `lib/trackers/index.ts`; another code
+host implements `lib/hosts/types.ts`, registered in `lib/hosts/index.ts`, and passes the
+contract in `test/hosts.test.ts`.
 
 `moved.json` (the settings' `moved`) maps what items were called before the move to Linear (an old
 Plane key, `COUCHYUX-12`, or `owner/name#n` for the GitHub issue one was
@@ -122,6 +127,7 @@ two can't disagree.
 | `tick` | a tick's limit and ceiling, in minutes |
 | `sweep` | when the sweep frees a lock and reports what is overdue |
 | `bots` | the prefix of each agent's GitHub App, its org, and the first word of its sandbox's variables |
+| `host` | where the pull requests are: `github`, the one code host there is |
 | `tracker`, `linear` | where the work items are; for Linear, each repository's team, the state names and the label groups |
 | `moved`, `notes` | a file of what moved work items used to be called, and a directory of this deployment's own paragraphs for the documents |
 | `roles` | the roles a tick runs as (`AGENT_ROLE`), each the functions in `lib/functions/` it runs, in order, with its `scope` (`all` or `focus`), whether it leaves a `heartbeat`, its own `tick` times, and the `aliases` it had before; `general` is the role when none is named, and `node agent.mjs roles` prints them |

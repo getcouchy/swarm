@@ -18,7 +18,7 @@
 // ends by pushing each one's status as a Prometheus metric (docs/metrics.md)
 // when SWARM_PUSHGATEWAY_URL is set.
 
-import { fromEnv } from './lib/github.ts';
+import { hostFromEnv } from './lib/hosts/index.ts';
 import { pushRun } from './lib/metrics.ts';
 import { REVIEWED, checkToWaitFor, isReviewable, isSwarmPull, reviewedStatus } from './lib/rules.ts';
 import { autoMergeWanted, keepAutoMerge, toolsKeepAutoMerge } from './lib/automerge.ts';
@@ -121,7 +121,7 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
     console.error((e as Error).message);
     process.exit(2);
   }
-  const gh = fromEnv();
+  const gh = await hostFromEnv();
   const number = Number(argv[0] || process.env.PR_NUMBER);
   const pulls = number ? [await gh.pull(number)] : await gh.openPulls();
   const { posted, failed } = await reportAll(gh, pulls);

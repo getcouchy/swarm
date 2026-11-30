@@ -1,4 +1,4 @@
-// The work item provider for Linear (workitems.ts has the interface). A
+// The work item provider for Linear (trackers/types.ts has the interface). A
 // team's issues are the work; a repository's are the team's issues it owns:
 // those of the first repository listed for the team, unless a label in the
 // `repo` group names another.
@@ -24,12 +24,12 @@
 import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { config } from './config.ts';
-import { AGENT_PREFIX, BLOCKED, DESIGN, DESK, FOCUS, TASK_BREAKDOWN, HANDS_OFF, HOLD, NEEDS_HUMAN, NEEDS_PREFIX, NS, QA, TECH_DESIGN } from './rules.ts';
-import { LabelGroupTaken, aliasesFor, closedStage, isKey, moved, parsePairs } from './workitems.ts';
-import type { Key } from './refs.ts';
-import type { Stage, WorkItem, WorkItemProvider } from './trackers/types.ts';
-import type { MovedMap } from './workitems.ts';
+import { config } from '../../config.ts';
+import { AGENT_PREFIX, BLOCKED, DESIGN, DESK, FOCUS, TASK_BREAKDOWN, HANDS_OFF, HOLD, NEEDS_HUMAN, NEEDS_PREFIX, NS, QA, TECH_DESIGN } from '../../rules.ts';
+import { LabelGroupTaken, aliasesFor, closedStage, isKey, moved, parsePairs } from '../index.ts';
+import type { Key } from '../../refs.ts';
+import type { Stage, WorkItem, WorkItemProvider } from '../types.ts';
+import type { MovedMap } from '../index.ts';
 
 export const API = 'https://api.linear.app/graphql';
 export const TOKEN_URL = 'https://api.linear.app/oauth/token';

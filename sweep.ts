@@ -16,13 +16,14 @@
 //
 // Needs GITHUB_TOKEN (pull requests and checks read, issues write for PR
 // labels) and GITHUB_REPOSITORY, and the work item tracker's credentials
-// (linear.ts). DRY_RUN=true logs what it would change.
+// (trackers/linear/). DRY_RUN=true logs what it would change.
 // DESK_COMMENTS=false leaves the comments out.
 
-import { fromEnv } from './lib/github.ts';
+import { hostFromEnv } from './lib/hosts/index.ts';
 import { config } from './lib/config.ts';
 import { pushRun } from './lib/metrics.ts';
-import { providerFromEnv, tracker } from './lib/workitems.ts';
+import { providerFromEnv } from './lib/trackers/index.ts';
+import { joinClient } from './lib/client.ts';
 import { expectsLock, rolesFrom } from './lib/roles/index.ts';
 import { snapshot } from './lib/snapshot.ts';
 import { age, board, finishedParts, lastLabeled } from './lib/work.ts';
@@ -35,7 +36,7 @@ import {
 } from './lib/rules.ts';
 import type { LabelLike } from './lib/rules.ts';
 import type { Key, Ref } from './lib/refs.ts';
-import type { Tracker } from './lib/workitems.ts';
+import type { JoinedClient } from './lib/client.ts';
 import type { Comment, WorkItem } from './lib/trackers/types.ts';
 import type { PullRequest } from './lib/hosts/types.ts';
 import type { DeskLine, Limits, SwarmFunction } from './lib/functions/types.ts';
@@ -49,7 +50,7 @@ export interface Overdue extends Pick<DeskLine, 'section' | 'key' | 'line'> { ki
  * What the sweep runs over: a tracker's join, or a code host's alone, whose desk is an issue there and
  * which has no work items to find (`findIssue`, the sign of a tracker, then missing).
  */
-export type SweepGh = Omit<Tracker, 'findIssue'> & Partial<Pick<Tracker, 'findIssue'>>;
+export type SweepGh = Omit<JoinedClient, 'findIssue'> & Partial<Pick<JoinedClient, 'findIssue'>>;
 /** A lock still on after this run. */
 export interface Lock { number: Ref; agent: string; type: 'issue' | 'pull'; since: string | null }
 /** What carries swarm/needs-human (a work item: the Needs Human state) and swarm/hold this run. */
@@ -87,7 +88,7 @@ export const LABELS: [string, string, string][] = [
  * straggler an agent added from memory or an old checkout: each open item is
  * moved across. Returns the lines to report.
  */
-export async function migrateLabels(gh: Pick<Tracker, 'labels' | 'renameLabel' | 'labelled' | 'addLabel' | 'removeLabel'>): Promise<string[]> {
+export async function migrateLabels(gh: Pick<JoinedClient, 'labels' | 'renameLabel' | 'labelled' | 'addLabel' | 'removeLabel'>): Promise<string[]> {
   const names = (await gh.labels()).map((l) => l.name);
   const moved: string[] = [];
   for (const old of names.filter((n) => canonical(n) !== n)) {
@@ -113,7 +114,7 @@ export async function migrateLabels(gh: Pick<Tracker, 'labels' | 'renameLabel' |
  * updated in place. The PR label stays: GitHub has no states. A tracker
  * without the state keeps the label, and says so. Returns the lines to report.
  */
-export async function moveHandedOff(gh: Pick<Tracker, 'setStage' | 'removeLabel'>, issues: WorkItem[]): Promise<string[]> {
+export async function moveHandedOff(gh: Pick<JoinedClient, 'setStage' | 'removeLabel'>, issues: WorkItem[]): Promise<string[]> {
   const lines: string[] = [];
   for (const item of issues.filter((i) => labelNames(i).includes(NEEDS_HUMAN))) {
     if (item.stage !== 'needs-human') {
@@ -483,7 +484,7 @@ export async function followPulls(
  * item waits for a walk again. `item` is updated in place. Returns the lines
  * to log.
  */
-async function unwalk(gh: Pick<Tracker, 'removeLabel'>, item: WorkItem, why: string): Promise<string[]> {
+async function unwalk(gh: Pick<JoinedClient, 'removeLabel'>, item: WorkItem, why: string): Promise<string[]> {
   const lines: string[] = [];
   for (const name of uiVerdictLabels(item)) {
     await gh.removeLabel(item.number, name);
@@ -697,8 +698,8 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
   rolesFrom(); // a role that runs a function there isn't stops the sweep, as it stops every agent.mjs command
   // The settings' `sweep`, unless the job's own variable says otherwise.
   const hours = (name: string, dflt: string | number) => Number(process.env[name] || dflt);
-  const github = fromEnv();
-  const gh = tracker(github, await providerFromEnv(github.repo));
+  const github = await hostFromEnv();
+  const gh = joinClient(github, await providerFromEnv(github.repo));
   // Old names first, so ensureLabel doesn't create today's label beside one that only needs renaming.
   const renamed = await migrateLabels(gh);
   for (const line of renamed) console.log(`renamed: ${line}`);

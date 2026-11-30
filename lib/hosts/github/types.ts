@@ -1,5 +1,4 @@
-// The GitHub adapter's own types, never imported outside the adapter (lib/github.ts,
-// lib/hosts/github/ from step 6).
+// The GitHub adapter's own types, never imported outside the adapter (lib/hosts/github/).
 
 import type { PullRequest } from '../types.ts';
 

@@ -1,7 +1,7 @@
 // The commands a pm tick works a work item with (PROTOCOL.md,
 // "PM ticks"), the two any tick reads one with (`show` and `images`), and how any tick
 // splits one it is building (`create --sub` and `submit --split`: "Splitting a work item"). Each gets
-// the work item's tracker (workitems.ts) and returns what agent.mjs prints.
+// the work item's client (client.ts) and returns what agent.mjs prints.
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

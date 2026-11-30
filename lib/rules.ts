@@ -1,6 +1,6 @@
 // The rules of the multi-provider agent protocol (see PROTOCOL.md), as pure
 // functions over the shapes the clients return: GitHub's REST shapes for pull
-// requests, and work items shaped like issues (workitems.ts), so agent.mjs
+// requests, and work items shaped like issues (lib/trackers/), so agent.mjs
 // (an agent's tick) and sweep.mjs (the regular check) decide the same way. No
 // network here.
 //
@@ -444,7 +444,7 @@ export const verdictMarker = (me: string, fn: string, verdict: string) => `<!-- 
 
 /**
  * Whether a review's author may count: someone who may push here (`trusted`,
- * which github.ts asks GitHub), or an agent's App. Anyone can write the marker
+ * which the GitHub adapter asks GitHub), or an agent's App. Anyone can write the marker
  * on a public repository's PR, and `author_association` is no answer: a private
  * member reads as CONTRIBUTOR to a token that can't see the membership, and a
  * collaborator may have read access only.

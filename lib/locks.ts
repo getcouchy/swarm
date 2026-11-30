@@ -2,7 +2,7 @@
 // (PROTOCOL.md, "The one rule"). A role claims a job's lock as it chooses it
 // (roles/index.ts); `agent.mjs claim`, `release` and `finish` do it by hand.
 
-import { LabelGroupTaken, isKey } from './workitems.ts';
+import { LabelGroupTaken, isKey } from './trackers/index.ts';
 import { AGENT_PREFIX, claimWinner, providers, requestKind } from './rules.ts';
 import type { LabelLike } from './rules.ts';
 import type { Client } from './client.ts';

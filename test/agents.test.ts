@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import {
   agentFromLogin, agentOf, refText, markerIn, verdictMarker, lastVerdict, needsReview, whyNotMerge, verdictGate, labelNames, checkToWaitFor, bodyBlockers, claimWinner, closingIssues, fixReasons, independentReviews, canonical, lockLapsed, openParents, pullState, isReviewOnly, isSwarmPull, oldName, providers, linkedPulls, reviewedStatus, requestKind, whyNotClaimable, whyNotBreakdown,
 } from '../lib/rules.ts';
-import { client as githubClient } from '../lib/github.ts';
+import { client as githubClient } from '../lib/hosts/github/client.ts';
 import { LABELS, countLabelled as countLabelledOf, deskBody, migrateLabels as migrateLabelsOf, readCounters, sweep, sweepMetrics as sweepMetricsOf, writeDesk } from '../sweep.ts';
 import { registry } from '../lib/metrics.ts';
 import { claim, releaseAll } from '../lib/locks.ts';
@@ -54,6 +54,7 @@ function fake({ issues = [], pulls = [], subIssues = {}, reviews = {}, checks = 
   const has = (i, names) => names.every((n) => i.labels.some((l) => l.name === n));
   return {
     log,
+    pulls, // for a test whose stand-in methods read them
     repo,
     requiredChecks: async () => required,
     statuses: async (sha) => statuses[sha] ?? [],
@@ -1561,22 +1562,30 @@ test('sweep: each function in use says what of its work is overdue, in the order
   assert.deepEqual(only.overdue.map((o) => o.key), ['unapproved:8', 'review:30', 'nudge:30', 'nudge:31', 'human:7']);
 });
 
-test('github: auto-merge goes on and off by GraphQL, and a refusal is thrown with its status', async () => {
+test('github: auto-merge goes on and off by GraphQL, by number, and a refusal is thrown with its status', async () => {
   const sent = [];
   let answer: Untyped = { data: { enablePullRequestAutoMerge: { clientMutationId: null } } };
   const fetchImpl = async (url, opts) => {
-    sent.push({ url, body: JSON.parse(opts.body) });
-    return { ok: true, status: 200, headers: { get: () => null }, json: async () => answer };
+    sent.push({ url, body: opts.body ? JSON.parse(opts.body) : null });
+    // The pulls GitHub lists carry the id its mutations take.
+    const pulls = [{ number: 1, node_id: 'PR_1' }];
+    const json = url.includes('/pulls/2') ? { number: 2, node_id: 'PR_2' } : url.includes('/pulls?') ? pulls : answer;
+    return { ok: true, status: 200, headers: { get: () => null }, json: async () => json };
   };
   const gh = client({ token: 't', repo: 'o/r', fetchImpl });
-  await gh.enableAutoMerge({ node_id: 'PR_1' } as Untyped, 'squash');
-  assert.equal(sent[0].url, 'https://api.github.com/graphql');
-  assert.match(sent[0].body.query, /enablePullRequestAutoMerge/);
-  assert.deepEqual(sent[0].body.variables, { id: 'PR_1', method: 'SQUASH' });
-  await gh.disableAutoMerge({ node_id: 'PR_1' } as Untyped);
-  assert.match(sent[1].body.query, /disablePullRequestAutoMerge/);
+  await gh.openPulls();
+  await gh.enableAutoMerge(1, 'squash');
+  assert.equal(sent.length, 2, 'the id of a pull it listed is remembered: no read for it');
+  assert.equal(sent[1].url, 'https://api.github.com/graphql');
+  assert.match(sent[1].body.query, /enablePullRequestAutoMerge/);
+  assert.deepEqual(sent[1].body.variables, { id: 'PR_1', method: 'SQUASH' });
+  await gh.disableAutoMerge(1);
+  assert.match(sent[2].body.query, /disablePullRequestAutoMerge/);
+  // A number it has never returned is read once for its id.
+  await gh.disableAutoMerge(2);
+  assert.deepEqual([sent[3].url, sent[4].body.variables], ['https://api.github.com/repos/o/r/pulls/2', { id: 'PR_2' }]);
   answer = { errors: [{ type: 'FORBIDDEN', message: 'Resource not accessible by integration' }] };
-  await assert.rejects(gh.enableAutoMerge({ node_id: 'PR_1' } as Untyped), (e: Untyped) => e.status === 403 && /not accessible/.test(e.message));
+  await assert.rejects(gh.enableAutoMerge(1), (e: Untyped) => e.status === 403 && /not accessible/.test(e.message));
 });
 
 test('auto-merge moves to the sweep and reviewed.mjs once the tools keep it, and stays the ticks\' until then', async () => {
@@ -1590,8 +1599,10 @@ test('auto-merge moves to the sweep and reviewed.mjs once the tools keep it, and
       ],
       reviews: { 40: ok(6), 41: ok(6), 42: ok(6) },
     });
-    gh.enableAutoMerge = async (pr) => { gh.log.push(`auto-merge on ${pr.node_id}`); if (over.refuse) throw Object.assign(new Error('graphql: Resource not accessible by integration'), { status: 403 }); };
-    gh.disableAutoMerge = async (pr) => { gh.log.push(`auto-merge off ${pr.node_id}`); };
+    // By number, as the adapter takes it; the log names the id it would find, as GitHub's does.
+    const id = (n) => gh.pulls.find((p) => p.number === n).node_id;
+    gh.enableAutoMerge = async (n) => { gh.log.push(`auto-merge on ${id(n)}`); if (over.refuse) throw Object.assign(new Error('graphql: Resource not accessible by integration'), { status: 403 }); };
+    gh.disableAutoMerge = async (n) => { gh.log.push(`auto-merge off ${id(n)}`); };
     return gh;
   };
   const noTick = Object.values(FUNCTIONS).filter((f) => f.name !== 'auto-merge');

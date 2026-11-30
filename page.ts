@@ -16,7 +16,7 @@
 // Needs GITHUB_TOKEN (issues read), GITHUB_REPOSITORY and GITHUB_EVENT_PATH.
 
 import { readFileSync } from 'node:fs';
-import { fromEnv } from './lib/github.ts';
+import { hostFromEnv } from './lib/hosts/index.ts';
 import { config } from './lib/config.ts';
 import { NEEDS_HUMAN, canonical, labelNames } from './lib/rules.ts';
 import { isEntry } from './lib/entry.ts';
@@ -104,7 +104,7 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
     process.exit(0);
   }
   const event: LabelEvent = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH ?? '', 'utf8')); // the workflow sets it; '' fails as a missing file would
-  const gh = fromEnv();
+  const gh = await hostFromEnv();
   const item = event.issue ?? event.pull_request;
   // The issues list holds pull requests too, which is what is wanted here.
   const open = (await gh.labelled(NEEDS_HUMAN)).length;
