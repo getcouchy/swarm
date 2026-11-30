@@ -24,6 +24,7 @@ import { REVIEWED, checkToWaitFor, isReviewable, isSwarmPull, reviewedStatus } f
 import { autoMergeWanted, keepAutoMerge, toolsKeepAutoMerge } from './lib/automerge.ts';
 import { checkRoles, gatesInUse } from './lib/engine.ts';
 import type { Untyped } from './lib/untyped.ts';
+import { isEntry } from './lib/entry.ts';
 
 /**
  * Posts the status for one PR unless its head already carries the same one. Returns { line, state }:
@@ -126,4 +127,4 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
   if (!number && !failed.length && await pushRun({ fill, job: 'swarm_reviewed', repository: gh.repo })) console.log('Pushed metrics.');
 }
 
-if (import.meta.main) await main(process.argv.slice(2), { self: new URL(import.meta.url) });
+if (isEntry(import.meta)) await main(process.argv.slice(2), { self: new URL(import.meta.url) });

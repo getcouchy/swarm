@@ -19,6 +19,7 @@ import { readFileSync } from 'node:fs';
 import { fromEnv } from './lib/github.ts';
 import { config } from './lib/config.ts';
 import { NEEDS_HUMAN, canonical, labelNames } from './lib/rules.ts';
+import { isEntry } from './lib/entry.ts';
 
 // What a page calls this swarm: the settings' `name`.
 const NAME = config.name;
@@ -100,4 +101,4 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
   console.log(`Paged (${page.state}): ${page.title}`);
 }
 
-if (import.meta.main) await main(process.argv.slice(2), { self: new URL(import.meta.url) });
+if (isEntry(import.meta)) await main(process.argv.slice(2), { self: new URL(import.meta.url) });

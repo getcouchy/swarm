@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { entryOf } from '../agent.ts';
+import { isEntry } from '../lib/entry.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const SCRIPTS = ['agent', 'bots', 'design', 'page', 'render', 'reviewed', 'sweep'];
@@ -43,6 +44,25 @@ test('the commands a job carries name the file the agent ran, from where it ran 
   assert.equal(entryOf(pathToFileURL(join(swarm, 'agent.ts')), { cwd: swarm, env: {} }), 'agent.ts');
   // A copy run from origin/main is handed the original's path.
   assert.equal(entryOf(pathToFileURL('/tmp/swarm-tools-0123/agent.mjs'), { cwd: swarm, env: { SWARM_ENTRY: '../swarm/agent.mjs' } }), '../swarm/agent.mjs');
+});
+
+test('a script runs its command line when it is the file Node was given, on a Node with no import.meta.main too', () => {
+  const file = join(root, 'agent.ts');
+  const url = pathToFileURL(file).href;
+  // Node 22.18, and 24.2 onward: import.meta.main says, whatever the path.
+  assert.equal(isEntry({ main: true, url }, ['node', join(root, 'elsewhere.ts')]), true);
+  assert.equal(isEntry({ main: false, url }, ['node', file]), false, 'imported: by its shim, or a test');
+  // Node 23.6 to 24.1 run TypeScript with no import.meta.main: the path decides, so the script still runs.
+  assert.equal(isEntry({ url }, ['node', file]), true);
+  assert.equal(isEntry({ url }, ['node', join(root, 'agent.mjs')]), false, 'the shim was run: it calls main itself');
+  assert.equal(isEntry({ url }, ['node', join(root, 'no-such-file.ts')]), false);
+  assert.equal(isEntry({ url }, ['node']), false);
+  // Every script asks this way, never import.meta.main alone.
+  for (const name of SCRIPTS) {
+    const source = readFileSync(join(root, `${name}.ts`), 'utf8');
+    assert.match(source, /^if \(isEntry\(import\.meta\)\) await main\(/m, `${name}.ts runs main through isEntry`);
+    assert.doesNotMatch(source, /if \(import\.meta\.main\)/, `${name}.ts doesn't read import.meta.main itself`);
+  }
 });
 
 // bots.test.ts runs git-setup through bots.mjs and bots.ts: each writes the file it was run by.

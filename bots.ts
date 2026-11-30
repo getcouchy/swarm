@@ -29,6 +29,7 @@ import { fileURLToPath } from 'node:url';
 import { config } from './lib/config.ts';
 import { agentFromLogin, isValidProvider } from './lib/rules.ts';
 import type { Untyped } from './lib/untyped.ts';
+import { isEntry } from './lib/entry.ts';
 
 const API = 'https://api.github.com';
 const HEADERS = { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'swarm-bots' };
@@ -430,4 +431,4 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
   }
 }
 
-if (import.meta.main) await main(process.argv.slice(2), { self: new URL(import.meta.url) });
+if (isEntry(import.meta)) await main(process.argv.slice(2), { self: new URL(import.meta.url) });
