@@ -114,7 +114,9 @@ it prints starts with it.
   (`checkRoles()`, `resolveConfig()`).
 - Types for every field of Linear's and GitHub's responses. Only the fields
   the tools read.
-- Any change to what a tick, the sweep or `reviewed.mjs` does.
+- Any change to what a tick, the sweep or `reviewed.mjs` does, with one
+  exception: `focus` on a job becomes a ref (decision 6). That changes what a
+  job prints, not which job a tick takes.
 - A second kind of role, code host or tracker. The interfaces make room for
   one; building one is its own work.
 - The chart's `files/run.mjs`. It is a standalone file mounted from a
@@ -258,8 +260,8 @@ The shims stay through steps 1 to 6 and come out in steps 7 and 8 of
 
    | Shim | Its callers | What shows they've moved |
    | --- | --- | --- |
-   | `agent.mjs` | agents, by path; old clones' handoff | A command through it carries `"via": "agent.mjs"` on its event line. Step 7's agent-runner PR reads `via` into `report.Event` and counts it (`tick_shim_commands_total`). Step 8's PR cites the query that shows it flat for 14 days. |
-   | `bots.mjs` | agents' `export` and `git-setup`; git configs' credential helpers | The same `via`, and the same counter, for `bots.mjs git-setup`. A git config rewrites itself when it is next used (item 3). One never used again meets the tombstone, which says to run `bots.ts git-setup`. |
+   | `agent.mjs` | agents, by path; old clones' handoff | A command through it carries `"via": "agent.mjs"` on its event line. Step 7's agent-runner PR reads `via` into `report.Event` and counts it (`tick_shim_commands_total`). Step 8's PR cites the query that shows it flat for 14 days. `agent.mjs` is the only script that writes event lines, so it is the only row with a counter. |
+   | `bots.mjs` | agents' `env`, `export` and `git-setup`, as TICK.md step 5 says; git configs' credential helpers | Its callers are a closed list, checked rather than counted. TICK.md and agent-runner name `bots.ts` (`git grep` in swarm, agent-runner, couchy and couchy-agent finds no `bots.mjs`). The runner's sandboxes run `git-setup` afresh on every run, so their git configs name whatever TICK.md says. A long-lived clone's config rewrites itself when it is next used (item 3); one never used again meets the tombstone, which says to run `bots.ts git-setup`. |
    | `reviewed.mjs`, `sweep.mjs` | the chart's CronJobs | `helm get values` on the deployed release names `.ts`. |
    | `page.mjs` | couchy's `needs-human-page.yml` | That workflow on couchy's main names `page.ts`. |
    | `design.mjs`, `render.mjs` | agents and people, by hand | No caller outside this repository, and none in it, by `git grep`. |
@@ -303,6 +305,14 @@ checks holds what the types are for. Each of these fails to compile:
 
 The same check showed that, without the written return type, the misspelt
 field compiles ("Functions").
+
+**What compiling does and doesn't show.** A sketch that only declares a
+function proves its signature and nothing about what it does. So the tick
+loop's `begin`, `advance`, `take` and `run` are written out, in the order
+their writes and reads happen. Only the pieces they call that exist today
+(`heartbeat`, `releaseMine`, `mayContinue`, `claim`…) and `complete` and
+`end` are declared. What the loop does is step 5's test to show, not the
+compiler's.
 
 ### Names and references: `lib/refs.ts`
 
@@ -656,9 +666,12 @@ export interface GitHubPull extends PullRequest { node_id: string }   // for the
 
 Auto-merge takes a PR's number, not the PR. GitHub's mutations need the
 PR's `node_id`, which `PullRequest` doesn't carry, so a signature that took a
-`PullRequest` would force the adapter to cast it. Given the number, the
-adapter reads its own `GitHubPull` (`pull(n)`, already read in the same
-command, so answered from the snapshot) and takes the id from it.
+`PullRequest` would force the adapter to cast it. The snapshot can't supply
+it either: it wraps the joined client, so the adapter's own reads go straight
+to the API. Instead the adapter remembers the `node_id` of every pull it has
+returned, as Linear's adapter keeps `seen`. Today's callers (`keepAutoMerge()`)
+hold a PR from the list, which carried its id, so the change costs no request.
+Only a number the adapter has never returned falls back to `pull(n)`.
 
 The `status` and `conclusion` unions are GitHub's documented values. If GitHub
 adds one, the code still runs. Only a `switch` that the types say is
@@ -744,6 +757,7 @@ export interface ClientReads {
   comments(ref: Ref): Promise<Comment[]>;
   events(ref: Ref): Promise<LabelEvent[]>;
   seen(key: Key): WorkItem | null;
+  findIssue(ref: { key: Key } | { repo?: RepoName; number: number }): Promise<WorkItem | null>;   // work.ts reads it
 }
 
 /** What the commands, the sweep and the functions' writing methods may also do. */
@@ -767,8 +781,8 @@ export interface Client extends ClientReads {
 /** A snapshot (snapshot.ts): a client's reads remembered for one command; its writes pass straight through. */
 export type View = Client & { readonly client: Client; fresh(): View };
 
-/** The same snapshot, typed to read only: what candidates(), offer() and overdue() get. */
-export type ReadView = ClientReads & { fresh(): ReadView };
+/** The same snapshot, typed to read only: what candidates(), offer() and overdue() get. No fresh(): only the engine reads again, after a lost claim. */
+export type ReadView = ClientReads;
 
 export declare function snapshot(gh: Client | View, seed?: { openIssues?: WorkItem[]; openPulls?: PullRequest[] }): View;
 
@@ -989,7 +1003,7 @@ export interface ImplementPullOffer extends OnPull, PartOf, UiNote {
 }
 export type ImplementOffer = ImplementItemOffer | ImplementPullOffer;
 
-export interface BreakdownOffer extends OnItem {
+export interface BreakdownOffer extends OnItem, Focused {
   job: 'task-breakdown';
   kind: 'task-breakdown' | 'design' | 'tech-design';   // requestKind()
   labels: string[];
@@ -1007,6 +1021,8 @@ export type Job = Offer & {
   then: string;        // after()'s, from MORE ("Command inputs")
   pass?: string;       // after()'s, when the function is passable
   done?: string;       // after()'s, when the function has a completion
+  minutesToCeiling?: number;   // the clock's: whole minutes left
+  fit?: string;        // more's: when to take it, and what to claim first
 };
 ```
 
@@ -1052,18 +1068,20 @@ round-trip test says so.
 import type { Ref } from './refs.ts';
 import type { Client } from './client.ts';
 
-/** One input a command takes, as `--name=value`. */
+/** One input a command takes: `--name=value`, or `text`, the words after the ref. */
 export type Flag =
   | { kind: 'choice'; values: readonly string[]; required?: boolean }
-  | { kind: 'file'; required?: boolean }      // a path; the command reads the file
-  | { kind: 'time'; required?: boolean }      // ISO 8601
-  | { kind: 'refs'; required?: boolean };     // comma-separated: ABC-12,57,acme/api#15
+  | { kind: 'file'; orText?: true; required?: boolean }   // a path; with orText, the text after the ref will do instead
+  | { kind: 'time'; required?: boolean }      // ISO 8601, unchecked: the clock says what a bad one means
+  | { kind: 'refs'; required?: boolean }      // comma-separated: ABC-12,57,acme/api#15
+  | { kind: 'text'; required?: boolean };     // positional: the words after the ref that aren't flags; one per command
 
 export type Flags = Record<string, Flag>;
 
 type Value<F extends Flag> =
   F extends { kind: 'choice'; values: readonly (infer V)[] } ? V
   : F extends { kind: 'refs' } ? string[]
+  : F extends { kind: 'file'; orText: true } ? { file: string } | { text: string }
   : string;
 
 /** What `parse` returns: a required input is always there, any other may not be. */
@@ -1105,17 +1123,38 @@ export interface FunctionCommand {
 
 ```ts
 // lib/functions/verdicts.ts: the review's and ui-review's done.
+// `--body=<file>`, or the review's text after the PR, as today.
 export const verdictCompletion = (fn: FunctionName) => completion(
-  { verdict: { kind: 'choice', values: ['ok', 'changes'], required: true }, body: { kind: 'file', required: true } },
-  async (ref, { verdict, body }, ctx) => { /* verdict: 'ok' | 'changes'; body: string */ },
+  { verdict: { kind: 'choice', values: ['ok', 'changes'], required: true }, body: { kind: 'file', orText: true, required: true } },
+  async (ref, { verdict, body }, ctx) => { /* verdict: 'ok' | 'changes'; body: { file } | { text } */ },
 );
 
+// lib/breakdown.ts: submit, which is breakdown's and tech-design's done.
+// "At most one ending" stays submit's own check, as today.
+export const SUBMIT = inputs({
+  summary: { kind: 'text', required: true },
+  'replaced-by': { kind: 'refs' }, filed: { kind: 'refs' }, split: { kind: 'refs' }, design: { kind: 'file' },
+});
+
 // lib/commands.ts: what `then` and `pass` carry, and what `more` reads.
-export const MORE = inputs({ started: { kind: 'time', required: true }, wrote: { kind: 'refs' }, skip: { kind: 'refs' } });
+// `started` stays optional: `more` without it still takes the agent's locks off, then answers none and why.
+export const MORE = inputs({ started: { kind: 'time' }, wrote: { kind: 'refs' }, skip: { kind: 'refs' } });
 ```
 
 `complete` and `doneArgs` become one field, `complete: Completion`, whose
-`usage` is what a job's `done` prints. `USAGE` in `commands.ts` is built
+`usage` is what a job's `done` prints. Breakdown's and tech-design's
+completions are `submit` run with `SUBMIT`'s parse. Their `usage` is
+`SUBMIT`'s, narrowed to the endings each takes (tech-design's names
+`--design`).
+
+**What `done` and `more` accept doesn't change.**
+
+- `done`'s `body` still takes the review's text after the PR in place of a
+  file.
+- `more`'s `started` stays optional, and a malformed one isn't `parse`'s to
+  reject. Without a good one, `more` takes the locks off first and then says
+  why there is no next job, as `mayContinue()` does today. `parse` throws only where the command throws today: a ref it
+can't read, a `choice` outside its values, or a required input missing. `USAGE` in `commands.ts` is built
 from each command's `usage()`. The round-trip test generates values for every
 `Inputs` the tools declare and checks that `parse(format(v))` gives `v` back.
 
@@ -1201,9 +1240,14 @@ The same goes for `report.Jobs`, a third copy of the job kinds, which lacks
   read is then a failure. Each such field is either added to `Event` or
   listed in the test as one the runner ignores on purpose. The test also
   checks that every `job` in the file is in `report.Jobs`.
-- **Drift fails in CI.** agent-runner's CI fetches swarm main's file and fails
-  if its copy differs, so a swarm change that adds a field is noticed in the
-  next agent-runner run, not when a dashboard goes flat.
+- **Drift is noticed on a schedule, not on every PR.** A required check
+  would turn every agent-runner PR red the moment swarm main's file changed,
+  whatever that PR touched, and each PR's agent might try the same copy in its
+  own branch. Instead, a daily workflow in agent-runner, not a required check,
+  fetches swarm main's file. If its copy differs, it files one work item to
+  copy it and fix what the Go test then finds, unless that item is already
+  open. The PR-time Go test runs against the copy agent-runner has, so it
+  fails only on agent-runner's own changes.
 
 ## Roles and adapters behind interfaces
 
@@ -1329,89 +1373,205 @@ every role, and today it is spread over three files:
 | which function a `done` is for | `doneBy()` in `commands.mjs` |
 | what the job was chosen from | `chosenFrom()` in `commands.mjs`, `queueOf()` in `tick.mjs` |
 
-Step 5 moves them into one module, the loop every role runs:
+Step 5 moves them into one module, the loop every role runs. What follows
+keeps five things that today's commands do and a loop can easily lose:
+
+- **Who is running is not how far the tick has got.** `role`, `me`, `can`
+  and the clients are the same for every command, and come from the
+  environment. `started`, `wrote` and `skip` exist only between commands:
+  `next` mints `started` itself, and only `more` reads the three from its
+  flags. `done`, `finish`, `claim` and `release` have none of them. So these
+  are two records: a `Runner`, which every command has, and a `Progress`,
+  which `begin()` returns and `advance()` takes.
+- **Each step writes first, then makes its views.** A snapshot remembers each
+  list the first time it is read. Today `next` makes its snapshots after the
+  heartbeat ("its one write"), and `more` after the releases ("so they read
+  as released"). If `advance()` chose through a view made before its
+  releases, `resume` would still see my label on the item just released and
+  offer it back as mine. So every step takes the clients, not views, and
+  makes its own views once its writes are done.
+- **A PR's number means nothing without its repository.** Couchy works in
+  two repositories. `done` reads `acme/api#57` and finds the client from it
+  (`ref()` in `commands.mjs`). `complete()` takes a `Target`, `{ repo, ref }`,
+  never a bare ref.
+- **A job `more` offers is not claimed.** Today the agent judges whether it
+  fits, then runs `claim` itself. The loop has that step as `take()`. `run()`
+  asks the agent whether a job fits, and takes it before the work starts.
+- **Every step has an event line.** Each step returns what it prints and how
+  to build its line, so `commands.ts` and `run()` write the same lines. As
+  today, the line is built only when asked for, because building it can cost
+  reads (`withLinks()`).
 
 ```ts
 // lib/roles/tick.ts: the loop every role runs. role.choose() picks; this does the rest.
-import type { View } from '../client.ts';
+import type { Client, View } from '../client.ts';
 import type { CommandOutput } from '../args.ts';
 import type { CommandLine, EventItem } from '../events.ts';
+import type { FunctionName } from '../functions/types.ts';
 import type { Job } from '../functions/jobs.ts';
 import type { Ref, RepoName } from '../refs.ts';
-import type { Idle, Role } from './types.ts';
+import type { ChooseOptions, Idle, Role } from './types.ts';
 
-/** One run of a role, across its commands. In step 5 it is built from MORE's parsed flags, so nothing printed changes. */
-export interface Tick {
+/** Who is running: the same for every command of a tick, from the environment. */
+export interface Runner {
   readonly role: Role;
   readonly me: string;                                         // AGENT_NAME
   readonly can: ReadonlySet<string>;                           // AGENT_CAN
-  readonly started: string;                                    // MORE's `started` (later: the runner's)
-  readonly wrote: ReadonlyMap<RepoName, ReadonlySet<number>>;  // MORE's `wrote` (later: the tools')
-  readonly skip: ReadonlySet<string>;                          // MORE's `skip`
-  clock(now?: number): { ok: boolean; left: number; why?: string };   // mayContinue(), over role.times
+  readonly clients: readonly Client[];                         // one per repository, the home one first
 }
 
-/** What preflight found in the checkout: firstJob()'s input today. */
-export interface Checkout { state: 'left'; branch: string; dirty: string[]; behind: number; ahead?: number; why: string }
-/** The job a checkout left in a mess is, before anything else (firstJob() today). */
-export interface CheckoutJob { job: 'checkout'; why: string; advice: string; pull?: number; issues?: Ref[] }
+/** How far the tick has got: what `then` and `pass` carry from one command to the next. */
+export interface Progress {
+  readonly started: string | null;                             // next mints it; more reads MORE's (later: the runner's)
+  readonly wrote: ReadonlyMap<RepoName, ReadonlySet<number>>;  // MORE's `wrote` (later: the tools')
+  readonly skip: ReadonlySet<string>;                          // MORE's `skip`: keys and owner/name#number
+}
 
-/** next: the checkout job if one was left; else the heartbeat (when role.heartbeat), then role.choose() claiming, with done, then and pass. */
-export declare function begin(tick: Tick, views: readonly View[], checkout: Checkout | null): Promise<Job | Idle | CheckoutJob>;
-/** more: my locks off, the clock, then role.choose() without claiming, with fit. */
-export declare function advance(tick: Tick, views: readonly View[]): Promise<Job | Idle>;
-/** done: the job's function's Completion (doneBy() today), else its lock off. */
-export declare function complete(tick: Tick, ref: Ref, args: string[]): Promise<CommandOutput>;
-/** finish: every lock of mine off. */
-export declare function end(tick: Tick): Promise<{ released: EventItem[] }>;
-/** The line's ready, queue and rank: role.ready(), and queueOf() where a function queues. */
-export declare function chosenFrom(tick: Tick, views: readonly View[], job: Job | Idle | CheckoutJob): Promise<Pick<CommandLine, 'ready' | 'queue' | 'rank'>>;
+/** What a command prints, and how to build its event line: only when TICK_EVENTS_FILE is set, since it can cost reads. */
+export interface Step<T> { out: T; line: (() => Promise<CommandLine>) | null }
 
-/** What the agent did with a job: gave `done` these inputs, or passed it over. */
-export type AgentAnswer = { done: string[] } | 'pass';
+/** A PR or work item in its repository. */
+export interface Target { repo: RepoName; ref: Ref }
 
-/** A job's ref as `more --skip` writes it: a key, or owner/name#number. */
-export declare function skipRef(job: Job): string;
+/** What preflight found in the checkout: syncHere() in preflight.ts, whichever state it is. */
+export type Checkout =
+  | { state: 'current'; branch: string }
+  | { state: 'updated'; branch: string; from: string; to: string }
+  | { state: 'left'; branch: string; dirty: string[]; behind: number; ahead?: number; why: string };
 
-/** A whole tick in one process: the steps the CLI takes one per command. For tests, and for a runner that drives a tick. */
-export async function run(tick: Tick, views: readonly View[], agent: (job: Job) => Promise<AgentAnswer>) {
-  let job = await begin(tick, views, null);
-  while (job.job !== 'none' && job.job !== 'checkout') {
-    const answer = await agent(job);                 // the model's part: judge the fit, do the work, done or pass
-    if (answer === 'pass') tick = { ...tick, skip: new Set([...tick.skip, skipRef(job)]) };
-    else await complete(tick, job.lock ?? ('pull' in job ? job.pull : job.issue), answer.done);
-    job = await advance(tick, views);
+/** What likelyWork() makes of a checkout that was left alone. */
+export interface LikelyWork { advice: string; pull?: number; title?: string; owner?: string | null; issues?: Ref[] }
+
+/** A checkout that was left alone is the tick's first job, before anything else: firstJob() today. */
+export type CheckoutJob = { job: 'checkout'; then: string } & Extract<Checkout, { state: 'left' }> & LikelyWork;
+
+// Today's pieces, moved here as they are.
+declare function heartbeat(home: Client, me: string): Promise<void>;
+declare function snapshot(client: Client): View;
+declare function releaseMine(runner: Runner, opts: { soft: boolean }): Promise<EventItem[]>;
+declare function claim(client: Client, ref: Ref, me: string): Promise<boolean>;
+declare function mayContinue(started: string | null, times: Role['times']): { ok: boolean; left: number; why?: string };
+declare function checkoutJob(home: View, checkout: Extract<Checkout, { state: 'left' }>, me: string): Promise<CheckoutJob>;
+declare function carrying(job: Job | Idle, progress: Progress, opts: { left?: number; fit: boolean }): Job | Idle;   // after(), with fit for more
+declare function lineOf(cmd: string, runner: Runner, views: readonly View[], out: object, extra?: object): () => Promise<CommandLine>;
+declare function clientFor(runner: Runner, repo: RepoName): Client;
+declare const warn: (what: string) => (e: Error) => void;
+
+const choosing = (runner: Runner, progress: Progress): Omit<ChooseOptions, 'doClaim'> =>
+  ({ me: runner.me, can: runner.can, wrote: progress.wrote, skip: progress.skip });
+
+/** next: the heartbeat, then the views, then the checkout job if one was left, else role.choose() claiming. */
+export async function begin(runner: Runner, checkout: Checkout | null, opts: { look: boolean; now?: Date }):
+  Promise<Step<{ job: Job | Idle | CheckoutJob; progress: Progress }>> {
+  const progress: Progress = { started: (opts.now ?? new Date()).toISOString(), wrote: new Map(), skip: new Set() };
+  if (runner.role.heartbeat) await heartbeat(runner.clients[0]!, runner.me).catch(warn('heartbeat'));   // its one write
+  const views = runner.clients.map(snapshot);                                                          // after it
+  if (checkout?.state === 'left') {
+    const job = await checkoutJob(views[0]!, checkout, runner.me);
+    return { out: { job, progress }, line: lineOf('next', runner, views, job) };
   }
-  return end(tick);
+  const claimed: Job[] = [];
+  const chosen = await runner.role.choose(views, { ...choosing(runner, progress), doClaim: !opts.look, onClaim: (_repo, j) => claimed.push(j) });
+  const job = carrying(chosen, progress, { left: runner.role.times.ceiling, fit: false });
+  return { out: { job, progress }, line: lineOf('next', runner, views, job, { claimed }) };
+}
+
+/** more: my locks off, then the views, then the clock and role.choose() without claiming. Locks come off even when the clock says stop. */
+export async function advance(runner: Runner, progress: Progress): Promise<Step<{ job: Job | Idle; released: EventItem[] }>> {
+  const released = await releaseMine(runner, { soft: true });   // its writes
+  const views = runner.clients.map(snapshot);                    // after them, so they read as released
+  const clock = mayContinue(progress.started, runner.role.times);
+  const chosen: Job | Idle = clock.ok
+    ? await runner.role.choose(views, { ...choosing(runner, progress), doClaim: false })
+    : { job: 'none', why: clock.why ?? 'out of time' };
+  const job = carrying(chosen, progress, { left: clock.left, fit: true });
+  return { out: { job, released }, line: lineOf('more', runner, views, job, { released, passed: [...progress.skip] }) };
+}
+
+/** claim, for a job more offered that the agent judged fits. */
+export async function take(runner: Runner, job: Job & { lock: Ref }): Promise<Step<{ won: boolean }>> {
+  const won = await claim(clientFor(runner, job.repo), job.lock, runner.me);
+  return { out: { won }, line: lineOf('claim', runner, [], { repo: job.repo, issue: job.lock, claimed: won }) };
+}
+
+/** done: the job's function's Completion, found as doneBy() finds it unless `as` names it; else its lock off. */
+export declare function complete(runner: Runner, target: Target, args: string[], as?: FunctionName): Promise<Step<CommandOutput>>;
+/** finish: every lock of mine off, in every repository. */
+export declare function end(runner: Runner): Promise<Step<{ finished: true; released: EventItem[] }>>;
+
+/** What an agent does with the jobs it is offered. */
+export interface Agent {
+  /** For a job more offered: will it be done by job.minutesToCeiling? next's job isn't asked, as today. */
+  fits(job: Job): Promise<boolean>;
+  /** The work. What to pass done, and the PRs it opened or pushed to. */
+  work(job: Job): Promise<{ done: string[]; wrote?: number[] }>;
+}
+
+const isJob = (j: Job | Idle | CheckoutJob): j is Job => j.job !== 'none' && j.job !== 'checkout';
+declare function targetOf(job: Job): Target;                    // lock, else pull, else issue, in job.repo
+declare function skipRef(job: Job): string;                     // as `more --skip` writes it
+declare function wroteTo(progress: Progress, repo: RepoName, prs: readonly number[]): Progress;
+
+/** A whole tick in one process: the commands the CLI runs one at a time, in the same order. Returns its event lines. */
+export async function run(runner: Runner, agent: Agent, checkout: Checkout | null = null): Promise<CommandLine[]> {
+  const lines: CommandLine[] = [];
+  const keep = async <T>(step: Step<T>): Promise<T> => {
+    if (step.line) lines.push(await step.line());
+    return step.out;
+  };
+  const first = await keep(await begin(runner, checkout, { look: false }));
+  let { progress } = first;
+  let job = first.job;
+  let fromNext = true;
+  while (isJob(job)) {
+    if (!fromNext && !(await agent.fits(job))) {
+      progress = { ...progress, skip: new Set([...progress.skip, skipRef(job)]) };   // pass
+    } else if (job.claimed || job.lock === undefined || (await keep(await take(runner, { ...job, lock: job.lock }))).won) {
+      const { done, wrote = [] } = await agent.work(job);
+      if (job.done) await keep(await complete(runner, targetOf(job), done, job.function));
+      progress = wroteTo(progress, job.repo, wrote);
+    }
+    // else: the claim was lost; another agent holds it now, so it isn't offered again.
+    fromNext = false;
+    job = (await keep(await advance(runner, progress))).job;
+  }
+  if (job.job === 'checkout') return lines;   // as today: the agent deals with the checkout, then runs next again
+  await keep(await end(runner));
+  return lines;
 }
 ```
 
-Then each loop command in `commands.ts` is one call:
+Then each loop command in `commands.ts` is one call. Each builds its `Runner`
+from the environment, and `more` builds its `Progress` from `MORE.parse()`:
 
 ```ts
-if (cmd === 'next')   return line(await begin(tick, views, checkout));
-if (cmd === 'more')   return line(await advance(tick, views));
-if (cmd === 'done')   return line(await complete(tick, ref, args));
-if (cmd === 'finish') return line(await end(tick));
+if (cmd === 'next')   return print(await begin(runner, checkout, { look: args.includes('--look') }));
+if (cmd === 'more')   return print(await advance(runner, progressFrom(MORE.parse(args))));
+if (cmd === 'done')   return print(await complete(runner, target(args), args, as(args)));
+if (cmd === 'finish') return print(await end(runner));
 ```
 
 A few things follow from this:
 
-- **No change in behaviour.** `Tick` is built from `MORE.parse(args)` and
-  the environment, exactly as `run()` in `commands.ts` reads them now. `then`
-  and `pass` still come from `MORE.format()`. So step 5's own checks still
-  hold: the assertions in `agents.test.ts`, the golden events file, and the
-  documents byte for byte.
-- **`run()` keeps both of the agent's answers.** A `pass` goes into `skip`, as
-  `more --skip` does on the command line. A `done` runs the job's
-  completion, as the `done` command does. Without those two lines, a passed
-  job would be offered again and a review's verdict would never be written.
+- **No change in behaviour.** `next` still mints `started` and carries it in
+  `then`. `more` still reads its three flags and takes the locks off before
+  anything else. The agent still runs `claim` for a job `more` offered. So
+  step 5's own checks still hold: the assertions in `agents.test.ts`, the
+  golden events file, and the documents byte for byte.
+- **`run()` is the commands in their order, and checks itself against them.**
+  It asks `fits` only of a job `more` offered, as today, and takes that job
+  before the work. It runs `done` only for a job that carries one, and passes
+  the job's own function, so `doneBy()` never has to guess. A lost claim is
+  neither worked nor passed: another agent holds it, so it isn't offered
+  again. Its lines are the same lines the commands write, so the golden file
+  checks both.
 - **The loop doesn't depend on role kinds.** A second behaviour, such as the
   bug pool's `choose({ only })`, changes how a job is picked and leaves the
   loop alone.
-- **The follow-ups have one home.** `--started`, `--wrote`, `AGENT_NAME` and
-  `finish` each become a change to how one field of `Tick` is filled, or the
-  runner calling `end()` ("Follow-ups the types must not freeze").
+- **The follow-ups have one home.** `--started`, `--wrote`, `AGENT_NAME`,
+  `finish` and the claim after a fit each become a change to how one field of
+  `Runner` or `Progress` is filled, or a step the runner calls ("Follow-ups
+  the types must not freeze").
 - **Two things are both called "complete".** `complete()` here is the `done`
   command. `SwarmFunction.complete` is the function's `Completion`, which
   `complete()` runs. One calls the other, so the shared name is deliberate.
@@ -1422,7 +1582,7 @@ of `Roles` or `Role`, or are done once by `resolveRoles()`. `sweep.ts` asks
 `roles.expectsLock()` instead of the engine. `heartbeat()`, `mayContinue()`,
 `firstJob()` and `queueOf()` leave `tick.ts`. The heartbeat switch,
 `releaseMine()`, `after()` with the fit text, `doneBy()` and `chosenFrom()`
-leave `commands.ts`. `run()` in `commands.ts` takes a `Tick` instead of a
+leave `commands.ts`. `run()` in `commands.ts` takes a `Runner` instead of a
 role's name and six loose arguments.
 
 **Not here: kinds of role.** A role's behaviour isn't made pluggable: there
@@ -1465,7 +1625,7 @@ lib/
     types.ts        Role, Roles
     index.ts        resolveRoles()
     role.ts         choose() and ready(): today's nextAcross() and readyCounts()
-    tick.ts         Tick, and the loop: begin, advance, complete, end, run
+    tick.ts         Runner, Progress, and the loop: begin, advance, take, complete, end, run
   functions/
     types.ts, jobs.ts, index.ts, and one module per function, as now
 ```
@@ -1514,13 +1674,15 @@ moving one changes one module:
 
 | What the agent carries | Why it matters | Who could decide it | Where it moves, given these types |
 | --- | --- | --- | --- |
-| `--started=<time>` on every `more` | The tick's budget rests on a copied timestamp | The runner, which knows when the run began | `Tick.started` comes from the environment instead of `MORE` |
-| `--wrote=<PRs>` | "Never review what this session wrote" is a merge guard | The tools, from this agent's commits since the tick began | `Tick` fills `wrote` itself |
-| `AGENT_NAME`, typed as TICK.md says | It decides the lock label | The runner, which already sets `AGENT_ROLE` for this reason | `Tick.me` is read from the environment, which the runner sets |
+| `--started=<time>` on every `more` | The tick's budget rests on a copied timestamp | The runner, which knows when the run began | `Progress.started` comes from the environment instead of `MORE` |
+| `--wrote=<PRs>` | "Never review what this session wrote" is a merge guard | The tools, from this agent's commits since the tick began | `advance()` fills `Progress.wrote` itself |
+| `AGENT_NAME`, typed as TICK.md says | It decides the lock label | The runner, which already sets `AGENT_ROLE` for this reason | `Runner.me` is read from the environment, which the runner sets |
 | `finish` at the end of a tick | A lock stays until the sweep lets it lapse | The runner, when the run exits | The runner calls `end()` |
+| `claim` after judging that a job fits | A job the agent forgets to claim is worked on with no lock, and another agent can take it | The tools, once the agent has said the job fits | The CLI's answer to `fit` becomes one command that calls `take()`, as `run()` already does |
 
-Every row moves in one place, `Tick` ("The tick loop"). Each follow-up
-changes how one of its fields is filled, and nothing that reads it. Each would
+Every row moves in one place, the loop ("The tick loop"). Each follow-up
+changes how one field of `Runner` or `Progress` is filled, or which step the
+runner or the CLI calls, and nothing that reads them. Each would
 be its own work item, filed when it is taken up.
 
 ## Rollout
@@ -1558,8 +1720,10 @@ changes how the tools find themselves.
    replaces `roleOf`, `roleFunctions`, `tickTimes`, `functionsInUse`,
    `gatesInUse`, `lockExpected` and `checkRoles`. `render.ts` reads
    `roles.default`. `lib/roles/tick.ts` holds the loop every role runs:
-   `begin`, `advance`, `complete`, `end` and `run`, over `role.choose()` and
-   `role.ready()`. `heartbeat()`, `mayContinue()`, `firstJob()` and
+   `begin`, `advance`, `take`, `complete`, `end` and `run`, over
+   `role.choose()` and `role.ready()`, with `Runner` and `Progress` in place
+   of the loose arguments. Each step writes first and makes its views after,
+   as `next` and `more` do today. `heartbeat()`, `mayContinue()`, `firstJob()` and
    `queueOf()` leave `tick.ts`. The heartbeat switch, `releaseMine()`,
    `after()` with the fit text, `doneBy()` and `chosenFrom()` leave
    `commands.ts`. `next`, `more`, `done` and `finish` in `run()` become one
@@ -1614,8 +1778,13 @@ temporary and points here, until step 8.
   its tests; `Roles.get` finds a role by an alias; `Roles.default` is
   `general`; the documents render the same, byte for byte; the golden file
   doesn't change. `run()` with a fake agent drives each role through a whole
-  tick, passing one job and finishing another, and its event lines match the
-  golden file. `commands.ts` no longer imports `heartbeat`, `mayContinue`,
+  tick and returns its event lines, which match the golden file. The tick
+  works the job `next` claimed, passes one that doesn't fit, takes and works
+  one that does, loses one claim to another agent, and ends with `finish`.
+  `advance()` doesn't offer back an item whose lock it has just released (the
+  views come after the releases). `complete()` on `acme/api#57` and on
+  `acme/app#57` reaches different PRs. `more` with no `--started` still takes
+  the locks off. `commands.ts` no longer imports `heartbeat`, `mayContinue`,
   `firstJob` or `releaseAll`.
 - In step 6: `hostContract` and `providerContract` pass for GitHub and Linear
   against recorded responses; a `host` or `CODE_HOST` that names no host exits
