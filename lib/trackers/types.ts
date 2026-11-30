@@ -20,8 +20,8 @@ export interface WorkItem {
   stage: Stage;
   state: 'open' | 'closed';
   priority: Priority;
-  repo: RepoName;
-  aliases: string[];           // what PRs and descriptions may still call it (moved.json)
+  repo: string;                // owner/name
+  aliases: (string | number)[]; // what PRs and descriptions may still call it (moved.json): old keys, and an old GitHub issue's number
   parent: string | null;       // the tracker's ids
   project: string | null;
   cycle: string | null;
@@ -32,7 +32,7 @@ export interface WorkItem {
 }
 
 export interface Comment { id: string; body: string; created_at: string; updated_at: string }
-export interface Related { key: Key; open: boolean }
+export interface Related { key: string; open: boolean }
 export interface LabelEvent { event: 'labeled' | 'unlabeled'; label: { name: string }; created_at: string }
 
 export interface NewItem {
@@ -48,7 +48,7 @@ export interface NewItem {
 /** One tracker's API. providerContract (test/linear.test.ts) holds every adapter to it. */
 export interface WorkItemProvider {
   readonly name: string;
-  readonly repo: RepoName;
+  readonly repo: string;
   readonly dryRun: boolean;
   owns(key: string): boolean;
   all(): Promise<WorkItem[]>;
@@ -70,7 +70,7 @@ export interface WorkItemProvider {
   update(key: Key, change: { title?: string; body?: string }): Promise<void>;
   attachments(key: Key): Promise<{ id: string; name: string; type: string; size: number | null }[]>;
   attach(key: Key, file: { name: string; type: string; bytes: Uint8Array }): Promise<{ id: string; name: string } | null>;
-  attachmentUrl(key: Key, id: string): Promise<string>;
+  attachmentUrl(key: Key, id: string): Promise<string | null>;   // null when the item has no such attachment
   download(url: string): Promise<{ type: string; bytes: Buffer }>;
   webUrl(key: Key): string;
   rateLimitRemaining(): number | null;

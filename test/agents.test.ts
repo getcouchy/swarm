@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import {
   agentFromLogin, agentOf, refText, markerIn, verdictMarker, lastVerdict, needsReview, whyNotMerge, verdictGate, labelNames, checkToWaitFor, bodyBlockers, claimWinner, closingIssues, fixReasons, independentReviews, canonical, lockLapsed, openParents, pullState, isReviewOnly, isSwarmPull, oldName, providers, linkedPulls, reviewedStatus, requestKind, whyNotClaimable, whyNotBreakdown,
 } from '../lib/rules.ts';
-import { client } from '../lib/github.ts';
+import { client as githubClient } from '../lib/github.ts';
 import { LABELS, countLabelled, deskBody, migrateLabels, readCounters, sweep, sweepMetrics, writeDesk } from '../sweep.ts';
 import { registry } from '../lib/metrics.ts';
 import { claim, firstJob, focusOf, mayContinue, next, nextAcross, queueOf, releaseAll, returnedFrom } from '../lib/tick.ts';
@@ -20,6 +20,9 @@ import { snapshot } from '../lib/snapshot.ts';
 import { config } from '../lib/config.ts';
 import { FUNCTIONS } from '../lib/functions/index.ts';
 import type { Untyped } from '../lib/untyped.ts';
+
+// The tests' fetch fakes answer with only what each test needs: client() takes them as they are.
+const client = (options: Untyped) => githubClient(options);
 
 const NOW = Date.parse('2026-11-10T12:00:00Z');
 const ago = (h) => new Date(NOW - h * 3_600_000).toISOString();
@@ -941,7 +944,7 @@ test('a checkout that was left alone is the job: nothing is claimed or offered',
 test('focus: agents start only what is in focus, highest priority first, then what most work waits on', async () => {
   // In focus: the sprint, its children, and what those wait on, down the chain. A description naming an item is not enough.
   const seq = issue(1412, ['swarm/focus'], { body: 'Wave 1: #1300. Deferred: #1189.' });
-  const open = [seq, issue(1300, []), issue(1189, []), issue(30, []), issue(31, []), issue(32, []), issue(5, [], { body: 'Sequence: #1412 wave 2.' })];
+  const open: Untyped[] = [seq, issue(1300, []), issue(1189, []), issue(30, []), issue(31, []), issue(32, []), issue(5, [], { body: 'Sequence: #1412 wave 2.' })];
   const f = await focusOf(fake({ issues: open, subIssues: { 1412: [30] }, blockers: { 1412: ['#31'], 30: [32] } }), open);
   assert.deepEqual([1412, 30, 31, 32].map((n) => f.of(issue(n))), [1412, 1412, 1412, 1412]);
   assert.deepEqual([1300, 1189, 5].map((n) => f.of(open.find((i) => i.number === n))), [null, null, null], 'named in a description, or naming the sprint item');

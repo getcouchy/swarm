@@ -223,7 +223,7 @@ function limited(times, headers = {}) {
     : { ok: true, status: 200, headers: { get: (h) => headers[h] ?? null }, json: async () => ({ data: { commentUpdate: { success: true } } }) });
   const waits = [];
   const said = [];
-  const c = linearClient({ auth: { get: async () => 'k' }, team: 'COU', repo: 'o/r', fetchImpl, log: (l) => said.push(l), sleep: async (ms) => { waits.push(ms); }, now: () => 0 });
+  const c = linearClient({ auth: { get: async () => 'k' }, team: 'COU', repo: 'o/r', fetchImpl: fetchImpl as Untyped, log: (l) => said.push(l), sleep: async (ms) => { waits.push(ms); }, now: () => 0 });
   return { c, calls, waits, said };
 }
 
@@ -268,7 +268,7 @@ test('the list has what is open, its finished parts, and no other finished work'
     ],
   });
   const c = client(fake);
-  assert.deepEqual((await c.all()).map((i) => i.key).sort((a, b) => a.slice(4) - b.slice(4)), ['COU-1', 'COU-4', 'COU-5', 'COU-6', 'COU-7', 'COU-8', 'COU-9', 'COU-11']);
+  assert.deepEqual((await c.all()).map((i) => i.key).sort((a, b) => Number(a.slice(4)) - Number(b.slice(4))), ['COU-1', 'COU-4', 'COU-5', 'COU-6', 'COU-7', 'COU-8', 'COU-9', 'COU-11']);
   const items = t({ repo: 'getcouchy/couchy' }, c);
   assert.deepEqual((await items.inQA()).map((i) => i.number), ['COU-4'], 'Review, whatever type of state it is');
   assert.deepEqual(await items.subIssues('COU-7'), ['COU-8', 'COU-9']);
@@ -363,9 +363,9 @@ test('a 401 renews the app token once; client credentials are cached until a day
   const dir = mkdtempSync(`${tmpdir()}/linear-`);
   chmodSync(dir, 0o700);
   const file = `${dir}/token.json`;
-  assert.equal(await appToken({ clientId: 'c', clientSecret: 's', file, fetchImpl: tokenFetch }).get(), 'tok1');
-  assert.equal(await appToken({ clientId: 'c', clientSecret: 's', file, fetchImpl: tokenFetch }).get(), 'tok1', 'the next command reuses it');
-  assert.equal(await appToken({ clientId: 'c', clientSecret: 's', file, fetchImpl: tokenFetch, now: () => Date.now() + 29.5 * 86_400_000 }).get(), 'tok2', 'within a day of expiry: a new one');
+  assert.equal(await appToken({ clientId: 'c', clientSecret: 's', file, fetchImpl: tokenFetch as Untyped }).get(), 'tok1');
+  assert.equal(await appToken({ clientId: 'c', clientSecret: 's', file, fetchImpl: tokenFetch as Untyped }).get(), 'tok1', 'the next command reuses it');
+  assert.equal(await appToken({ clientId: 'c', clientSecret: 's', file, fetchImpl: tokenFetch as Untyped, now: () => Date.now() + 29.5 * 86_400_000 }).get(), 'tok2', 'within a day of expiry: a new one');
   assert.deepEqual(minted, ['client_credentials', 'client_credentials']);
 });
 
@@ -402,7 +402,7 @@ test('a PR names a work item by key, old key, or the GitHub issue it was copied 
   const one = { number: 'COU-1', aliases: ['COUCHYUX-1', 'getcouchy/couchy#1680', 1680], stage: 'unstarted', state: 'open', labels: [] };
   assert.deepEqual(linkedTo(linked, one).map((p) => p.number).sort(), [50, 51, 52]);
   assert.match(whyNotClaimable(one, { linked }), /PR #5[12]/);
-  const sprint = { number: 'COU-9', labels: [] };
+  const sprint: Untyped = { number: 'COU-9', labels: [] };
   const f = await focusOf({ openIssues: async () => [sprint], subIssues: async () => [], blockers: async (i) => (i === sprint ? ['#1680'] : []) }, [sprint, one]);
   assert.equal(f.of(one), 'COU-9');
 });
@@ -731,7 +731,7 @@ test('an item back from QA: the job says what shipped it and what the owner wrot
   };
   // COUCHYUX-1 is COU-1 in MAP; give COU-5 that name too, as moved.json would.
   const map = { ...MAP, 'COUCHYUX-1': 'COU-5' };
-  const t5 = tracker(gh, client(fake, { map }), { map });
+  const t5 = tracker(gh as Untyped, client(fake, { map }), { map });
   const job = await next(t5, { me: 'codex', doClaim: false });
   assert.equal(job.issue, 'COU-5');
   assert.deepEqual(job.returned.pulls, [{ pull: 60, url: 'https://github.com/getcouchy/couchy/pull/60', merged_at: '2026-11-17T12:00:00Z' }]);
@@ -741,12 +741,12 @@ test('an item back from QA: the job says what shipped it and what the owner wrot
 
   // With no word on what failed, the agent asks rather than guesses.
   fake.comments.i5 = fake.comments.i5.filter((c) => c.id !== 'c2');
-  const again = await next(tracker(gh, client(fake, { map }), { map }), { me: 'codex', doClaim: false });
+  const again = await next(tracker(gh as Untyped, client(fake, { map }), { map }), { me: 'codex', doClaim: false });
   assert.match(again.returned.how, /needs-human COU-5/);
 
   // A PR that is only part of an item, or none at all: an ordinary job.
   fake.issues.splice(0, 1);
-  const six = await next(tracker(gh, client(fake, { map }), { map }), { me: 'codex', doClaim: false });
+  const six = await next(tracker(gh as Untyped, client(fake, { map }), { map }), { me: 'codex', doClaim: false });
   assert.equal(six.issue, 'COU-6');
   assert.equal(six.returned, undefined);
 });
@@ -809,7 +809,7 @@ test('label groups: a second agent\'s lock is refused, and that agent has lost t
   const items = t({ repo: 'getcouchy/couchy' }, client(fake));
   await assert.rejects(items.addLabel('COU-1', 'swarm/agent/claude-2'), (e) => e instanceof LabelGroupTaken && /Only one label in swarm-agent/.test(e.message));
   // As if claude-1's label landed between claude-2's read and its write.
-  const racing = { ...items, issue: async (n) => (n === 'COU-1' ? { number: n, labels: [] } : items.issue(n)) };
+  const racing: Untyped = { ...items, issue: async (n) => (n === 'COU-1' ? { number: n, labels: [] } : items.issue(n)) };
   assert.equal(await claim(racing, 'COU-1', 'claude-2'), false);
   assert.equal(await claim(items, 'COU-2', 'claude-2'), true);
   assert.equal(fake.issues[1].stateId, 's-doing', 'In Progress, not Needs Human, though Needs Human comes first');
@@ -968,7 +968,7 @@ test("linear: what is left of the complexity budget is read from its answers", a
   const left = { 'x-ratelimit-complexity-remaining': '184250' };
   const c = linearClient({
     auth: { get: async () => 'k' }, team: 'COU', repo: 'o/r',
-    fetchImpl: async () => ({ ok: true, status: 200, headers: { get: (name) => left[name] ?? null }, json: async () => ({ data: { issueUpdate: null } }) }),
+    fetchImpl: (async () => ({ ok: true, status: 200, headers: { get: (name) => left[name] ?? null }, json: async () => ({ data: { issueUpdate: null } }) })) as Untyped,
   });
   assert.equal(c.complexityRemaining(), null);
   await c.editComment('c1', 'x');

@@ -16,7 +16,7 @@ const url = (n) => `https://github.com/getcouchy/couchy/pull/${n}`;
 const merge = (key, pull, hoursAgo) => ({ key, pull, sha: `m${pull}`, at: ago(hoursAgo) });
 
 /** A repository with work items by key, the merged PRs linked to them, and a base branch 23 merges past any commit. */
-function repo({ items = {}, shipped = {}, broken = false }: Untyped = {}) {
+function repo({ items = {}, shipped = {}, broken = false }: Untyped = {}): Untyped {
   const pulls = Object.fromEntries(Object.values(shipped).flat().map(([n, key, h]) => [n, { number: n, body: `Closes ${key}`, merged_at: ago(h), merge_commit_sha: `m${n}`, html_url: url(n) }]));
   return {
     repo: 'getcouchy/couchy',

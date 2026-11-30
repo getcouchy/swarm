@@ -9,39 +9,70 @@ import {
   BASE_BRANCH, FOCUS, REVIEWED, blockGraph, canonical, closingIssues, downstream, handsOff, isReviewable, linkedPulls,
   partOfIssues, priorityRank, providers, refsOf, splitFrom, uiVerdictIn,
 } from './rules.ts';
+import type { Item } from './rules.ts';
+import type { ClientReads } from './client.ts';
+import type { CheckRun, PullRequest, Review } from './hosts/types.ts';
+import type { Ref } from './refs.ts';
+import type { Snapshot } from './snapshot.ts';
+import type { WorkItem } from './trackers/types.ts';
 
 /** How long something has waited, as the desk says it: hours, or days from two of them. */
-export const age = (h) => (h >= 48 ? `${Math.round(h / 24)} days` : `${Math.round(h)} hours`);
+export const age = (h: number) => (h >= 48 ? `${Math.round(h / 24)} days` : `${Math.round(h)} hours`);
 
 // An event keeps the name its label had at the time, so old names are read as today's.
-const lastEvent = (events, type, test) =>
+type EventLike = { event: string; label?: { name: string }; created_at: string };
+const lastEvent = (events: EventLike[], type: string, test: (name: string) => boolean): string | null =>
   events.filter((e) => e.event === type && test(canonical(e.label?.name ?? ''))).map((e) => e.created_at).sort().at(-1) ?? null;
 /** When a label `test` accepts was last put on, from an item's events; null when never. */
-export const lastLabeled = (events, test) => lastEvent(events, 'labeled', test);
+export const lastLabeled = (events: EventLike[], test: (name: string) => boolean) => lastEvent(events, 'labeled', test);
 
 /** What a skipped item says when the agent passed over it this tick. */
 export const PASSED = 'you passed over it';
 
 /** Whether `skip` (the --skip names) names a work item or a PR of this repository. */
-export const passedOver = (gh, skip) => (i) => refsOf(i).some((r) => skip.has(isKey(r) ? r : `${gh.repo}#${r}`));
+export const passedOver = (gh: { repo: string }, skip: ReadonlySet<string>) => (i: Pick<Item, 'number' | 'aliases'>) => refsOf(i).some((r) => skip.has(isKey(r) ? r : `${gh.repo}#${r}`));
 
-export const url = (item) => (item.html_url ? { url: item.html_url } : {});
+export const url = (item: { html_url?: string }) => (item.html_url ? { url: item.html_url } : {});
 
-const BOARDS = new WeakMap();
+/** Which focused item puts an item in focus. */
+export interface Focus { of(issue: Pick<Item, 'number' | 'aliases'>): Ref | null }
+/** A PR's checks, reviews and when it was last pushed. */
+export interface PullDetail { checks: CheckRun[]; reviews: Review[]; pushedAt: string }
+/** A PR the pull request functions look at, with its detail. */
+export interface SeenPull extends PullDetail { pr: PullRequest }
+
+/** One repository's board for one command: see board(). */
+export interface Board {
+  view: Snapshot<ClientReads>;
+  every(): Promise<PullRequest[]>;
+  pulls(): Promise<PullRequest[]>;
+  issues(): Promise<WorkItem[]>;
+  open(): Promise<WorkItem[]>;
+  focused(): Promise<Focus>;
+  focusedAll(): Promise<Focus>;
+  byRef(): Promise<Map<Ref, WorkItem>>;
+  linked(): Promise<Map<Ref, PullRequest[]>>;
+  detail(pr: PullRequest): Promise<PullDetail>;
+  gated(): Promise<boolean>;
+  pullFocus(pr: PullRequest): Promise<Ref | null>;
+  seen(o: { me: string; scope?: 'all' | 'focus' }): Promise<SeenPull[]>;
+}
+
+const BOARDS = new WeakMap<object, Board>();
 
 /**
  * One repository's board for one command: the reads every function starts
  * from, each worked out once and shared (on top of the snapshot's own memory).
  * `view` is a snapshot; a client is made one.
  */
-export function board(given) {
+export function board(given: ClientReads): Board {
   const view = snapshot(given);
-  if (BOARDS.has(view)) return BOARDS.get(view);
-  const once = (fn) => {
-    let p;
+  if (BOARDS.has(view)) return BOARDS.get(view)!;
+  const once = <T>(fn: () => Promise<T>) => {
+    let p: Promise<T> | undefined;
     return () => (p ??= fn());
   };
-  const b = {
+  const b: Board = {
     view,
     /** Every open pull request, a person's included. */
     every: once(() => view.openPulls()),
@@ -70,7 +101,7 @@ export function board(given) {
     pullFocus: async (pr) => {
       const [byRef, focused] = await Promise.all([b.byRef(), b.focused()]);
       for (const n of [...closingIssues(pr.body), ...partOfIssues(pr.body)]) {
-        const owner = byRef.has(n) ? focused.of(byRef.get(n)) : null;
+        const owner = byRef.has(n) ? focused.of(byRef.get(n)!) : null;
         if (owner != null) return owner;
       }
       return null;
@@ -83,14 +114,14 @@ export function board(given) {
      * other ticks, and doesn't read them.
      */
     seen: (() => {
-      const memo = new Map();
+      const memo = new Map<string, Promise<SeenPull[]>>();
       return ({ me, scope = 'all' }) => {
         const key = `${me}\n${scope}`;
         if (!memo.has(key)) {
           memo.set(key, (async () => {
             const pulls = await b.pulls();
             const order = [...pulls.filter((p) => providers(p).includes(me)), ...pulls.filter((p) => !providers(p).includes(me))];
-            const out = [];
+            const out: SeenPull[] = [];
             for (const pr of order) {
               if (scope === 'focus' && (await b.pullFocus(pr)) == null) continue;
               out.push({ pr, ...await b.detail(pr) });
@@ -98,7 +129,7 @@ export function board(given) {
             return out;
           })());
         }
-        return memo.get(key);
+        return memo.get(key)!;
       };
     })(),
   };
@@ -107,7 +138,7 @@ export function board(given) {
 }
 
 // A blocker as `blockers` names it ('#21', 'ABC-9'), as an item's reference.
-const blockerRef = (b) => (typeof b === 'string' && /^#\d+$/.test(b) ? Number(b.slice(1)) : b);
+const blockerRef = (b: string): Ref => (typeof b === 'string' && /^#\d+$/.test(b) ? Number(b.slice(1)) : b);
 
 /**
  * What the owner put first: the open items in the current cycle (the sprint)
@@ -118,19 +149,19 @@ const blockerRef = (b) => (typeof b === 'string' && /^#\d+$/.test(b) ? Number(b.
  * open: the open work items. Returns { of(issue): the number of the focused
  * item that puts it in focus, or null }.
  */
-export async function focusOf(gh, open) {
-  const byRef = new Map(open.flatMap((i) => refsOf(i).map((r) => [r, i])));
-  const owner = new Map();
-  const queue = [];
-  const add = (item, by) => {
+export async function focusOf(gh: Pick<ClientReads, 'openIssues' | 'subIssues' | 'blockers'>, open: WorkItem[]): Promise<Focus> {
+  const byRef = new Map(open.flatMap((i) => refsOf(i).map((r) => [r, i] as const)));
+  const owner = new Map<Ref, Ref>();
+  const queue: WorkItem[] = [];
+  const add = (item: WorkItem | undefined, by: Ref | undefined) => {
     if (!item || owner.has(item.number)) return;
-    for (const r of refsOf(item)) owner.set(r, by);
+    for (const r of refsOf(item)) owner.set(r, by!);
     queue.push(item);
   };
   const focused = await gh.openIssues([FOCUS]);
   for (const f of focused) add(f, f.number);
   while (queue.length) {
-    const item = queue.shift();
+    const item = queue.shift()!;
     for (const n of await gh.subIssues(item.number)) add(byRef.get(n), owner.get(item.number));
     for (const b of await gh.blockers(item)) add(byRef.get(blockerRef(b)), owner.get(item.number));
   }
@@ -145,16 +176,19 @@ export async function focusOf(gh, open) {
  * as it: finishing comes before starting. Items equal on all keep the order
  * they came in.
  */
-export async function startOrder(gh, candidates, open) {
+export async function startOrder(gh: Pick<ClientReads, 'blocking'>, candidates: WorkItem[], open: WorkItem[]): Promise<WorkItem[]> {
   return (await rankCandidates(gh, candidates, open)).sort(byRank).map((r) => r.issue);
 }
 
-export const byRank = (a, b) => a.priority - b.priority || b.unblocks - a.unblocks || a.since.localeCompare(b.since);
+/** A candidate as startOrder ranks it. */
+export interface Ranked { issue: WorkItem; priority: number; unblocks: number; since: string }
+
+export const byRank = (a: Ranked, b: Ranked) => a.priority - b.priority || b.unblocks - a.unblocks || a.since.localeCompare(b.since);
 
 /** What startOrder orders by: [{ issue, priority: its rank, unblocks: how many open items wait on it, since: how old it counts as }], as given. */
-export async function rankCandidates(gh, candidates, open) {
+export async function rankCandidates(gh: Pick<ClientReads, 'blocking'>, candidates: WorkItem[], open: WorkItem[]): Promise<Ranked[]> {
   const blocks = blockGraph(open);
-  const waiting = async (i) => downstream(blocks, i.number, (await gh.blocking?.(i)) ?? []);
+  const waiting = async (i: WorkItem) => downstream(blocks, i.number, (await gh.blocking?.(i)) ?? []);
   return Promise.all(candidates.map(async (issue) => {
     const whole = splitFrom(issue, open);
     const unblocks = new Set([...await waiting(issue), ...(whole ? await waiting(whole) : [])]);
@@ -163,8 +197,9 @@ export async function rankCandidates(gh, candidates, open) {
 }
 
 /** The sub-issues of an item that was split, once all are closed and one at least is not Canceled; else null. */
-export async function finishedParts(gh, item) {
-  const parts = await Promise.all((await gh.subIssues(item.number, 1)).map((k) => gh.findIssue(k)));
+export async function finishedParts(gh: Pick<ClientReads, 'subIssues' | 'findIssue'>, item: Pick<Item, 'number'>): Promise<WorkItem[] | null> {
+  // A part the tracker can't find throws here, as it always has.
+  const parts = (await Promise.all((await gh.subIssues(item.number, 1)).map((k) => gh.findIssue!(k)))) as WorkItem[];
   return parts.every((p) => p.state !== 'open') && parts.some((p) => p.stage !== 'cancelled') ? parts : null;
 }
 
@@ -172,11 +207,11 @@ export async function finishedParts(gh, item) {
  * Whether an item's parts are done and the sweep has yet to move it on. One
  * with the owner's word on what failed came back from Review: an agent's again.
  */
-export const isSweeps = async (gh, item) => item.stage === 'started' && Boolean(await finishedParts(gh, item))
+export const isSweeps = async (gh: ClientReads, item: WorkItem) => item.stage === 'started' && Boolean(await finishedParts(gh, item))
   && !(await returnedFrom(gh, item)).returned?.feedback.length;
 
 /** For the job of a part of an item being built: which item, and what that changes. {} for any other. */
-export const partOf = (item, open) => {
+export const partOf = (item: WorkItem | null | undefined, open: WorkItem[]) => {
   const whole = item && splitFrom(item, open);
   return whole ? { partOf: {
     issue: whole.number, title: whole.title, ...url(whole),
@@ -194,12 +229,15 @@ const AGENT_MARKER = /<!-- agent(?:-heartbeat)?: /;
  * shipped by the PRs that closed its parts. [] for an item none shipped, or
  * where the client can't say.
  */
-export async function shippedBy(gh, item) {
+/** A merged pull request that shipped a work item. */
+export interface Shipped { pull: number; url: string; merged_at: string; sha: string | null }
+
+export async function shippedBy(gh: Pick<ClientReads, 'repo' | 'links' | 'subIssues' | 'pull'>, item: Pick<Item, 'number' | 'aliases'>): Promise<Shipped[]> {
   if (!gh.links || !isKey(item.number)) return [];
   const numbers = [...new Set((await gh.links(item.number))
-    .map((l) => PR_URL.exec(l.url ?? '')).filter((m) => m && m[1] === gh.repo).map((m) => Number(m[2])))];
+    .map((l) => PR_URL.exec(l.url ?? '')).filter((m) => m != null && m[1] === gh.repo).map((m) => Number(m![2])))];
   const refs = [...refsOf(item), ...await gh.subIssues(item.number)];
-  const merged = [];
+  const merged: Shipped[] = [];
   for (const n of numbers) {
     const pr = await gh.pull(n);
     if (pr?.merged_at && closingIssues(pr.body).some((r) => refs.includes(r))) merged.push({ pull: n, url: pr.html_url, merged_at: pr.merged_at, sha: pr.merge_commit_sha ?? null });
@@ -216,10 +254,13 @@ export async function shippedBy(gh, item) {
  * and how to go on, so the agent fixes what failed rather than building the
  * item again. {} for any other item.
  */
-export async function returnedFrom(gh, item) {
+/** What a job carries for a work item that came back from QA. */
+export interface Returned { pulls: Omit<Shipped, 'sha'>[]; feedback: { at: string; text: string }[]; how: string }
+
+export async function returnedFrom(gh: Pick<ClientReads, 'repo' | 'links' | 'subIssues' | 'pull' | 'comments'>, item: Pick<Item, 'number' | 'aliases'>): Promise<{ returned?: Returned }> {
   const merged = (await shippedBy(gh, item)).map(({ pull, url, merged_at }) => ({ pull, url, merged_at }));
   if (!merged.length) return {};
-  const since = merged.at(-1).merged_at;
+  const since = merged.at(-1)!.merged_at;
   // An agent's other comments (a release, a question) are not feedback; a ui-review's `fail` is what failed.
   const feedback = (await gh.comments(item.number))
     .filter((c) => c.created_at > since && (!AGENT_MARKER.test(c.body ?? '') || uiVerdictIn(c.body)?.verdict === 'fail'))

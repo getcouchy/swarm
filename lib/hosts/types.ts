@@ -19,6 +19,7 @@ export interface PullRequest {
   auto_merge: { merge_method: MergeMethod } | null;
   created_at: string;
   merged_at: string | null;
+  merge_commit_sha?: string | null;
   html_url: string;
 }
 
@@ -53,7 +54,7 @@ export interface CheckRun {
   completed_at?: string | null;
 }
 
-export interface Commit { sha: string; commit: { committer: { date: string } } }
+export interface Commit { sha: string; parents: { sha: string }[]; commit: { committer: { date: string } } }
 
 export interface CommitStatus {
   state: 'success' | 'failure' | 'pending' | 'error';
