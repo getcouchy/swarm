@@ -614,6 +614,10 @@ Each step is a PR of its own. Nothing changes what a tick does until step 6.
    `swarm.config.json` (and `config.mjs`'s defaults), and change the lines in
    getcouchy/couchy's and getcouchy/couchy-agent's `CLAUDE.md` that tell agents
    to turn auto-merge on, or they will follow those against PROTOCOL.md.
+   Thrown on 2026-11-30, once Eric had given the App Contents write: Couchy's
+   settings have `keptBy: "tools"` and no `auto-merge` in any role. The
+   protocol's defaults (`config.mjs`) keep `ticks`, since a deployment may not
+   have an App that can merge.
 7. **agent-runner's role.** `role:` in `ticks.yaml`, `AGENT_ROLE` set from it,
    one prompt, `Kind()`, and the check in `validate`.
 8. **Gate and done** (PROTOCOL.md, "The exceptions"). Verdict markers that

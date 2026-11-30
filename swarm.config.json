@@ -22,6 +22,7 @@
     "skipLabels": ["area/api", "area/tooling", "area/ci"]
   },
   "uiReview": { "labels": ["platform/web"] },
+  "merge": { "method": "squash", "keptBy": "tools" },
   "tick": { "minutes": 20, "ceiling": 45 },
   "sweep": { "claimMinutes": 90, "readyHours": 4, "reviewHours": 4, "fixHours": 2, "holdHours": 24, "heartbeatHours": 8 },
   "bots": { "prefix": "couchy-", "org": "getcouchy", "env": "COUCHY" },
@@ -38,8 +39,8 @@
   "moved": "moved.json",
   "notes": "notes",
   "roles": {
-    "general": { "functions": ["fix", "auto-merge", "review", "resume", "start"], "aliases": ["all", "regular"] },
-    "builder": { "functions": ["fix", "auto-merge", "resume", "start"], "scope": "focus", "aliases": ["focus"] },
+    "general": { "functions": ["fix", "review", "resume", "start"], "aliases": ["all", "regular"] },
+    "builder": { "functions": ["fix", "resume", "start"], "scope": "focus", "aliases": ["focus"] },
     "pm": { "functions": ["breakdown"], "aliases": ["task-breakdown", "shape", "shaping"] },
     "architect": { "functions": ["tech-design"] },
     "ui": { "functions": ["ui-review"] }
