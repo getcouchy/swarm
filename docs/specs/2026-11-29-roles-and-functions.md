@@ -494,6 +494,10 @@ that PR follows PROTOCOL.md, "The exceptions". The port before it doesn't.
 
 ## Adding a function: the Playwright review
 
+Built in step 9 much as below, with one difference: its gate is on a PR label,
+`swarm/ui`, since `reviewed.mjs` can't read the tracker, and a `tend` hook lets
+the sweep put that label on. The module is `lib/functions/ui-review.mjs`.
+
 A worked example, to show what "easy to add" costs. The aim: before a PR that
 changes the web app merges, an agent checks it against its work item's
 acceptance in a real browser.
@@ -615,7 +619,14 @@ Each step is a PR of its own. Nothing changes what a tick does until step 6.
    label), and for a function with none takes the lock off; a job whose
    function has one carries the exact `done`. With review the only gate, every
    status reads as it did.
-9. **ui-review**, the first new function.
+9. **ui-review**, the first new function. Built, with Eric's choices: the
+   work it checks is that of a work item labelled `platform/web` (the
+   settings' `uiReview.labels`), and it is the `ui` role's alone. Since
+   `reviewed.mjs` reads GitHub only, its gate is on a PR labelled `swarm/ui`:
+   the builder's job says to put it on when the PR opens, and the sweep puts it
+   on any that lacks it, through a new hook, `tend`, which the sweep runs for
+   each function in use before asking what is overdue. No `needs`: every tick's
+   sandbox has a browser (the runner's instructions say the web smoke works).
 
 Later: pointed runs (bug ticks through `next --item`), refill for every role,
 and `unstick`.

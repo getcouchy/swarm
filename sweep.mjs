@@ -31,7 +31,7 @@ import { snapshot } from './lib/snapshot.mjs';
 import { age, board, lastLabeled } from './lib/work.mjs';
 import { keepAutoMerge, toolsKeepAutoMerge } from './lib/automerge.mjs';
 import {
-  AGENT_PREFIX, BLOCKED, DESK, HANDS_OFF, HOLD, REVIEW_ONLY, SWARM_PR, NEEDS_HUMAN, agentOf, canonical, claimWinner, closingIssues, handsOff,
+  AGENT_PREFIX, BLOCKED, DESK, HANDS_OFF, HOLD, REVIEW_ONLY, SWARM_PR, NEEDS_HUMAN, UI, agentOf, canonical, claimWinner, closingIssues, handsOff,
   heartbeatId, isReady, isReviewOnly, isReviewable, isSwarmPull, pullState, lockLapsed, hoursSince, labelNames, linkedPulls, blockGraph, downstream,
   linkedTo, needsQA, openParents, partOfIssues, providers, refText, whyNotClaimable, lastVerdict,
 } from './lib/rules.mjs';
@@ -49,6 +49,7 @@ export const LABELS = [
   [HANDS_OFF, '000000', 'The owner is handling this. No agent starts, fixes, continues, reviews or merges it.'],
   [SWARM_PR, 'c5def5', 'A pull request the agents opened. It is theirs to review, fix, continue and merge.'],
   [REVIEW_ONLY, 'bfdadc', 'A person\'s pull request the agents review but never fix, continue or merge. See PROTOCOL.md.'],
+  [UI, 'c2e0c6', 'Changes what people see: waits for a ui-review in a browser too. See PROTOCOL.md.'],
 ];
 
 /**
@@ -249,6 +250,10 @@ export async function sweep(gh, { now = Date.now(), limits, functions = function
     }
   }
 
+  // What each function some role runs has the sweep write for it (ui-review: `swarm/ui` on a PR that changes what people see).
+  const tended = [];
+  for (const fn of functions) tended.push(...((await fn.tend?.(view, { now, limits })) ?? []));
+
   // What has waited too long: each function some role runs says for its own
   // work (lib/functions/), in the order the roles name them. The run's own
   // checks (Needs you, Review, heartbeats) follow.
@@ -322,7 +327,7 @@ export async function sweep(gh, { now = Date.now(), limits, functions = function
   const pullStates = pulls.filter(isReviewable)
     .map((pr) => ({ number: pr.number, state: states.get(pr.number) ?? (pr.draft ? 'draft' : 'waiting'), agent: agentOf(pr) }));
   const { lines: followed, linked: linkedPairs } = await followPulls(gh, { pulls: pulls.filter((p) => !handsOff(p)), stored: deskState(desk, stateComment), now });
-  return { fixed, overdue, desk, stateComment, pulls: pullStates, issues: issueStates, locks, heartbeats, fixedCounts, labelled, followed, linked: linkedPairs, merges };
+  return { fixed, overdue, desk, stateComment, pulls: pullStates, issues: issueStates, locks, heartbeats, fixedCounts, labelled, followed, linked: linkedPairs, merges, tended };
 }
 
 const LINKED = /<!-- swarm-linked: (.*?) -->/s;
@@ -599,6 +604,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const result = await sweep(gh, { limits });
   for (const f of result.fixed) console.log(`fixed: ${f}`);
   for (const m of result.merges) console.log(`auto-merge: ${m}`);
+  for (const t of result.tended) console.log(`tended: ${t}`);
   for (const f of result.followed) console.log(`followed: ${f}`);
   for (const o of result.overdue) console.log(`overdue: ${o.line}`);
   // DESK_COMMENTS=false: the desk's body is still rewritten, but nothing is commented.

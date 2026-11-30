@@ -260,3 +260,14 @@ test('render: who keeps auto-merge right follows the roles, and the steps renumb
   assert.match(ticks, /\n2\. \*\*Keep auto-merge right\.\*\*/);
   assert.ok(!/No agent turns auto-merge on or off/.test(ticks));
 });
+
+test('render: the UI parts of the documents come with uiReview.labels, and only then', () => {
+  const without = renderDocument('PROTOCOL.md', resolveConfig(acme), root);
+  assert.ok(!/## UI ticks|swarm\/ui|bots\/ui/.test(without));
+  const roles = { ...structuredClone(DEFAULTS.roles), ui: { functions: ['ui-review'] } };
+  const withUi = renderDocument('PROTOCOL.md', resolveConfig({ ...acme, uiReview: { labels: ['ui'] }, roles }), root);
+  assert.match(withUi, /\n## UI ticks\n\nA ui tick checks in a browser/);
+  assert.match(withUi, /\| `bots\/ui` \| a PR that changes what people see: its work item is labelled `ui`/);
+  assert.match(withUi, /\| \*\*UI\*\* \| `ui` \| "run your ui tick" \| checks in a browser the pull requests that change what people see \("UI ticks"\) \|/);
+  assert.throws(() => resolveConfig({ uiReview: { labels: [''] } }), /uiReview\.labels must be a list of label names/);
+});
