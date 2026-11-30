@@ -22,12 +22,31 @@ import { credentialAnswer, envExports, gitIdentity, installationToken, orgOf, re
 const HELPER = 'credential.https://github.com.helper';
 const git = (...a: string[]) => execFileSync('git', ['config', '--local', ...a], { stdio: ['ignore', 'pipe', 'inherit'] });
 
+/** The helper line that runs this file for `agent` (the sandbox's own identity when there is none). */
+const helperFor = (agent: string | undefined) => `!node ${JSON.stringify(fileURLToPath(import.meta.url))} git-credential${agent ? ` ${agent}` : ''}`;
+
 /** This clone's credential helper for github.com: only ours, with the helpers it would inherit dropped. */
 function setHelper(agent: string | undefined) {
-  const helper = `!node ${JSON.stringify(fileURLToPath(import.meta.url))} git-credential${agent ? ` ${agent}` : ''}`;
   try { git('--unset-all', HELPER); } catch { /* none set */ }
   git('--add', HELPER, ''); // drop inherited helpers for github.com
-  git('--add', HELPER, helper);
+  git('--add', HELPER, helperFor(agent));
+}
+
+/**
+ * A helper an older git-setup wrote names bots.mjs, the shim: make this clone's
+ * name this file instead (docs/specs/2026-11-30-typescript.md, "Taking the shims
+ * out"). It is one write, so the config never stands without its helper, and it
+ * is never the credential's cost: a config that can't be written now (another
+ * git holds its lock, it is read-only, git ran the helper outside the clone) is
+ * mended the next time. It says nothing, since git shows a helper's stderr to
+ * the user.
+ */
+function mendHelper(agent: string | undefined) {
+  const quiet = (...a: string[]) => execFileSync('git', ['config', '--local', ...a], { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' });
+  try {
+    if (!quiet('--get-all', HELPER).includes('bots.mjs')) return; // the helper that names it isn't this clone's own
+    quiet('--replace-all', HELPER, helperFor(agent), 'bots\\.mjs');
+  } catch { /* next time */ }
 }
 
 async function run(argv: string[], env: NodeJS.ProcessEnv, self: URL) {
@@ -55,13 +74,15 @@ async function run(argv: string[], env: NodeJS.ProcessEnv, self: URL) {
       // git runs "<helper> get|store|erase" with the request on stdin.
       const action = more.at(-1) ?? agent;
       const named = agent && agent !== action ? agent : undefined;
-      // A helper an older git-setup wrote names bots.mjs, the shim: it mends itself to name this file
-      // (docs/specs/2026-11-30-typescript.md, "Taking the shims out"), then answers as before.
-      if (basename(fileURLToPath(self)) === 'bots.mjs') setHelper(named);
-      if (action !== 'get') return;
-      const request = fs.readFileSync(0, 'utf8');
-      const id = resolveIdentity(named, env);
-      process.stdout.write(credentialAnswer(request, (await installationToken(id, { org: orgOf(env), cache: tokenCache(id, env) })).token));
+      try {
+        if (action !== 'get') return;
+        const request = fs.readFileSync(0, 'utf8');
+        const id = resolveIdentity(named, env);
+        process.stdout.write(credentialAnswer(request, (await installationToken(id, { org: orgOf(env), cache: tokenCache(id, env) })).token));
+      } finally {
+        // Run through bots.mjs, the shim: the answer first, then the config that names it mends itself.
+        if (basename(fileURLToPath(self)) === 'bots.mjs') mendHelper(named);
+      }
       return;
     }
     default:
