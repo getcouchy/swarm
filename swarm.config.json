@@ -37,9 +37,9 @@
   "moved": "moved.json",
   "notes": "notes",
   "roles": {
-    "general": { "functions": ["fix", "auto-merge", "review", "resume", "start"], "aliases": ["all"] },
+    "general": { "functions": ["fix", "auto-merge", "review", "resume", "start"], "aliases": ["all", "regular"] },
     "builder": { "functions": ["fix", "auto-merge", "resume", "start"], "scope": "focus", "aliases": ["focus"] },
-    "pm": { "functions": ["breakdown"], "aliases": ["task-breakdown", "shape"] },
+    "pm": { "functions": ["breakdown"], "aliases": ["task-breakdown", "shape", "shaping"] },
     "architect": { "functions": ["tech-design"] }
   }
 }

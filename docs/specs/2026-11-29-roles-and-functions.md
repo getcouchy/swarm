@@ -599,11 +599,17 @@ Each step is a PR of its own. Nothing changes what a tick does until step 6.
    the generated role sections. The rendered documents change in wording only.
 6. **Auto-merge into the sweep.** The sweep and `reviewed.mjs` turn auto-merge
    on and off; `auto-merge` leaves the roles, and with it the `hold` and `merge`
-   jobs. The roles are the switch: while any role runs `auto-merge` the ticks
-   keep it right as before, and once none does the sweep and `reviewed.mjs` do,
-   and the documents say so. The code is in; the switch, taking `auto-merge`
-   out of the roles in `swarm.config.json` and `config.mjs`, waits until the
-   swarm's GitHub App has Contents write, without which GitHub refuses it.
+   jobs. The switch is one setting, `merge.keptBy` (`ticks` or `tools`), which
+   the code and the documents both read. `checkRoles` holds the roles to it: with
+   `ticks` a role must run `auto-merge`, and with `tools` none may, so a roles edit
+   alone can't hand merging over, and any tool stops on settings that disagree.
+   (It was the roles themselves at first; Eric's review of #59 made it explicit.)
+   The code is in. Throwing the switch waits until the swarm's GitHub App has
+   Contents write, without which GitHub refuses it. Then, in one change: set
+   `merge.keptBy` to `tools`, take `auto-merge` out of the roles in
+   `swarm.config.json` (and `config.mjs`'s defaults), and change the lines in
+   getcouchy/couchy's and getcouchy/couchy-agent's `CLAUDE.md` that tell agents
+   to turn auto-merge on, or they will follow those against PROTOCOL.md.
 7. **agent-runner's role.** `role:` in `ticks.yaml`, `AGENT_ROLE` set from it,
    one prompt, `Kind()`, and the check in `validate`.
 8. **Gate and done** (PROTOCOL.md, "The exceptions"). Verdict markers that
