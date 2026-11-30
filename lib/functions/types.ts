@@ -14,7 +14,7 @@ import type { Offer } from './jobs.ts';
 export const FUNCTION_NAMES = ['fix', 'auto-merge', 'review', 'resume', 'start', 'breakdown', 'tech-design', 'ui-review'] as const;
 export type FunctionName = (typeof FUNCTION_NAMES)[number];
 
-/** What the engine passes every function, for one repository. */
+/** What a role passes every function, for one repository. */
 export interface Ctx {
   repo: RepoName;
   me: string;
@@ -29,11 +29,11 @@ interface CandidateBase {
   focus: Ref | null;               // the item in focus that puts it in focus
 }
 
-/** Work the function can take now. The engine claims `lock`, when there is one, then calls offer(). */
+/** Work the function can take now. The role claims `lock`, when there is one, then calls offer(). */
 export interface Takeable<TOffer extends Offer = Offer> extends CandidateBase {
   why: null;
   weight?: number;                 // against other repositories' first candidates: higher first
-  lock?: Ref;                      // the engine claims it, and copies it onto the job
+  lock?: Ref;                      // the role claims it, and copies it onto the job
   mine?: boolean;                  // my lock is on it already: picked back up, not claimed again
   /** Builds its job from what candidates() read. Writes nothing. */
   offer(): Promise<TOffer>;

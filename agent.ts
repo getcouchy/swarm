@@ -71,8 +71,9 @@ import { reposFromEnv } from './lib/github.ts';
 import { providerFromEnv, tracker } from './lib/workitems.ts';
 import { syncHere, toolsCommit, toolsFromMain } from './lib/preflight.ts';
 import { config } from './lib/config.ts';
-import { ROLES, isValidProvider, roleOf } from './lib/rules.ts';
-import { checkRoles, tickTimes } from './lib/engine.ts';
+import { isValidProvider } from './lib/rules.ts';
+import { rolesFrom } from './lib/roles/index.ts';
+import type { Roles } from './lib/roles/index.ts';
 import { timeCommand } from './lib/timing.ts';
 import { isEntry } from './lib/entry.ts';
 
@@ -87,15 +88,16 @@ export const entryOf = (self: URL, { cwd = process.cwd(), env = process.env }: {
 /** The command line: what the .mjs shim and a direct run call. `self` is the file the caller ran. */
 export async function main(argv: string[], { self }: { self: URL } = { self: new URL(import.meta.url) }) {
   const [cmd, ...args] = argv;
+  let roles: Roles;
   try {
-    checkRoles(); // a role that runs a function there isn't stops every command
+    roles = rolesFrom(config, process.env); // a role that runs a function there isn't stops every command
   } catch (e) {
     console.error((e as Error).message);
     process.exit(2);
   }
   if (cmd === 'roles') {
     // The roles this clone's settings define, for an operator or a runner's check; needs no name or token.
-    console.log(JSON.stringify({ default: 'general', roles: config.roles }, null, 2));
+    console.log(JSON.stringify({ default: roles.default.name, roles: config.roles }, null, 2));
     process.exit(0);
   }
   const me = process.env.AGENT_NAME || process.env.AGENT_PROVIDER; // the old variable still works
@@ -107,14 +109,12 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
   // Before anything that reaches the network: the fetch below can hang too.
   timeCommand(process.env.TICK_EVENTS_FILE, cmd ?? ''); // with no command, the line says so, as the runner reads it
   const can = new Set((process.env.AGENT_CAN ?? '').split(',').map((s) => s.trim()).filter(Boolean));
-  const role = roleOf(process.env.AGENT_ROLE);
+  const role = process.env.AGENT_ROLE ? roles.get(process.env.AGENT_ROLE) : roles.default;
   if (!role) {
     // Not a quiet fall back to a general tick: an architect told to run as `architekt` would start building.
-    console.error(`AGENT_ROLE=${process.env.AGENT_ROLE}: no such role. Leave it unset for a general tick, or set one of: ${ROLES.join(', ')}.`);
+    console.error(`AGENT_ROLE=${process.env.AGENT_ROLE}: no such role. Leave it unset for a general tick, or set one of: ${roles.all().map((r) => r.name).join(', ')}.`);
     process.exit(2);
   }
-  const times = tickTimes(role);
-  const ceiling = Number(process.env.AGENT_TICK_CEILING) || times.ceiling;
   // How the agent ran this script, for the `then` commands it prints; a copy run
   // from origin/main is handed the original's path.
   const entry = entryOf(self);
@@ -154,7 +154,7 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
   let result;
   try {
     // Only `verified` runs without a name, and it reads none.
-    result = await run(cmd ?? '', args, { clients, me: me ?? '', can, role, ceiling, minutes: Number(process.env.AGENT_TICK_MINUTES) || times.minutes, entry, checkout, swarm: toolsCommit() });
+    result = await run(cmd ?? '', args, { clients, me: me ?? '', can, role, entry, checkout, swarm: toolsCommit() });
   } catch (e) {
     if (!(e instanceof UsageError)) throw e;
     console.error(e.message);

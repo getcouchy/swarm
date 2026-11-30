@@ -1,7 +1,6 @@
 // Locks: an agent's `swarm/agent/<name>` label on what it is working on
-// (PROTOCOL.md, "The one rule"). The engine claims a job's lock; `agent.mjs
-// claim`, `release` and `finish` do it by hand. Moved here from tick.ts,
-// unchanged, so the engine and the tick can both use them.
+// (PROTOCOL.md, "The one rule"). A role claims a job's lock as it chooses it
+// (roles/index.ts); `agent.mjs claim`, `release` and `finish` do it by hand.
 
 import { LabelGroupTaken, isKey } from './workitems.ts';
 import { AGENT_PREFIX, claimWinner, providers, requestKind } from './rules.ts';

@@ -3,8 +3,8 @@
 // tick's job, the `auto-merge` function; it is mechanical and needs no model,
 // so the sweep and reviewed.mjs can do it themselves
 // (docs/specs/2026-11-29-roles-and-functions.md, rollout step 6). Who does is
-// one setting, `merge.keptBy`, which checkRoles (engine.ts) holds the roles
-// to. The rules are the same either way: rules.ts, whyNotMerge.
+// one setting, `merge.keptBy`, which resolveRoles (roles/index.ts) holds the
+// roles to. The rules are the same either way: rules.ts, whyNotMerge.
 
 import { config } from './config.ts';
 import { MERGE_METHOD, isReviewOnly, isSwarmPull, mergeHeld, mergeReady } from './rules.ts';

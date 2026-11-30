@@ -10,17 +10,13 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkRoles, functionsInUse, nextAcross as nextAcrossOf, nextIn as nextInOf, roleFunctions, tickTimes } from '../lib/engine.ts';
+import { resolveRoles, rolesFrom } from '../lib/roles/index.ts';
+import { nextAcross, next as nextIn, run } from './runner.ts';
 import { config, loadConfig } from '../lib/config.ts';
 import { snapshot } from '../lib/snapshot.ts';
-import { USAGE, run as runOf } from '../lib/commands.ts';
+import { USAGE } from '../lib/commands.ts';
 import { STAGES } from '../lib/workitems.ts';
 import type { Untyped } from './untyped.ts';
-// The tests hand run() fakes and partial contexts, and read whatever it prints, so it is loose here.
-const run = runOf as (...args: Untyped[]) => Promise<Untyped>;
-// The tests hand the engine fakes and read whichever job comes back, so its entry points are loose here.
-const nextIn = nextInOf as (...args: Untyped[]) => Promise<Untyped>;
-const nextAcross = nextAcrossOf as (...args: Untyped[]) => Promise<Untyped>;
 // The tests hand the functions fakes: a view with only the reads one makes, a ctx with only what it reads.
 const FUNCTIONS: Record<string, Untyped> = REGISTRY;
 const functionCommands = (fns?: Untyped[]) => commandsOf(fns);
@@ -140,28 +136,34 @@ test("two functions can't both have a command", () => {
 });
 
 test('every role names functions that exist, each once: these settings and the deployment\'s', () => {
-  checkRoles();
+  const roles = rolesFrom();
   // The deployment's roles, held to the deployment's own merge.keptBy, not these settings'.
   const deployment = loadConfig(join(root, 'swarm.config.json'));
-  checkRoles(deployment.roles, { file: deployment.file, keptBy: deployment.merge.keptBy });
-  for (const role of Object.keys(config.roles)) assert.ok(roleFunctions(role).functions.every(Boolean), role);
-  assert.equal(roleFunctions('focus').scope, 'focus', 'under a name it had before');
-  assert.throws(() => roleFunctions('architekt'), /no such role: architekt/);
-  assert.throws(() => checkRoles({ qa: { functions: ['ui-reveiw'] } }, { file: 'x.json' }), /x\.json: roles\.qa\.functions: no such function ui-reveiw \(there are fix, auto-merge/);
+  rolesFrom(deployment, {});
+  const check = (settings, { file = null, keptBy = config.merge.keptBy }: Untyped = {}) => resolveRoles(settings, { file, keptBy, env: {} });
+  for (const role of Object.keys(config.roles)) assert.ok(roles.get(role)!.functions.every(Boolean), role);
+  assert.equal(roles.get('focus')!.scope, 'focus', 'under a name it had before');
+  assert.equal(roles.get('architekt'), null, 'a role that isn\'t one');
+  assert.equal(roles.default.name, 'general', 'the role when AGENT_ROLE is unset');
+  assert.throws(() => check({ qa: { functions: ['ui-reveiw'] } }, { file: 'x.json' }), /x\.json: roles\.qa\.functions: no such function ui-reveiw \(there are fix, auto-merge/);
   // Who keeps auto-merge right must agree with the roles, both ways.
   const without = { general: { functions: ['fix', 'review', 'resume', 'start'] } };
-  assert.throws(() => checkRoles(without, { file: 'x.json', keptBy: 'ticks' }), /merge\.keptBy is ticks, yet no role runs auto-merge/);
-  assert.doesNotThrow(() => checkRoles(without, { keptBy: 'tools' }));
-  assert.throws(() => checkRoles(config.roles, { file: 'x.json', keptBy: 'tools' }), /merge\.keptBy is tools, yet general, builder run auto-merge/);
+  assert.throws(() => check(without, { file: 'x.json', keptBy: 'ticks' }), /merge\.keptBy is ticks, yet no role runs auto-merge/);
+  assert.doesNotThrow(() => check(without, { keptBy: 'tools' }));
+  assert.throws(() => check(config.roles, { file: 'x.json', keptBy: 'tools' }), /merge\.keptBy is tools, yet general, builder run auto-merge/);
   // A name that is no function never drops out of what is in use: what is left would decide who merges.
-  assert.throws(() => functionsInUse({ general: { functions: ['fix', 'automerge'] } }), /no such function automerge/);
+  assert.throws(() => check({ general: { functions: ['fix', 'automerge'] } }), /no such function automerge/);
+  // The general role is the one a tick runs with AGENT_ROLE unset, so the settings must have one.
+  assert.throws(() => check({ pm: { functions: ['breakdown', 'auto-merge'] } }), /no general role/);
 });
 
 test('a role may have its own tick times, under the environment\'s', () => {
-  assert.deepEqual(tickTimes('general'), config.tick);
+  assert.deepEqual(rolesFrom(config, {}).get('general')!.times, config.tick);
   config.roles.slow = { functions: ['tech-design'], scope: 'all', heartbeat: true, aliases: [], tick: { ceiling: 85 } };
   try {
-    assert.deepEqual(tickTimes('slow'), { ...config.tick, ceiling: 85 });
+    assert.deepEqual(rolesFrom(config, {}).get('slow')!.times, { ...config.tick, ceiling: 85 });
+    // The environment's over both: AGENT_TICK_MINUTES and AGENT_TICK_CEILING, applied once, with the role.
+    assert.deepEqual(rolesFrom(config, { AGENT_TICK_CEILING: '99', AGENT_TICK_MINUTES: '30' }).get('slow')!.times, { minutes: 30, ceiling: 99 });
   } finally {
     delete config.roles.slow;
   }

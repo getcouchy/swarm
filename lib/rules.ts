@@ -379,23 +379,6 @@ export function whyNotClaimable(issue: Item, ctx: { parents?: Set<string>; linke
 const REQUEST_LABEL: Record<RequestKind, string> = { 'tech-design': TECH_DESIGN, design: DESIGN, 'task-breakdown': TASK_BREAKDOWN };
 
 /**
- * The roles a tick runs as (PROTOCOL.md, "Roles"): the settings' `roles`, each
- * the functions it runs in order (lib/functions/, run by engine.ts). With the
- * defaults, `general` does every step; a `builder` only builds what is in
- * focus and reviews nothing; `pm` breaks work down and `architect` writes
- * technical designs, and neither builds. A run handed one work item (a bug
- * report) is not a role yet: it is a builder's rules for that item alone, and
- * its runner's to scope.
- */
-export const ROLES = Object.keys(config.roles);
-
-/** The role a name asks for, under its name or one it had before (its `aliases`); `general` for none; null for one that isn't a role. */
-export function roleOf(name?: string | null): string | null {
-  if (!name) return 'general';
-  if (Object.hasOwn(config.roles, name)) return name;
-  return Object.keys(config.roles).find((r) => config.roles[r]?.aliases.includes(name)) ?? null;
-}
-/**
  * What a work item waits for before it can be built: 'tech-design' (an
  * architect's), 'design' (which breaks it down too), 'task-breakdown', or null.
  */
@@ -541,12 +524,12 @@ export function verdictGate(fn: string = REVIEW): (pr: Pull, reviews: ReviewLike
  * the agents' work and for what a person asked the agents to review.
  *
  * `gates`: each gating function's part ((pr, reviews) => status or null when
- * it doesn't apply), from the functions some role runs (engine.ts,
- * gatesInUse); the review's alone by default. Red if any is red, else waiting
+ * it doesn't apply), from the functions some role runs (roles/index.ts,
+ * Roles.gates); the review's alone by default. Red if any is red, else waiting
  * if any waits, naming it; green when every one that applies is. With none
  * that applies it waits: no role reviewing is never a PR let through.
  */
-export function reviewedStatus(pr: Pull, reviews: ReviewLike[] = [], gates: ((pr: Pull, reviews: ReviewLike[]) => Gate | null)[] = [verdictGate()]): Gate {
+export function reviewedStatus(pr: Pull, reviews: ReviewLike[] = [], gates: readonly ((pr: Pull, reviews: ReviewLike[]) => Gate | null)[] = [verdictGate()]): Gate {
   const names = labelNames(pr);
   if (handsOff(pr)) return { state: 'success', description: `${HANDS_OFF}: the owner has this one` };
   if (!isReviewable(pr)) return { state: 'success', description: 'Not an agent\'s pull request' };

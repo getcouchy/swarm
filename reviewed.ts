@@ -22,13 +22,14 @@ import { fromEnv } from './lib/github.ts';
 import { pushRun } from './lib/metrics.ts';
 import { REVIEWED, checkToWaitFor, isReviewable, isSwarmPull, reviewedStatus } from './lib/rules.ts';
 import { autoMergeWanted, keepAutoMerge, toolsKeepAutoMerge } from './lib/automerge.ts';
-import { checkRoles, gatesInUse } from './lib/engine.ts';
+import { rolesFrom } from './lib/roles/index.ts';
+import type { Roles } from './lib/roles/index.ts';
 import type { CodeHost, PullRequest, Review } from './lib/hosts/types.ts';
 import type { Registry } from './lib/metrics.ts';
 import { isEntry } from './lib/entry.ts';
 
 /** What status() may be told instead of reading the environment and the settings. */
-export interface StatusOptions { creator?: string; keepMerge?: boolean; gates?: ReturnType<typeof gatesInUse> }
+export interface StatusOptions { creator?: string; keepMerge?: boolean; gates?: ReturnType<Roles['gates']> }
 
 /**
  * Posts the status for one PR unless its head already carries the same one. Returns { line, state }:
@@ -40,7 +41,7 @@ export interface StatusOptions { creator?: string; keepMerge?: boolean; gates?: 
 export async function status(
   gh: CodeHost,
   pr: PullRequest,
-  { creator = process.env.REVIEWED_CREATOR || '', keepMerge = toolsKeepAutoMerge(), gates = gatesInUse() }: StatusOptions = {},
+  { creator = process.env.REVIEWED_CREATOR || '', keepMerge = toolsKeepAutoMerge(), gates = rolesFrom().gates() }: StatusOptions = {},
 ): Promise<{ line: string; state: string }> {
   const reviews = await gh.reviews(pr.number);
   // Every function some role runs that gates a merge has its part: today the review's verdict.
@@ -115,7 +116,7 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
   // Settings the roles don't agree with stop this job, as they stop every agent.mjs command and the
   // sweep: never left running alone, deciding who merges from what's left of them.
   try {
-    checkRoles();
+    rolesFrom();
   } catch (e) {
     console.error((e as Error).message);
     process.exit(2);

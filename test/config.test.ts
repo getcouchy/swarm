@@ -8,7 +8,13 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { DEFAULTS, LABEL_NAMES, configFile, loadConfig, resolveConfig, toolsRoot } from '../lib/config.ts';
 import { DOCUMENTS, render, renderDocument, roleParts, vars } from '../lib/render.ts';
-import { ROLES, roleOf } from '../lib/rules.ts';
+import { rolesFrom } from '../lib/roles/index.ts';
+
+// The role a tick runs as, as agent.ts finds it: AGENT_ROLE's, under its name or one it had before; the default for none.
+const roleOf = (asked?: string) => {
+  const roles = rolesFrom();
+  return asked ? roles.get(asked)?.name ?? null : roles.default.name;
+};
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const acme = {
@@ -149,7 +155,7 @@ test('config: roles are the settings\', checked, and a file\'s replace the defau
 });
 
 test('roles: general, builder, pm and architect, under the names they had before too', () => {
-  assert.deepEqual(ROLES, ['general', 'builder', 'pm', 'architect']);
+  assert.deepEqual(rolesFrom().all().map((r) => r.name), ['general', 'builder', 'pm', 'architect']);
   for (const [asked, role] of [[undefined, 'general'], ['', 'general'], ['all', 'general'], ['general', 'general'], ['focus', 'builder'], ['builder', 'builder'],
     ['task-breakdown', 'pm'], ['shape', 'pm'], ['pm', 'pm'], ['architect', 'architect']]) {
     assert.equal(roleOf(asked), role, String(asked));

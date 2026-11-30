@@ -1,4 +1,4 @@
-// What each function's offer hands the agent, and what a job carries once the engine
+// What each function's offer hands the agent, and what a job carries once the role
 // and the command have added theirs (docs/specs/2026-11-30-typescript.md, "Jobs").
 // Every offer is one case of Offer, told apart by `job`, so code that reads a job reads
 // only the fields that kind has. These follow every offer() as it is.
@@ -67,12 +67,12 @@ export type Offer = FixOffer | MergeOffer | HoldOffer | ReviewOffer | UiReviewOf
 /** A job as `next` and `more` print it. */
 export type Job = Offer & {
   function: FunctionName;
-  repo?: RepoName;            // nextAcross() adds it; nextIn() answers for one repository
-  lock?: Ref;                 // the engine's: copied from the candidate's `lock`
-  claimed?: true;             // the engine's: it took the lock now, or the lock was mine already
-  then?: string;              // after()'s, from MORE
-  pass?: string;              // after()'s, when the function is passable
-  done?: string;              // after()'s, when the function has a completion
+  repo?: RepoName;            // role.choose() adds it
+  lock?: Ref;                 // the role's: copied from the candidate's `lock`
+  claimed?: true;             // the role's: it took the lock now, or the lock was mine already
+  then?: string;              // the loop's (roles/tick.ts, carrying), from MORE
+  pass?: string;              // the loop's, when the function is passable
+  done?: string;              // the loop's, when the function has a completion
   minutesToCeiling?: number;
   fit?: string;               // more's: when to take it, and what to claim first
 };
