@@ -1,7 +1,7 @@
 # UI review after the merge
 
-2026-11-30. Proposed, not yet approved: "Decisions", at the end, lists what
-Eric still has to choose, each with a recommendation, and what he has chosen. It changes step 9 of
+2026-11-30. Approved by Eric, with his decisions on the open questions
+("Decisions", at the end). "Rollout" says what is built. It changes step 9 of
 [Roles and functions](2026-11-29-roles-and-functions.md) (ui-review). Most of
 it is this repository's; two sections are getcouchy/couchy's and one is
 getcouchy/agent-runner's.
@@ -305,7 +305,34 @@ Each step is a pull request of its own.
 
 1. **ui-review on work items** (this repository; PROTOCOL.md, "The
    exceptions"). The function, its template, its tests, the settings, and the
-   pre-merge gate's removal. The sweep's two desk sections.
+   pre-merge gate's removal. The sweep's two desk sections. Built, with these
+   choices:
+   - **Whether an item waits is read from its labels**, not from its
+     comments and pull requests: it waits while it is in Review with no
+     `pass`, `partial` or `not-judged` label. Finding the work then costs no
+     request per item, where reading each item's merges and comments would
+     cost about three, on every `next` and every sweep. The sweep keeps the
+     label true: a merge takes it off, whoever moved the item to Review. A
+     `fail` label on an item in Review is from before its fix, so that item
+     waits.
+   - **The order is the tracker's**: the item longest in Review first, by
+     when it last changed, which is its merge unless someone has edited it
+     since. Reading every item's merges to order them exactly would cost the
+     same requests.
+   - **`done` checks `--at`** with GitHub's compare of the two commits, for
+     the one item, and takes its verdict without the check where no merged
+     pull request is linked to the item.
+   - **A work item's own verdict marker** carries the commit:
+     `<!-- agent: claude-ui-1 ui-review: fail at 1a2b3c4 -->`. A `fail` is
+     among the feedback `start` hands the builder who takes the item back;
+     an agent's other comments still are not.
+   - **A ui tick's lock is on a closed item**, so `finish` and the sweep's
+     lock checks read Review as well as the open items.
+   - **The owner's desk section** leaves out what a ui tick takes first only
+     where some role runs ui-review; elsewhere it lists all of Review, as
+     before.
+   - The sweep's `tend` hook, which only ui-review used, is gone with the
+     pre-merge gate.
 2. **The walk in a tick** (getcouchy/couchy). `AGENTS.md` and the skill. Then
    two ui ticks run for two days. Measure the items walked per tick, and read
    every `fail` by hand to see how often it is right.
@@ -318,23 +345,17 @@ Each step is a pull request of its own.
 
 ## Decisions
 
-For Eric. Each open one has a recommendation.
+Eric's answers, 2026-11-30:
 
-1. **Does the pre-merge gate go?** Recommended: yes. It has never run, a
-   function works on pull requests or on work items and not both, and a
-   failure found after the merge is back in Todo within a tick. Keeping it
-   means a second function (`ui-check`) for pull requests someone labels
-   `swarm/ui` by hand.
-2. **Where does a pass go?** Recommended: it stays in Review, with its
-   verdict, for you to move to Done from a view filtered by verdict. The
-   other choice is that `pass` moves it to Done and you see only `partial`,
-   `not-judged` and what you choose to spot-check. That would empty most of
-   the 80, and it is easy to switch to once step 2 shows how far a pass can
-   be trusted.
-3. **Does unwalked or failed work hold pre-prod's default tag?** Recommended:
-   yes, from step 4, with `preprod-tag.sh <ref>` as the way past it.
-4. **Does work that came back from QA come before new work, for builders
-   too?** Recommended: yes. It is the only thing that keeps one failure from
-   holding the verified commit for days.
-5. **How many ui ticks, and how long?** Decided by Eric, 2026-11-30: two. At
-   60 minutes each, until step 2's numbers say otherwise.
+1. **The pre-merge gate goes.** It never ran, a function works on pull
+   requests or on work items and not both, and a failure found after the
+   merge is back in Todo within a tick.
+2. **A pass stays in Review**, with its verdict, for the owner to move to
+   Done from a view filtered by verdict. Sending a pass straight to Done is
+   one change to make later, once step 2 shows how far a pass can be trusted.
+3. **Unwalked or failed work holds pre-prod's default tag**, from step 4, with
+   `preprod-tag.sh <ref>` as the way past it.
+4. **Work that came back from QA comes before new work, for builders too.**
+   It is the only thing that keeps one failure from holding the verified
+   commit for days.
+5. **Two ui ticks**, at 60 minutes each, until step 2's numbers say otherwise.

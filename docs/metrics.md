@@ -47,7 +47,7 @@ series (`count by (state) (swarm_pulls)`).
 | `swarm_issues` | gauge | `number`, `state`, `agent` | 1 for each ready work item (in Todo or In Progress): `locked` when an agent holds it, `claimable` when one could take it. One that is neither is left out: one with open sub-issues, one with a pull request open for it, one marked `swarm/hands-off`. Blockers are not looked up, so a blocked item reads `claimable`. |
 | `swarm_lock_age_seconds` | gauge | `number`, `agent`, `type` | How long the agent's lock has been on. `type` is `issue` (a work item) or `pull`. |
 | `swarm_overdue_age_seconds` | gauge | `number`, `kind`, `agent` | One series for each line on the desk: how long the item has been in that condition. 0 where the sweep has no time to measure from. An agent with several heartbeat comments has one line on the desk, from its newest. |
-| `swarm_limit_seconds` | gauge | `limit` | The limits the sweep ran with: `claim`, `ready`, `review`, `fix`, `hold`, `heartbeat`. |
+| `swarm_limit_seconds` | gauge | `limit` | The limits the sweep ran with: `claim`, `ready`, `review`, `uiReview`, `fix`, `hold`, `heartbeat`. |
 | `swarm_sweep_fixed` | gauge | `action` | What the last run fixed: `lock_lapsed`, `lock_doubled`, `label_migrated`, and, once the settings' `merge.keptBy` is `tools`, `auto_merge_on` and `auto_merge_off`. |
 | `swarm_needs_human_total` | counter | `type`, `agent` | Times a work item went to Needs Human or `swarm/needs-human` went onto a pull request. |
 | `swarm_hold_total` | counter | `agent` | Times `swarm/hold` went onto a pull request. |
@@ -81,6 +81,7 @@ The first of these that holds:
 | `unapproved` | Claims |
 | `draft` | Unfinished work nobody is on |
 | `review` | Pull requests waiting for review |
+| `ui-review` | Merged work waiting for a UI review |
 | `fix` | Pull requests that need work |
 | `held` | Pull requests set to merge that should not be |
 | `hold` | Pull requests held from merging |

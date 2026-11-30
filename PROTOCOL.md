@@ -48,7 +48,7 @@ What a work item's state means here:
 | Todo | ready for an agent to take |
 | In Progress, In Review | an agent has it, or a pull request for it is open, or it is split and its sub-issues are being built (see "Splitting a work item"); with none of these, it is ready again |
 | Needs Human | waiting on a person: an agent asked a question only they can answer, or needs a step only they can take (see "When to call a person"); no agent takes it |
-| Review | waiting on the owner's review; no agent takes it. Either a pull request that closes it merged and the owner is walking its acceptance criteria (QA), and it blocks nothing; or it is a technical design whose pull request waits for the owner to merge it, and it blocks until then |
+| Review | waiting on the owner's review; no agent builds on it or reviews it, and only a ui tick takes it, to walk it in a browser first (see "UI ticks"). Either a pull request that closes it merged and the owner is walking its acceptance criteria (QA), and it blocks nothing; or it is a technical design whose pull request waits for the owner to merge it, and it blocks until then |
 | Done | a pull request that closes it merged, and it needed no QA or passed it |
 | Canceled | not doing it |
 
@@ -63,14 +63,15 @@ or none of `area/api`, `area/tooling` and `area/ci`. A part of a split item
 goes to Done, and the item itself to Review or Done after its last part. Add
 `swarm/qa` to backend work whose result people will notice; nothing takes
 work out of Review but the owner, who moves it to Done when it passes, or back to
-Todo with a comment saying which criterion failed. Nothing takes work out of
+Todo with a comment saying which criterion failed, and a ui-review that fails
+it, whose comment says the same (see "UI ticks"). Nothing takes work out of
 Needs Human but the owner either, who moves it on (to Backlog or Todo) once
 they have answered. Don't move a work item to Review or Done yourself (`submit` moves
 a technical design to Review, and a "Task breakdown" item to Done), or to
 Needs Human other than with `needs-human`.
 
 An item back in Todo from Review is not new work: what shipped stays, and you fix
-only what the owner's comment says failed, on a fresh branch, in a new PR that
+only what the owner's comment, or the ui-review's, says failed, on a fresh branch, in a new PR that
 says `Closes <key>`. `next` tells you when an item came back (the job's
 `returned`: the merged PRs and the comments since); with no comment saying
 what failed, ask with `needs-human` rather than guess.
@@ -142,9 +143,7 @@ looks, until the label comes off. Only the owner adds or removes it.
 
 A pull request the agents opened carries `swarm/pr` for its whole life. That
 label, not the lock, is what lets the swarm review, fix and merge it.
-Put it on every PR you open. A PR for a work item labelled
-`platform/web` gets `swarm/ui` too (the job says so): it waits for a ui-review in a
-browser as well as the review (see "UI ticks").
+Put it on every PR you open.
 
 A person who wants the agents' review on their own PR, and nothing more, puts
 `swarm/review-only` on it. Review it like any other (step 2), and the
@@ -163,7 +162,6 @@ Every label this protocol owns starts with `swarm/` on GitHub, and is in the
 | `swarm/agent/<name>` | that agent is working on this work item or PR right now | the agent, for the length of its tick |
 | `swarm/pr` | a PR the agents opened, which they review, fix and merge | the agent that opens it |
 | `swarm/review-only` | a person's PR the agents review, and the `reviewed` check gates, but never fix, continue or merge | the PR's author or the owner |
-| `swarm/ui` | a PR that changes what people see: its work item is labelled `platform/web`. Its merge waits for a ui-review's verdict as well as the review's (see "UI ticks") | the agent that opens it, and the sweep on any that lacks it |
 | `swarm/focus` | a work item to take first, beside the sprint (see "Focus") | the owner only |
 | `swarm/task-breakdown` | make this work item ready to build: scope, acceptance criteria, labels, blockers, slices (see "PM ticks"); no tick builds it meanwhile | the owner only |
 | `swarm/design` | break it down, and design it in getcouchy/couchy-design: spec and wireframes (see "PM ticks"); no tick builds it meanwhile | the owner only |
@@ -217,7 +215,7 @@ the tools' functions (`node agent.mjs roles` prints them).
 | **Builder** | `builder` (once `focus`) | "run your builder tick" | fixes pull requests that need it, carries on unfinished work and starts new work items, only for work in focus ("Builder ticks") |
 | **PM** | `pm` (once `task-breakdown`, `shape` or `shaping`) | "run your pm tick" | breaks work down until an agent can build it ("PM ticks") |
 | **Architect** | `architect` | "run your architect tick" | writes a feature's technical design ("Architect ticks") |
-| **UI** | `ui` | "run your ui tick" | checks in a browser the pull requests that change what people see ("UI ticks") |
+| **UI** | `ui` | "run your ui tick" | walks merged work in a browser ("UI ticks") |
 
 A name a role had once still works, in `AGENT_ROLE` and in a prompt that says
 it ("run your <that name> tick").
@@ -605,8 +603,7 @@ every `swarm/pr` PR. What they couldn't change is listed on the Agent desk.
 
 - **Where `reviewed` is a required check, auto-merge goes on when the PR opens** (when it leaves draft, if it started as one). The `reviewed` status on
   the PR's head is GitHub's own record of the review: green once the latest
-  verdict of every function that gates a merge is `ok` (the review's,
-  and on a PR labelled `swarm/ui` the ui-review's too),
+  verdict of every function that gates a merge is `ok` (today the review's alone),
   waiting until then and while `swarm/needs-human` or `swarm/hold`
   is on the PR, red on a `changes`. Another function's verdict ends with its own
   name in the marker, `<!-- agent: <your name> <function>: ok -->`, and its
@@ -887,31 +884,60 @@ the idea to QA, and who checks what along it.
 
 ## UI ticks
 
-A ui tick checks in a browser the pull requests that change what people see;
-it builds nothing. Its prompt says "run your **ui tick** as `<name>`" (with the
-tool: `AGENT_ROLE=ui`). It has a name and label of its own
-(`swarm/agent/claude-ui-1`) and takes one job at a time: a non-draft PR labelled
-`swarm/ui`, or whose work item is labelled `platform/web`, with no ui-review
-verdict since its last push; those in focus first, then the oldest. Never one
-you opened or pushed to in this session.
+A ui tick walks merged work in a browser. It builds nothing, reviews no code,
+and merges nothing. Its prompt says "run your **ui tick** as `<name>`" (with
+the tool: `AGENT_ROLE=ui`). It has a name and label of its own
+(`swarm/agent/claude-ui-1`).
 
-Check out its branch and start the web app as your repository's `AGENTS.md`
-says for its web smoke. Walk each of the work item's acceptance checks
-(`agent.mjs show <key>`) in a browser with Playwright, at 1440 × 900 and at
-390 × 844, and save a screenshot of each. Attach them to the work item
-(`agent.mjs attach <key> <file.png>…`), so the owner sees what you saw. Then
-give your verdict:
+Pull requests merge without waiting for it. Its work is every work item in
+Review that no ui-review has given a verdict since its last merge, the
+one longest there first, in focus or not. It leaves a design that waits there
+for the owner's merge (`swarm/tech-design`, `swarm/design`), an item marked
+`swarm/hands-off`, and one another agent holds. `next` locks the item where it
+is, in Review: the one place an agent's label goes on merged work.
+
+Start the app once, on `main`, as your repository's `AGENTS.md` says for a
+ui tick, and keep it for the whole tick. A finished walk doesn't end the tick,
+and the next item needs no new start while the app's commit contains that
+item's last merge (the job's `contains`). A ui tick is longer than the others,
+since it pays for that start once: its limit and ceiling are its role's own in
+the settings, and `next` and `more` count by them (the job's
+`minutesToCeiling`). For each item:
+
+1. Read it with its comments (`agent.mjs show <key>`). Check first whatever
+   an earlier failure says failed.
+2. Walk each acceptance check the way a person would, at 1440 × 900 and at
+   390 × 844. Judge from what you see in the browser, never from the code.
+3. Save a screenshot of each check and attach them
+   (`agent.mjs attach <key> <file.png>…`), so the owner sees what you saw.
+4. Give your verdict:
 
 ```bash
-node ../swarm/agent.mjs done <PR> --as=ui-review --verdict=ok --body=<what you checked.md>
+node ../swarm/agent.mjs done <key> --as=ui-review --verdict=pass --at=<the commit you walked> --body=<what you checked.md>
 ```
 
-Give `changes` for anything that doesn't do what the work item says, or that
-breaks at either size, and say what and where: a ui-review's `changes` is the
-PR's fix job, like a review's. Give `ok` when every check holds at both sizes.
-On a PR labelled `swarm/ui`, `reviewed` waits for this verdict and the
-review's, so it merges once both are `ok`. A ui tick reviews no code, and fixes
-and merges nothing.
+| Verdict | When | The work item |
+| --- | --- | --- |
+| `pass` | every check seen working, at both sizes | stays in Review, for the owner |
+| `partial` | nothing failed, but the app's data couldn't show some checks: say which | stays in Review |
+| `not-judged` | a browser can't show it at all (an iOS-only sheet) | stays in Review |
+| `fail` | a check seen failing, or broken at either size | goes back to Todo |
+
+`done` refuses a commit that lacks the item's last merge, so a stale checkout
+can't pass new work. It posts what you checked as a comment that ends with
+your marker (`<!-- agent: <your name> ui-review: pass at <commit> -->`), puts
+the verdict's label on the item in place of any earlier one, moves a failed
+item to Todo, and takes your lock off. The four verdicts are the labels of
+Linear's `qa-verdict` label group (`pass`, `partial`, `fail`,
+`not-judged`), which takes one label for each item.
+
+A `fail` is the next builder's job, and your comment is all that builder
+gets: name the check that failed in the item's own words, the steps to
+reproduce it, and what you saw. A defect inside a check that otherwise holds
+(a sentence printed twice, a toast worded differently) is a note for the
+owner, not a failure. Never move a work item to Done: a pass waits in
+Review for the owner. When another pull request for the item merges, the
+sweep takes the verdict's label off, and the item is walked again.
 
 ## What you may take
 

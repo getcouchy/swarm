@@ -36,6 +36,7 @@ card, and QA. Nothing else waits on the owner unless an agent hits a real fork
 | **PM** (task breakdown) | How a merged design's issue sequence, and work that did not come through the architect, become work items an agent can build without asking | Redesigns; builds | The work item, the spec, the technical design | Work items (`PROTOCOL.md`, "PM ticks") |
 | **Builder** | Everything inside one work item | Redesigns: a wrong design goes back to the architect | The work item, the repository's rules | Pull requests |
 | **Reviewer** | `ok` or `changes` on one pull request | Reviews a PR it wrote in the same session | The PR, its work item, the rules, the item's other PRs **(new)** | A verdict |
+| **UI tick** | `pass`, `partial`, `fail` or `not-judged` on one merged work item, from what a browser shows | Takes the code as evidence; moves work to Done | The work item, the running app | A verdict with screenshots: a comment, and the verdict's label from Linear's `qa-verdict` label group |
 | **CI and the sweep** | Nothing: they check what is written down | | | Statuses, the desk, metrics |
 | **Auditor** **(new)** | What the numbers miss | Changes code | The whole codebase, with no brief from the architect | A report, read by the owner |
 
@@ -193,10 +194,17 @@ design, and the architect's design is reviewed by another agent.
 
 ### 8. QA
 
-- **Who:** the owner, when a work item reaches the Review state.
-- **What:** walk the acceptance checks in the deployed build. Pass moves it
-  to Done. A fail goes back to Todo with a comment naming the check that
-  failed; the fix is a new PR for that check only.
+- **Who:** a ui tick first, then the owner, when a work item reaches the
+  Review state.
+- **The ui tick** walks the acceptance checks in a browser, on the app built
+  from `main`, and leaves a verdict with screenshots (`PROTOCOL.md`, "UI
+  ticks"): a comment, and one of the labels in Linear's `qa-verdict` label
+  group (`pass`, `partial`, `fail`, `not-judged`). A pass stays in Review. A
+  fail goes back to Todo with a comment naming the check that failed.
+- **The owner** walks what the ui tick passed or couldn't judge, in the
+  deployed build. Pass moves it to Done. A fail goes back to Todo with a
+  comment naming the check that failed; the fix is a new PR for that check
+  only.
 
 ### 9. Watch
 
@@ -230,6 +238,7 @@ design, and the architect's design is reviewed by another agent.
 | The code breaks a rule lint knows | CI | 7 |
 | The code breaks a rule lint does not know | Reviewer | 7 |
 | The plan was wrong and the work is fanning out | The sweep's count, then the architect | 9 |
+| It does not do what its work item said, in a browser | A ui tick's walk | 8 |
 | It does not do what the spec said | The owner's QA | 8 |
 | A smell nobody has named yet | The audit | 9 |
 | The architect is wrong | The agent that reviews its designs and rule changes; the audit; pull requests against its own estimates in the digest | 3, 9 |
@@ -243,6 +252,7 @@ design, and the architect's design is reviewed by another agent.
 | Hand-off | Architect | The merged design fails `design.mjs` | couchy-design's hand-off moves the "Technical design" work item to Todo with the problems, and files no "Task breakdown" one until the fix merges |
 | Builder | Architect | The design section is wrong | Pause the work item with the question |
 | Sweep | Architect | A work item passes its expected pull request count | The stop, and a line on the desk |
+| UI tick | Builder | A check fails in the browser | Back to Todo with a comment (`done --verdict=fail`) |
 | Owner (QA) | Builder | A check fails | Back to Todo with a comment |
 | Audit | Architect and owner | A new kind of smell | The report; the architect turns what the owner accepts into rules |
 

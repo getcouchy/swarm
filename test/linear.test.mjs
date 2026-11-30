@@ -505,6 +505,37 @@ test('Review state: no agent takes an item there and it blocks nothing; merges m
   assert.equal(await noQa.setStage('COU-1', 'qa'), 'completed', 'a team with no Review state sends it to Done');
 });
 
+test('a merge takes a ui-review\'s verdict off its item, whoever moved the item to Review', async () => {
+  const verdict = (id, name) => ({ id, name, parent: { id: 'g-v', name: 'qa-verdict' } });
+  const fake = fakeLinear({
+    states: [...STATES, QA_STATE],
+    labels: [{ id: 'l-app', name: 'area/app' }, verdict('l-pass', 'pass'), verdict('l-fail', 'fail')],
+    issues: [
+      item(1, { stateId: 's-qa', labelIds: ['l-app', 'l-pass'] }), // walked, then a second PR for it merged; Linear's own link kept it in Review
+      item(2, { stateId: 's-doing', labelIds: ['l-app', 'l-fail'] }), // failed, sent back, and now its fix has merged
+      item(3, { stateId: 's-qa', labelIds: ['l-pass'] }), // walked, and nothing has merged for it since
+      item(4, { stateId: 's-done', labelIds: ['l-pass'] }), // the owner's Done is final
+    ],
+  });
+  const now = Date.parse('2026-11-16T12:00:00Z');
+  const merged = (number, body) => ({ number, title: `PR ${number}`, body, merged_at: '2026-11-16T10:00:00Z', html_url: `https://github.com/getcouchy/couchy/pull/${number}` });
+  const closedPulls = async () => [merged(60, 'Closes COU-1'), merged(61, 'Closes COU-2'), merged(62, 'Closes COU-4')];
+  const first = await followPulls(t({ repo: 'getcouchy/couchy', closedPulls }, client(fake)), { pulls: [], now });
+  assert.deepEqual(first.lines, [
+    'COU-1: `qa-verdict/pass` taken off: PR #60 merged since that verdict.',
+    'COU-2 is in Review: PR #61 merged.',
+    'COU-2: `qa-verdict/fail` taken off: PR #61 merged since that verdict.',
+  ]);
+  assert.deepEqual(fake.issues.map((i) => i.labelIds), [['l-app'], ['l-app'], ['l-pass'], ['l-pass']]);
+  assert.deepEqual(fake.issues.map((i) => i.stateId), ['s-qa', 's-qa', 's-qa', 's-done']);
+  // Once for each merge: a verdict given after it stays.
+  fake.issues[0].labelIds.push('l-pass');
+  const stored = `<!-- swarm-linked: ${JSON.stringify(first.linked)} -->`;
+  const again = await followPulls(t({ repo: 'getcouchy/couchy', closedPulls }, client(fake)), { pulls: [], stored, now });
+  assert.deepEqual(again.lines, []);
+  assert.deepEqual(fake.issues[0].labelIds, ['l-app', 'l-pass']);
+});
+
 test('Review state: a technical design there has not merged, so it still blocks; no tick takes it', async () => {
   const fake = fakeLinear({
     states: [...STATES, QA_STATE],

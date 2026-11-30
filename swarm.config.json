@@ -21,10 +21,10 @@
     "labels": ["platform/web", "platform/ios", "area/app"],
     "skipLabels": ["area/api", "area/tooling", "area/ci"]
   },
-  "uiReview": { "labels": ["platform/web"] },
+  "uiReview": { "verdicts": "qa-verdict" },
   "merge": { "method": "squash", "keptBy": "tools" },
   "tick": { "minutes": 20, "ceiling": 45 },
-  "sweep": { "claimMinutes": 90, "readyHours": 4, "reviewHours": 4, "fixHours": 2, "holdHours": 24, "heartbeatHours": 8 },
+  "sweep": { "claimMinutes": 90, "readyHours": 4, "reviewHours": 4, "uiReviewHours": 12, "fixHours": 2, "holdHours": 24, "heartbeatHours": 8 },
   "bots": { "prefix": "couchy-", "org": "getcouchy", "env": "COUCHY" },
   "tracker": "linear",
   "linear": {
@@ -43,6 +43,6 @@
     "builder": { "functions": ["fix", "resume", "start"], "scope": "focus", "aliases": ["focus"] },
     "pm": { "functions": ["breakdown"], "aliases": ["task-breakdown", "shape", "shaping"] },
     "architect": { "functions": ["tech-design"] },
-    "ui": { "functions": ["ui-review"] }
+    "ui": { "functions": ["ui-review"], "tick": { "minutes": 60, "ceiling": 90 } }
   }
 }
