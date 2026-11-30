@@ -186,9 +186,8 @@ don't offer what that Node lacks.
 
 Every script at the top (`agent`, `bots`, `design`, `page`, `render`,
 `reviewed`, `sweep`) moves to a `.ts` file of the same name that exports
-`main`. Each `.ts` checks the Node version first, then calls `main` only when
-it is run directly. Until every caller has moved, its `.mjs` stays as a
-shim:
+`main`, and calls it only when it is run directly. Until every caller has
+moved, its `.mjs` stays as a shim:
 
 ```js
 #!/usr/bin/env node
@@ -209,9 +208,16 @@ await main(process.argv.slice(2), { self: new URL(import.meta.url) });
   builds `entry` from it, so the `then` commands name the file the agent ran,
   and `bots.ts git-setup` writes the name that ran it into git config. Once
   callers run `agent.ts`, the same code names `agent.ts`.
-- **`main` replaces the path comparison.** A `.ts` run directly calls
-  `main(process.argv.slice(2), { self: new URL(import.meta.url) })`; one
-  imported by its shim or a test does nothing until it is called.
+- **Only the shim can check the Node version.** An old Node fails to load a
+  `.ts` (`ERR_UNKNOWN_FILE_EXTENSION`) before any line of it runs. Once the
+  shims are gone, `node agent.ts` on an old Node prints Node's own error.
+  `engines` and the tombstones' message are all that say why.
+- **`import.meta.main` replaces the path comparison.** Each `.ts` ends with
+  `if (import.meta.main) await main(process.argv.slice(2), { self: new
+  URL(import.meta.url) })`. On Node 22.23 it is `true` when the file is run
+  directly, through a symlink too (where today's comparison is false), and
+  `false` when the shim or a test imports it. That was tried here; 22.18 has
+  to be confirmed before step 1 merges.
 
 `bots.mjs` prints its usage from its own leading comment. That comment moves
 to `bots.ts`, which reads its own file as now.
@@ -244,18 +250,27 @@ The shims stay through steps 1 to 6 and come out in steps 7 and 8 of
 3. **Old git configs mend themselves.** In step 7, `bots.mjs git-credential`
    rewrites the helper in the clone's git config to `bots.ts`, then answers
    as usual.
-4. **Nothing runs a shim for 14 days.** From step 7, each shim prints one
-   stderr line naming the `.ts` to run instead, and the event line of a
-   command that came through a shim carries `"via": "agent.mjs"`.
-   agent-runner's `Event` ignores fields it doesn't know, so the line changes
-   nothing there. Step 8 waits until no event line has carried `via` for 14
-   days.
+4. **What runs each shim is checked, not waited out.** From step 7, each
+   shim prints one stderr line naming the `.ts` to run instead. Silence alone
+   proves nothing, though: only `agent.mjs` writes event lines, and a clone
+   outside the runner has no `TICK_EVENTS_FILE`. So each shim names what tells
+   us its callers are gone:
+
+   | Shim | Its callers | What shows they've moved |
+   | --- | --- | --- |
+   | `agent.mjs` | agents, by path; old clones' handoff | A command through it carries `"via": "agent.mjs"` on its event line. Step 7's agent-runner PR reads `via` into `report.Event` and counts it (`tick_shim_commands_total`). Step 8's PR cites the query that shows it flat for 14 days. |
+   | `bots.mjs` | agents' `export` and `git-setup`; git configs' credential helpers | The same `via`, and the same counter, for `bots.mjs git-setup`. A git config rewrites itself when it is next used (item 3). One never used again meets the tombstone, which says to run `bots.ts git-setup`. |
+   | `reviewed.mjs`, `sweep.mjs` | the chart's CronJobs | `helm get values` on the deployed release names `.ts`. |
+   | `page.mjs` | couchy's `needs-human-page.yml` | That workflow on couchy's main names `page.ts`. |
+   | `design.mjs`, `render.mjs` | agents and people, by hand | No caller outside this repository, and none in it, by `git grep`. |
+
+   Step 8's PR lists each row's evidence.
 
 Step 8 replaces each shim with a tombstone: a file that runs nothing, prints
-which `.ts` to run (and, for `agent.mjs`, to update the clone: `git -C
-../swarm pull`), and exits 2. A clone nobody used during the 14 days then
-fails with an instruction, not a stack trace. The tombstones are deleted 30
-days later.
+which `.ts` to run and that it needs Node 22.18 or later (for `agent.mjs`,
+also to update the clone: `git -C ../swarm pull`), and exits 2. A clone
+nobody used during the 14 days then fails with an instruction, not a stack
+trace. The tombstones are deleted 30 days later.
 
 ### Order of the move
 
@@ -278,7 +293,16 @@ from an existing typedef or from the code.
 
 The sketches here and in "Roles and adapters behind interfaces" compile
 together under the `tsconfig.json` above, with TypeScript 5.9.3. Only the
-parts marked `…` were stubbed. A sketch is checked, not just plausible.
+parts marked `…` were stubbed. Beside them, a file of `@ts-expect-error`
+checks holds what the types are for. Each of these fails to compile:
+
+- a `ReadView` that writes;
+- a fix function whose candidate offers a review job;
+- an offer, with its return type written, that has a misspelt field;
+- reading an optional input as always there.
+
+The same check showed that, without the written return type, the misspelt
+field compiles ("Functions").
 
 ### Names and references: `lib/refs.ts`
 
@@ -324,7 +348,6 @@ export interface TickTimes { minutes: number; ceiling: number }
 
 /** A role as swarm.config.json writes it. */
 export interface RoleSettings {
-  kind?: string;                   // a RoleKind's name ("Roles and adapters"): `ordered` when left out
   functions: string[];
   scope?: Scope;
   heartbeat?: boolean;
@@ -334,7 +357,6 @@ export interface RoleSettings {
 
 /** A role's settings once checkRole() has filled in their defaults. Still names: resolveRoles() makes the Role (lib/roles/). */
 export interface RoleConfig {
-  kind: string;
   functions: string[];
   scope: Scope;
   heartbeat: boolean;
@@ -614,8 +636,8 @@ export interface CodeHost {
   statuses(sha: string): Promise<CommitStatus[]>;
   setStatus(sha: string, status: CommitStatus): Promise<void>;
   requiredChecks(branch?: string): Promise<string[]>;
-  enableAutoMerge(pr: PullRequest, method?: MergeMethod): Promise<void>;
-  disableAutoMerge(pr: PullRequest): Promise<void>;
+  enableAutoMerge(n: number, method?: MergeMethod): Promise<void>;   // by number: the adapter finds its own id
+  disableAutoMerge(n: number): Promise<void>;
   addLabel(n: number, name: string): Promise<void>;
   removeLabel(n: number, name: string): Promise<void>;
   comments(n: number): Promise<{ id: number; body: string; user: { login: string }; created_at: string }[]>;
@@ -631,6 +653,12 @@ import type { PullRequest } from '../types.ts';
 
 export interface GitHubPull extends PullRequest { node_id: string }   // for the GraphQL auto-merge mutations
 ```
+
+Auto-merge takes a PR's number, not the PR. GitHub's mutations need the
+PR's `node_id`, which `PullRequest` doesn't carry, so a signature that took a
+`PullRequest` would force the adapter to cast it. Given the number, the
+adapter reads its own `GitHubPull` (`pull(n)`, already read in the same
+command, so answered from the snapshot) and takes the id from it.
 
 The `status` and `conclusion` unions are GitHub's documented values. If GitHub
 adds one, the code still runs. Only a `switch` that the types say is
@@ -678,38 +706,69 @@ declare function shape(raw: IssueNode): LinearItem;
 ### The client every function reads: `lib/client.ts`
 
 `tracker()` in `workitems.ts` joins the code host and the tracker into one
-client, and becomes `joinClient()` here.
-Functions see only it, through a snapshot. Overloads let one method take
-either ref and say what comes back for each.
+client, and becomes `joinClient()` here. The client is written out, not
+derived from `CodeHost`, so a reader sees what a function may call. It comes
+in two parts. `ClientReads` is what the functions' read-only methods may call,
+and `Client` adds the writes. The contract's "reads only through `view`, and
+writes nothing" then becomes a type ("Functions", below).
 
 ```ts
-import type { CodeHost, HostIssue, PullRequest } from './hosts/types.ts';
-import type { Key, Ref } from './refs.ts';
-import type { WorkItem, WorkItemProvider, WorkItems } from './trackers/types.ts';
+import type { CheckRun, CodeHost, Commit, CommitStatus, HostIssue, MergeMethod, PullRequest, Review } from './hosts/types.ts';
+import type { Key, Ref, RepoName } from './refs.ts';
+import type { Comment, Stage, WorkItem, WorkItemProvider, WorkItems } from './trackers/types.ts';
 
 /** An item the rules read: a work item, or the host's issue or pull request. */
 export type Issue = WorkItem | HostIssue;
 
-export interface Client extends Omit<CodeHost, 'issue' | 'addLabel' | 'removeLabel' | 'comments' | 'comment' | 'editComment' | 'events' | 'editIssue' | 'labelled'> {
-  readonly items: WorkItems;
+export interface LabelEvent { event: 'labeled' | 'unlabeled'; label: { name: string }; created_at: string }
+
+/** What a function may read, in one repository: the host's pull requests and the tracker's work items. */
+export interface ClientReads {
+  readonly repo: RepoName;
+  // Pull requests, from the host
+  openPulls(): Promise<PullRequest[]>;
+  pull(n: number): Promise<PullRequest>;
+  reviews(n: number): Promise<Review[]>;
+  checks(sha: string): Promise<CheckRun[]>;
+  commit(sha: string): Promise<Commit>;
+  requiredChecks(branch?: string): Promise<string[]>;
+  labelled(label: string): Promise<HostIssue[]>;     // the host's PRs only: the swarm's issues are work items
+  // Work items, from the tracker; a Ref reaches either
   issue(ref: Key): Promise<WorkItem | null>;
   issue(ref: number): Promise<HostIssue>;
+  openIssues(labels?: string[]): Promise<WorkItem[]>;
+  subIssues(ref: Ref, depth?: number): Promise<WorkItem[]>;
+  blockers(item: Issue): Promise<Issue[]>;
+  blocking(item: Issue): Promise<Issue[]>;
+  links(ref: Ref): Promise<{ url: string; title: string }[]>;
+  comments(ref: Ref): Promise<Comment[]>;
+  events(ref: Ref): Promise<LabelEvent[]>;
+  seen(key: Key): WorkItem | null;
+}
+
+/** What the commands, the sweep and the functions' writing methods may also do. */
+export interface Client extends ClientReads {
+  readonly items: WorkItems;
   addLabel(ref: Ref, name: string): Promise<void>;
   removeLabel(ref: Ref, name: string): Promise<void>;
-  comment(ref: Ref, body: string): Promise<unknown>;
-  openIssues(labels?: string[]): Promise<WorkItem[]>;
-  labelled(label: string): Promise<HostIssue[]>;   // the host's PRs only: the swarm's issues are work items
-  blockers(item: Issue): Promise<Issue[]>;
-  // … the rest of tracker()'s methods, each typed by the provider method it forwards to.
+  comment(ref: Ref, body: string): Promise<Comment | null>;
+  editComment(id: string | number, body: string): Promise<void>;
+  setStage(key: Key, stage: Stage): Promise<Stage>;
+  createReview(n: number, body: string): Promise<Review>;
+  setStatus(sha: string, status: CommitStatus): Promise<void>;
+  enableAutoMerge(n: number, method?: MergeMethod): Promise<void>;
+  disableAutoMerge(n: number): Promise<void>;
+  // … createIssue, editIssue, relate, attach, addLink: the rest of tracker()'s writes, each typed the same way
+  rateLimitRemaining(): number | null;
   workItemsRateLimitRemaining(): number | null;
   workItemsComplexityRemaining(): number | null;
 }
 
-/** A snapshot of a client (snapshot.ts): its reads remembered for one command. */
-export type View = Client & {
-  readonly client: Client;
-  fresh(): View;
-};
+/** A snapshot (snapshot.ts): a client's reads remembered for one command; its writes pass straight through. */
+export type View = Client & { readonly client: Client; fresh(): View };
+
+/** The same snapshot, typed to read only: what candidates(), offer() and overdue() get. */
+export type ReadView = ClientReads & { fresh(): ReadView };
 
 export declare function snapshot(gh: Client | View, seed?: { openIssues?: WorkItem[]; openPulls?: PullRequest[] }): View;
 
@@ -717,24 +776,44 @@ export declare function snapshot(gh: Client | View, seed?: { openIssues?: WorkIt
 export declare function joinClient(host: CodeHost, provider: WorkItemProvider): Client;
 ```
 
-`View` is a `Client` with two more fields, so a function can't tell whether
-it is reading a snapshot. That is the point of a snapshot: every read the
-function makes is answered the same way, from memory or not.
+A `View` is a `ReadView` as it is, with no cast: the engine holds the `View`
+and hands it to a function's read-only methods. That is the same object at
+run time, so a function could still cast its way to a write. The types make
+writing in `candidates()` something a reviewer sees, not something that
+compiles by accident. The contract test keeps checking it at run time.
+
+A function can't tell whether it is reading a snapshot, which is the point of
+one: every read it makes is answered the same way, from memory or not.
 
 ### Functions: `lib/functions/types.ts`
 
-From #59's typedefs. The change that matters is that the types now say what
-the typedefs could only describe. `read` was `object`, so nothing checked
-that what `candidates()` reads is what `offer()` expects; now it is a type
-parameter. Also, a candidate that can't be taken is a different type from one
-that can, and only one that can reaches `offer()`.
+From #59's typedefs, with three changes the types make possible:
+
+- **A candidate carries its own `offer()`.** Today `candidates()` puts what
+  `offer()` will need in `read`, an `object`, and the engine passes the
+  candidate back to the same function's `offer()`. Nothing checks that the
+  two agree, or that a candidate goes back to the function it came from. As a
+  closure, what `candidates()` read stays inside the candidate. The function
+  has no second type parameter to explain, and one function's candidate
+  can't be handed to another's `offer()`.
+- **What can't be taken is its own type.** Only a `Takeable` has an
+  `offer()`, so the engine can't offer a `Skipped` one.
+- **The read-only methods get a `ReadView`.** `candidates()`, `offer()`
+  (through what it closes over) and `overdue()` read; `tend()` and
+  `complete()` write, and get a `View`.
+
+This changes nothing at run time. The engine already passes `offer()` the view
+and context that `candidates()` got (`nextAcross()`), so the closure holds
+exactly what the arguments carried. The cost is that a candidate is no longer
+plain data. The contract test's `fn.offer(c, view, ctx)` becomes `c.offer()`.
 
 ```ts
 import type { Scope } from '../config.ts';
 import type { PullRequest, Review } from '../hosts/types.ts';
-import type { Client, Issue, View } from '../client.ts';
-import type { Key, Ref, RepoName } from '../refs.ts';
+import type { Issue, ReadView, View } from '../client.ts';
+import type { Ref, RepoName } from '../refs.ts';
 import type { Stage } from '../trackers/types.ts';
+import type { Completion, FunctionCommand } from '../args.ts';
 import type { Offer } from './jobs.ts';
 
 export const FUNCTION_NAMES = ['fix', 'auto-merge', 'review', 'resume', 'start', 'breakdown', 'tech-design', 'ui-review'] as const;
@@ -755,42 +834,29 @@ interface CandidateBase {
   focus: Ref | null;               // the item in focus that puts it in focus
 }
 
-/** Something a function can act on now. `R` is what candidates() read that offer() needs. */
-export interface Takeable<R> extends CandidateBase {
+/** Work the function can take now. The engine claims `lock`, when there is one, then calls offer(). */
+export interface Takeable<TOffer extends Offer = Offer> extends CandidateBase {
   why: null;
   weight?: number;                 // against other repositories' first candidates: higher first
-  lock?: Ref;                      // what the engine locks before offering it, when the function locks
-  mine?: boolean;                  // my lock is on it already
-  read: R;
+  lock?: Ref;                      // the engine claims it, and copies it onto the job
+  mine?: boolean;                  // my lock is on it already: picked back up, not claimed again
+  /** Builds its job from what candidates() read. Writes nothing. */
+  offer(): Promise<TOffer>;
 }
 
-/** Something it can't, and why: `next` lists it as skipped. */
+/** Work it can't take, and why: `next` lists it as skipped. */
 export interface Skipped extends CandidateBase {
   why: string;
 }
 
-export type Candidate<R> = Takeable<R> | Skipped;
-export const takeable = <R>(c: Candidate<R>): c is Takeable<R> => c.why === null;
-
-/** Any function, whatever its R: R stays inside it, since the engine passes candidates() straight to its offer(). */
-export type AnyFunction = SwarmFunction<any, Offer>;
+export type Candidate<TOffer extends Offer = Offer> = Takeable<TOffer> | Skipped;
+export const takeable = <T extends Offer>(c: Candidate<T>): c is Takeable<T> => c.why === null;
 
 /** One part of the `reviewed` status. */
 export interface Gate { state: 'success' | 'pending' | 'failure'; description: string }
 
 /** The sweep's limits, as sweep() takes them: `claim` in minutes, the rest in hours. Not the settings' names (`claimMinutes`…). */
 export interface Limits { claim: number; ready: number; review: number; fix: number; hold: number; heartbeat: number }
-
-/** What a command prints. `released` is what it took the agent's lock off. */
-export type CommandOutput = { released?: Ref[] } & Record<string, unknown>;
-
-export interface CommandCtx { client: Client; me: string }
-
-export interface FunctionCommand {
-  usage: `${string} ${string}`;    // starts with its name
-  run(args: string[], ctx: CommandCtx): Promise<CommandOutput>;
-  handsTo?: FunctionName;
-}
 
 /** A line of the sweep's Agent desk. `key` tells one line from another across runs (`review:57`). */
 export interface DeskLine {
@@ -802,129 +868,286 @@ export interface DeskLine {
   since?: string;
 }
 
-/**
- * One kind of work. `R` is what its candidates carry for offer(); `J` the jobs it hands out.
- * A function's module is `export default { … } satisfies SwarmFunction<…>`, so its own R and J are checked.
- */
-export interface SwarmFunction<R = unknown, J extends Offer = Offer> {
+/** One kind of work. `TOffer` is the jobs it hands out: `SwarmFunction<ReviewOffer>` hands out review jobs. */
+export interface SwarmFunction<TOffer extends Offer = Offer> {
   name: FunctionName;
   summary: string;
-  jobs: readonly J['job'][];       // the kinds of job it hands out: no kind it can't
+  jobs: readonly TOffer['job'][];
   on: 'pull' | 'item';
   locks: boolean;
   passable: boolean;
   queues?: boolean;
   holds?: readonly Stage[];
   wants?(item: Issue): boolean;
-  candidates(view: View, ctx: Ctx): Promise<Candidate<R>[]>;
-  offer(c: Takeable<R>, view: View, ctx: Ctx): Promise<J>;
+  /** Everything it could act on in one repository: those it can take first, best first, then those it can't and why. */
+  candidates(view: ReadView, ctx: Ctx): Promise<Candidate<TOffer>[]>;
   idle?(ctx: Ctx): string;
   gate?(pr: PullRequest, reviews: Review[]): Gate | null;
-  complete?(ref: Ref, args: string[], ctx: CommandCtx): Promise<CommandOutput>;
-  doneArgs?: string;
+  /** `agent.mjs done <ref>`: what the tools write when its job is done ("Command inputs", below). */
+  complete?: Completion;
   tend?(view: View, ctx: { now: number; limits: Limits }): Promise<string[]>;
   commands?: Record<string, FunctionCommand>;
-  overdue?(view: View, ctx: { now: number; limits: Limits; released?: ReadonlySet<Ref> }): Promise<DeskLine[]>;
+  overdue?(view: ReadView, ctx: { now: number; limits: Limits; released?: ReadonlySet<Ref> }): Promise<DeskLine[]>;
 }
 ```
 
-Every function lives in one registry, whatever its `R` and `J`. The engine
-always calls a function's `candidates()` and its `offer()` together, so `R`
-never leaves the function, and the registry can hold each one as
-`SwarmFunction<any>`:
+Every function is in one registry, with no `any`:
 
 ```ts
 // lib/functions/index.ts
-import type { AnyFunction, FunctionName } from './types.ts';
-
 export const FUNCTIONS = {
   fix, 'auto-merge': autoMerge, review, resume, start, breakdown, 'tech-design': techDesign, 'ui-review': uiReview,
-} satisfies Record<FunctionName, AnyFunction>;
+} satisfies Record<FunctionName, SwarmFunction>;
 ```
 
-`satisfies Record<FunctionName, …>` replaces half of `assertFunction()`.
-Leaving a function out of the registry, or naming one twice, no longer
-compiles. `assertFunction()` stays for what types can't say: that a name
-matches its pattern, that `templates/functions/<name>.md` exists, and that a
-command's `usage` starts with its name. `isFunctionName(name): name is
+A `SwarmFunction<ReviewOffer>` is a `SwarmFunction` as it is, since what it
+hands out is one kind of `Offer`. Leaving a function out of the registry, or
+naming one twice, doesn't compile. `isFunctionName(name): name is
 FunctionName` is the one place a role's names from the settings become
 `FunctionName`s.
 
-`satisfies` on each function's module is what makes `R` and `J` real:
+A function's module writes its offer's return type out:
 
 ```ts
 // lib/functions/review.ts
 export default {
   name: 'review',
   jobs: ['review'],
-  async candidates(view, ctx) { /* … */ return [{ ref: pr.number, why: null, focus, read: { pr } }]; },
-  async offer({ focus, read: { pr } }) {       // `pr` is a PullRequest here, not an object
-    return { job: 'review', pull: pr.number, title: pr.title, ...(focus != null ? { focus: true } : {}) };
+  async candidates(view, ctx) {
+    // …
+    return [{
+      ref: pr.number, why: null, focus,
+      offer: async (): Promise<ReviewOffer> => ({ job: 'review', pull: pr.number, title: pr.title, ...(focus != null ? { focus } : {}) }),
+    }];
   },
   // …
-} satisfies SwarmFunction<{ pr: PullRequest }, ReviewOffer>;
+} satisfies SwarmFunction<ReviewOffer>;
 ```
+
+The written return type matters. `satisfies` doesn't check an inferred return
+type for fields it doesn't list, so without `Promise<ReviewOffer>` an offer
+that returns `reviewOnyl: true` compiles. With it, the misspelling is an error.
+A lint rule in step 4 requires the annotation on every `offer`.
+
+**What the types can't close, the contract test keeps.** `jobs: []` on a
+function that hands out `fix` jobs compiles, since an empty list is a list of
+any kind. `assertFunction()` keeps checking that every job a function offers
+is one of its `jobs`. It also keeps what types can't say: a name matches its
+pattern, `templates/functions/<name>.md` exists, and a command's usage starts
+with its name.
 
 ### Jobs: `lib/functions/jobs.ts`
 
-What `offer()` returns is an `Offer`. The engine adds the fields every job has
-and hands the agent a `Job`. Every `Offer` is a case of one union, told apart
-by `job`, so code that reads a job (`after()` in `commands.ts`, the event
-line) can only read the fields that kind of job has.
+What a candidate's `offer()` returns is an `Offer`. The engine and `after()`
+add what every job has and print a `Job`. These cover every field today's
+offers carry: `auto-merge`, `fix`, `review`, `resume`, `start`,
+`ui-review`, and `requests.mjs` for breakdown and tech-design.
 
 ```ts
 import type { Key, Ref, RepoName } from '../refs.ts';
 import type { FunctionName } from './types.ts';
 
 interface OnPull { pull: number; title: string }
-interface OnItem { issue: Key; title: string }
+interface OnItem { issue: Key; title: string; url?: string }
 
-export interface FixOffer extends OnPull { job: 'fix'; reasons: string[] }
-export interface ReviewOffer extends OnPull { job: 'review'; focus?: true; reviewOnly?: true; how?: string }
-export interface MergeOffer extends OnPull { job: 'merge' | 'hold' }
-export interface ImplementOffer extends OnItem { job: 'implement'; focus?: true; resumed?: true }
-export interface BreakdownOffer extends OnItem { job: 'task-breakdown' }
-export interface UiReviewOffer extends OnPull { job: 'ui-review' }
+/** The item in focus that put this job first. Every job that can be in focus says which item. */
+interface Focused { focus?: Ref }
 
-export type Offer = FixOffer | ReviewOffer | MergeOffer | ImplementOffer | BreakdownOffer | UiReviewOffer;
+/** For one part of a split item (work.ts, partOf()). */
+interface PartOf { partOf?: { issue: Key; title: string; url?: string; how: string } }
+
+/** For an item that came back from QA (work.ts, returnedFrom()). */
+interface Returned {
+  returned?: {
+    pulls: { pull: number; url: string; merged_at: string }[];
+    feedback: { at: string; text: string }[];
+    how: string;
+  };
+}
+
+/** For work that changes what people see (start.ts, uiNote()). */
+interface UiNote { ui?: string }
+
+export interface FixOffer extends OnPull { job: 'fix'; branch: string; reasons: string[] }
+export interface MergeOffer extends OnPull { job: 'merge'; how: string }
+export interface HoldOffer extends OnPull { job: 'hold'; why: string; how: string }
+export interface ReviewOffer extends OnPull, Focused { job: 'review'; reviewOnly?: true; how?: string }
+export interface UiReviewOffer extends OnPull, Focused { job: 'ui-review'; branch: string; issue?: Key; how: string }
+
+/** A work item to build: started now (start), or picked back up from my lock (resume). */
+export interface ImplementItemOffer extends OnItem, Focused, PartOf, Returned, UiNote {
+  job: 'implement';
+  labels?: string[];
+  resumed?: true;
+}
+/** A draft PR to carry on (resume): the PR and the item it is for. */
+export interface ImplementPullOffer extends OnPull, PartOf, UiNote {
+  job: 'implement';
+  issue: Ref;
+  branch: string;
+  resumed: true;
+}
+export type ImplementOffer = ImplementItemOffer | ImplementPullOffer;
+
+export interface BreakdownOffer extends OnItem {
+  job: 'task-breakdown';
+  kind: 'task-breakdown' | 'design' | 'tech-design';   // requestKind()
+  labels: string[];
+  resumed?: true;
+}
+
+export type Offer = FixOffer | MergeOffer | HoldOffer | ReviewOffer | UiReviewOffer | ImplementOffer | BreakdownOffer;
 
 /** A job as `next` and `more` print it. */
 export type Job = Offer & {
   function: FunctionName;
   repo: RepoName;
-  lock?: Ref;
-  then: string;        // `node <entry> more …`
-  pass?: string;       // when the function is passable
-  done?: string;       // when the function has complete()
+  lock?: Ref;          // the engine's: copied from the candidate's `lock`
+  claimed?: true;      // the engine's: it took the lock now, or the lock was mine already
+  then: string;        // after()'s, from MORE ("Command inputs")
+  pass?: string;       // after()'s, when the function is passable
+  done?: string;       // after()'s, when the function has a completion
 };
 ```
 
-The fields each offer carries beyond `job`, `pull`/`issue` and `title` are
-read off each `offer()` in step 2. The ones above are those seen so far.
+Step 2 settles three things the offers do differently today. Each is
+deliberate:
+
+- **`lock` and `claimed` are the engine's.** Today every locking function sets
+  `lock` on the candidate and again in its offer. `claimed` comes from
+  `resume` and `requests` as well as from the engine, and the engine's two
+  paths disagree: `nextIn` sets it only on a claim won now, `nextAcross` for
+  `mine` too. From step 2, the candidate carries `lock`, the engine copies it
+  onto the job, and it sets `claimed` as `nextAcross` does. Offers stop
+  writing either. "A job carries its lock" then holds by construction. What
+  `next` prints is the same.
+- **`focus` is the focused item's ref, for every job.** `start` gives the ref
+  today; `review` and `ui-review` give `true`. Nothing reads the `true`, here
+  or in agent-runner (checked), so they give the ref too. This is the one
+  change to what a job prints. A reader that tests `focus` for truth reads it
+  as before.
+- **`resume` hands out two shapes of `implement`.** An item picked back up
+  has no `pull`; a draft PR has one, and its `issue` may be a PR's ref.
+  `ImplementOffer` is both, told apart by `pull`, rather than one type with
+  every field optional.
+
+### Command inputs: `lib/args.ts`
+
+The point where the agent's judgement meets the tools is a pair of strings.
+The agent supplies a verdict and the review's text, and the tools do the
+rest. But what the agent is told to type and what is parsed are two copies,
+kept in step by hand:
+
+- `doneArgs` (`--verdict=<ok|changes> --body=<review.md>`) is the usage text,
+  and `opt(args, 'verdict')` in `verdicts.mjs` is the parse.
+- `after()` in `commands.mjs` formats `then` and `pass` (`--started`,
+  `--wrote`, `--skip`), and `more` parses them separately in the same file.
+
+One module declares each command's inputs once, and the usage text, the
+formatting, the parsing and the type of what is parsed all come from that
+declaration. A command the tools print is then one the tools can read, and a
+round-trip test says so.
+
+```ts
+import type { Ref } from './refs.ts';
+import type { Client } from './client.ts';
+
+/** One input a command takes, as `--name=value`. */
+export type Flag =
+  | { kind: 'choice'; values: readonly string[]; required?: boolean }
+  | { kind: 'file'; required?: boolean }      // a path; the command reads the file
+  | { kind: 'time'; required?: boolean }      // ISO 8601
+  | { kind: 'refs'; required?: boolean };     // comma-separated: ABC-12,57,acme/api#15
+
+export type Flags = Record<string, Flag>;
+
+type Value<F extends Flag> =
+  F extends { kind: 'choice'; values: readonly (infer V)[] } ? V
+  : F extends { kind: 'refs' } ? string[]
+  : string;
+
+/** What `parse` returns: a required input is always there, any other may not be. */
+export type Parsed<F extends Flags> =
+  { [K in keyof F as F[K] extends { required: true } ? K : never]: Value<F[K]> }
+  & { [K in keyof F as F[K] extends { required: true } ? never : K]?: Value<F[K]> };
+
+export interface Inputs<F extends Flags> {
+  readonly flags: F;
+  usage(): string;                            // `--verdict=<ok|changes> --body=<file>`
+  format(values: Parsed<F>): string;          // for the commands a job carries
+  parse(args: string[]): Parsed<F>;           // throws UsageError, naming the input
+}
+
+export declare function inputs<const F extends Flags>(flags: F): Inputs<F>;
+
+export type CommandOutput = { released?: Ref[] } & Record<string, unknown>;
+export interface CommandCtx { client: Client; me: string }
+
+/** `done` for a function's job: its inputs, and what it writes once they are parsed. */
+export interface Completion {
+  usage: string;
+  run(ref: Ref, args: string[], ctx: CommandCtx): Promise<CommandOutput>;
+}
+
+/** A Completion whose run() gets parsed inputs. The input types stay inside it, so the registry needs none. */
+export declare function completion<const F extends Flags>(
+  flags: F,
+  run: (ref: Ref, values: Parsed<F>, ctx: CommandCtx) => Promise<CommandOutput>,
+): Completion;
+
+/** A function's own command (`return-design <key> "<why>"`…). Its inputs are positional, so it keeps #59's shape. */
+export interface FunctionCommand {
+  usage: string;                              // starts with its name
+  run(args: string[], ctx: CommandCtx): Promise<CommandOutput>;
+  handsTo?: import('./functions/types.ts').FunctionName;
+}
+```
+
+```ts
+// lib/functions/verdicts.ts: the review's and ui-review's done.
+export const verdictCompletion = (fn: FunctionName) => completion(
+  { verdict: { kind: 'choice', values: ['ok', 'changes'], required: true }, body: { kind: 'file', required: true } },
+  async (ref, { verdict, body }, ctx) => { /* verdict: 'ok' | 'changes'; body: string */ },
+);
+
+// lib/commands.ts: what `then` and `pass` carry, and what `more` reads.
+export const MORE = inputs({ started: { kind: 'time', required: true }, wrote: { kind: 'refs' }, skip: { kind: 'refs' } });
+```
+
+`complete` and `doneArgs` become one field, `complete: Completion`, whose
+`usage` is what a job's `done` prints. `USAGE` in `commands.ts` is built
+from each command's `usage()`. The round-trip test generates values for every
+`Inputs` the tools declare and checks that `parse(format(v))` gives `v` back.
 
 ### Event lines: `lib/events.ts`
 
 This is agent-runner's `report.Event` (`internal/report/events.go`, version
-1) from the other side. The type's comment names that file, and a field
-changes in both in the same pair of PRs. There are two kinds of line, told
-apart by `cmd`: a timing line (`start`, `end`, from `timing.ts`) and a
-command's line.
+1) from the other side. There are two kinds of line, told apart by `cmd`: a
+timing line (`start`, `end`, from `timing.ts`) and a command's line. The
+types follow what `commands.mjs` writes today. A work item goes out under its
+sequence number, with its key beside it (`item()`). A string in `number`
+would fail Go's decode of the whole line, and the runner drops a line it can't
+decode (`runner.go`, `event()`).
 
 ```ts
 import type { Key, Ref, RepoName } from './refs.ts';
+import type { Priority } from './trackers/types.ts';
 import type { FunctionName } from './functions/types.ts';
 import type { Offer } from './functions/jobs.ts';
 
-/** An item as a line names it: agent-runner's report.Item. */
+/** An item as a line names it: agent-runner's report.Item. A work item's `number` is its key's sequence number. */
 export interface EventItem {
   repo: RepoName;
-  number: number | Key;
+  number: number;
   type: 'issue' | 'pull';
   key?: Key;
   title?: string;
   workItem?: Key;        // a PR's: the key its body closes or is part of
   pulls?: number[];      // a work item's: its open PRs
 }
+
+/** One of the items a role could start (queueOf() in tick.ts): agent-runner's card.QueueItem. */
+export interface QueueItem { key: Key; repo: RepoName; priority: Priority; unblocks: number }
 
 interface LineBase { v: 1; at: string }
 
@@ -947,12 +1170,15 @@ export interface CommandLine extends LineBase, Partial<EventItem> {
   released?: EventItem[];
   lost?: boolean;
   why?: string;
-  skipped?: { issue: Ref; why: string }[];         // as engine's skippedOf() writes it
-  queue?: { size: number; items: EventItem[] };   // first QUEUE_KEPT (20) of the items the role could start
-  rank?: number | null;                            // where the job stood in `queue`, 1 first
-  ready?: Partial<Record<FunctionName, number>>;   // candidates each of the role's functions could take
-  swarm?: string;                                  // the tools' commit, twelve digits
-  via?: string;                                    // the shim the command came through: step 7 to step 8 only
+  skipped?: { repo: RepoName; issue: Ref; why: string }[];   // offered(): each repository's, with its repo
+  passed?: string[];                                         // what `more --skip` named: keys and owner/name#number
+  verdict?: 'ok' | 'changes';                                // done, for a function with a verdict
+  handedTo?: EventItem & { function: FunctionName };         // a command that hands work on (return-design)
+  queue?: { size: number; items: QueueItem[] };              // the first 20 (QUEUE_KEPT)
+  rank?: number | null;                                      // where the job stood in `queue`, 1 first
+  ready?: Partial<Record<FunctionName, number>>;             // candidates each of the role's functions could take
+  swarm?: string;                                            // the tools' commit, twelve digits
+  via?: 'agent.mjs' | 'bots.mjs';                            // the shim the command came through: steps 7 and 8 only
   rateLimitRemaining: number | null;
   trackerComplexityRemaining?: number;
 }
@@ -960,11 +1186,24 @@ export interface CommandLine extends LineBase, Partial<EventItem> {
 export type EventLine = TimingLine | CommandLine;
 ```
 
-On agent-runner's side, `Number` is an `int`, so `number: number | Key`
-assumes the runner reads a work item's `number` from the line's `key` and not
-from `number`. That assumption is checked against `events.go` in step 3. If it
-doesn't hold, `EventItem.number` becomes `number`, and the swarm stops writing
-a key there.
+**The two sides are checked by a test, not by reading.** Reading `events.go`
+by hand is a one-off, and it already disagrees with these types in three
+places: `passed`, `verdict` and `handedTo` are written here and dropped there.
+The same goes for `report.Jobs`, a third copy of the job kinds, which lacks
+`ui-review`. So:
+
+- **A golden file in this repository.** `test/fixtures/events.jsonl` holds
+  one line of every shape: each command, an idle `next`, a timing pair. A
+  swarm test writes them with `run()` against fakes, typed as `EventLine`,
+  and fails when the file differs (`UPDATE_GOLDEN=1` rewrites it).
+- **A Go test in agent-runner** decodes each line of a copy of that file into
+  `report.Event` with `DisallowUnknownFields`. A field the runner doesn't
+  read is then a failure. Each such field is either added to `Event` or
+  listed in the test as one the runner ignores on purpose. The test also
+  checks that every `job` in the file is in `report.Jobs`.
+- **Drift fails in CI.** agent-runner's CI fetches swarm main's file and fails
+  if its copy differs, so a swarm change that adds a field is noticed in the
+  next agent-runner run, not when a dashboard goes flat.
 
 ## Roles and adapters behind interfaces
 
@@ -972,9 +1211,9 @@ The sketches above type the code as it is. Two seams are worth more than
 types. A role is data that the code looks up by name, and nothing defines
 what a role does. GitHub and Linear are each one module that the rest of the
 code calls directly. This section makes both into interfaces, with today's
-behaviour as their only implementations. No second kind of role, code host or
-tracker is built here. The point is that adding one becomes a new module
-behind an interface, not a search for every `role === 'general'`.
+behaviour as their only implementations. No second role behaviour, code host
+or tracker is built here. Adding one becomes a new module behind an
+interface, not a search for every `role === 'general'`.
 
 ### Roles: `lib/roles/`
 
@@ -986,26 +1225,32 @@ place that needs it:
   or more lookups per command.
 - `tickTimes(role)` merges its `tick`.
 - `commands.mjs` reads `config.roles[role]?.heartbeat`.
-- `render.mjs` knows `general` by name, for its section ("Your tick") and its
-  prompt ("run your tick").
+- `render.mjs` knows `general` by name, for its section ("Your tick"), its
+  prompt ("run your tick") and the step numbers, which come from its order.
 - `roleOf()` turns `undefined` into `general`.
 - `checkRoles()` and `functionsInUse()` walk the settings again to check
   them.
 
-How a role picks its next job lives in the engine: each function in order,
-the best of each repository's first candidate. Every role picks the same way,
-because there is no way for one not to.
+**`general` stays special, so it gets a name in the interface.** It is the
+role when `AGENT_ROLE` is unset, the documents' step numbers come from its
+order, and the settings must define it. "Nothing looks a role up by name"
+can't hold for it, so `Roles.default` names it. The string `'general'`
+appears once, in `resolveRoles()`. `render.ts` asks `role === roles.default`
+for the section and the prompt, and reads `roles.default.functions` for the
+step numbers.
 
 **The interface.** A `Role` is resolved once, when `agent.ts` reads
-`AGENT_ROLE`, and passed whole to everything that used its name:
+`AGENT_ROLE`, and passed whole to everything that used its name. `next()` is
+typed as what the engine returns today, so this step changes no event line:
+`offered()` keeps reading `out.repos`.
 
 ```ts
 // lib/roles/types.ts
-import type { Scope, TickTimes } from '../config.ts';
+import type { RoleConfig, Scope, TickTimes } from '../config.ts';
 import type { View } from '../client.ts';
-import type { AnyFunction, FunctionName, Skipped } from '../functions/types.ts';
+import type { FunctionName, SwarmFunction } from '../functions/types.ts';
 import type { Job } from '../functions/jobs.ts';
-import type { RepoName } from '../refs.ts';
+import type { Ref, RepoName } from '../refs.ts';
 
 export interface NextOptions {
   me: string;
@@ -1016,79 +1261,63 @@ export interface NextOptions {
   onClaim?(repo: RepoName, job: Job): void;
 }
 
-export type Idle = { job: 'none'; why: string; skipped: Skipped[]; unreadable?: Record<RepoName, string> };
+/** One repository's answer when nothing could be taken there. */
+export interface IdleRepo {
+  repo: RepoName;
+  why: string;
+  skipped?: { issue: Ref; why: string }[];           // absent for a repository this token can't read
+}
+
+/** No job: why, and each repository's part. `repos` is absent after three lost claims in a row. */
+export interface Idle { job: 'none'; why: string; repos?: IdleRepo[] }
 
 export interface Role {
   readonly name: string;
   readonly aliases: readonly string[];
-  readonly kind: string;                             // the RoleKind that made it: `ordered`
-  readonly functions: readonly AnyFunction[];        // resolved: no name left to look up
+  readonly functions: readonly SwarmFunction[];      // resolved: no name left to look up
   readonly scope: Scope;
   readonly heartbeat: boolean;
   readonly tick: TickTimes;                          // its own over the settings'; the environment's win in agent.ts
-  /** How PROTOCOL.md and TICK.md name it: "Your tick" and "run your tick" for general, "Builder ticks"… */
-  readonly words: { section: string; prompt: string };
 
-  /** The job its tick does next across the repositories, the home one first. */
+  /** The job its tick does next across the repositories, the home one first: nextAcross() today. */
   next(views: readonly View[], opts: NextOptions): Promise<Job | Idle>;
-  /** How many candidates each of its functions could take now: an event line's `ready`. */
-  ready(views: readonly View[], opts: Omit<NextOptions, 'doClaim' | 'onClaim'> & { except?: { repo: RepoName; refs: unknown[] } }): Promise<Partial<Record<FunctionName, number>>>;
+  /** How many candidates each of its functions could take now, besides the job's own: an event line's `ready`. */
+  ready(
+    views: readonly View[],
+    opts: Omit<NextOptions, 'doClaim' | 'onClaim'> & { except?: { repo: RepoName; refs: Ref[] } },
+  ): Promise<Partial<Record<FunctionName, number>>>;
 }
 
 /** Every role the settings define, resolved and checked once. */
 export interface Roles {
-  get(nameOrAlias: string | undefined): Role | null;   // undefined: general
+  readonly default: Role;                            // general: the role when AGENT_ROLE is unset
+  get(nameOrAlias: string): Role | null;
   all(): readonly Role[];
-  functionsInUse(): readonly AnyFunction[];            // what the sweep asks what is overdue
-  gates(): readonly NonNullable<AnyFunction['gate']>[];
+  functionsInUse(): readonly SwarmFunction[];        // what the sweep asks what is overdue
+  gates(): readonly NonNullable<SwarmFunction['gate']>[];
 }
-
-/** How a role's settings become a Role. Code, like the functions: a PR can't add one through the settings. */
-export interface RoleKind {
-  name: string;
-  make(name: string, settings: import('../config.ts').RoleConfig, functions: typeof import('../functions/index.ts').FUNCTIONS): Role;
-}
-```
-
-```ts
-// lib/roles/index.ts
-import type { SwarmConfig } from '../config.ts';
-import type { RoleKind, Roles } from './types.ts';
-import { ordered } from './ordered.ts';
-
-export const ROLE_KINDS = { ordered } satisfies Record<string, RoleKind>;
 
 /** Throws what checkRoles() throws today: a function that isn't one, an alias used twice, keptBy disagreeing. */
-export declare function resolveRoles(cfg: SwarmConfig): Roles;
+export declare function resolveRoles(roles: Record<string, RoleConfig>, opts: { keptBy: 'ticks' | 'tools'; file: string | null }): Roles;
 ```
 
-`ordered` is today's engine. Its `next()` is `nextAcross()`'s body and its
-`ready()` is `readyCounts()`'s, moved into the role. A role's settings gain an
-optional `kind`, `ordered` by default, so `swarm.config.json` needs no change.
+`next()` and `ready()` are `nextAcross()` and `readyCounts()`, moved into
+the role unchanged. `nextIn()` goes: it is `next()` over one repository, and
+its handling of `claimed` already differs from `nextAcross()`'s ("Jobs").
 
 **What goes away.** `roleOf`, `roleFunctions`, `tickTimes`,
 `functionsInUse`, `gatesInUse` and `checkRoles` become methods of `Roles` or
 `Role`, or are done once by `resolveRoles()`. `run()` in `commands.ts` takes
-`role: Role` instead of a name. `render.ts` reads `role.words` instead of
-testing for `general`.
+`role: Role` instead of a name.
 
-**What it opens.** A run handed one work item, the bug pool's, is "not a role
-yet: it is a builder's rules for that item alone" (`rules.mjs`).
-agent-runner#68's bug-pool prompt carries a workaround "until pointed runs
-give the pool a role of its own". A `pointed` kind would be that role: its
-`next()` offers only the one item, through the functions its settings name.
-It is a sketch here, not part of this work:
-
-```ts
-// lib/roles/pointed.ts: an example of a second kind, not built in this work.
-export const pointed: RoleKind = {
-  name: 'pointed',
-  make(name, settings, functions) {
-    const base = ordered.make(name, settings, functions);
-    return { ...base, kind: 'pointed', async next(views, opts) { /* only AGENT_ITEM, through base's functions */ } };
-  },
-};
-```
+**Not here: kinds of role.** A role's behaviour isn't made pluggable: there
+is no `kind` setting, no registry of role kinds, and no field for one on
+`Role`. `Role` and `resolveRoles()` alone make the room, and the PR that
+builds a second behaviour adds what it needs. The likely first one is the bug
+pool's run, handed one work item: "a builder's rules for that item alone"
+(`rules.mjs`), which agent-runner#68's bug-pool prompt works around. That may
+turn out to be an option to `next()` (`only?: Ref`) rather than a new kind of
+role. It is decided when it is built.
 
 ### Adapters: `lib/hosts/` and `lib/trackers/`
 
@@ -1102,7 +1331,9 @@ adapters:
 ```
 lib/
   refs.ts           Key, Ref, RepoName
-  client.ts         Client, View, joinClient(): what functions read
+  client.ts         ClientReads, Client, ReadView, View, joinClient(): what functions read
+  args.ts           inputs(), completion(): every flag the tools print and parse
+  events.ts         EventLine, written by commands.ts, read by agent-runner
   hosts/
     types.ts        CodeHost, PullRequest, Review, CheckRun, CommitStatus
     index.ts        HOSTS, hostFromEnv(), reposFromEnv()
@@ -1116,7 +1347,9 @@ lib/
     linear/
       client.ts     today's linear.mjs
   roles/
-    types.ts, index.ts, ordered.ts
+    types.ts        Role, Roles
+    index.ts        resolveRoles()
+    role.ts         next() and ready(): today's nextAcross() and readyCounts()
   functions/
     types.ts, jobs.ts, index.ts, and one module per function, as now
 ```
@@ -1135,8 +1368,10 @@ export declare function hostFromEnv(repo: RepoName, env?: NodeJS.ProcessEnv): Pr
 ```
 
 - **A new setting, `host`** (default `github`), with `CODE_HOST` over it, as
-  `tracker` has `WORK_ITEMS`. With one host it changes nothing, but it is
-  where a second one would be chosen.
+  `tracker` has `WORK_ITEMS`. With one host it changes nothing. It is kept
+  because the two adapters then have the same shape, and it costs a line of
+  settings. This is the one piece built ahead of need; unlike a role kind, it
+  adds no field to an interface.
 - **Each interface has a contract test** that every adapter must pass:
   `providerContract`, and a new `hostContract`. Each runs against a fake made
   from recorded responses. CI gets no token.
@@ -1155,31 +1390,55 @@ export declare function hostFromEnv(repo: RepoName, env?: NodeJS.ProcessEnv): Pr
   checks). Each of those becomes a `CodeHost` method if a second host ever
   needs it.
 
+## Follow-ups the types must not freeze
+
+Each of these is something the agent carries today that deterministic code
+could decide. None of them is this work. The types above are shaped so that
+moving one changes one module:
+
+| What the agent carries | Why it matters | Who could decide it | Where it moves, given these types |
+| --- | --- | --- | --- |
+| `--started=<time>` on every `more` | The tick's budget rests on a copied timestamp | The runner, which knows when the run began | `MORE`'s `started` stops being required and is read from the environment; `then` stops printing it |
+| `--wrote=<PRs>` | "Never review what this session wrote" is a merge guard | The tools, from this agent's commits since the tick began | `Ctx.wrote` is filled by the tools instead of parsed from `MORE` |
+| `AGENT_NAME`, typed as TICK.md says | It decides the lock label | The runner, which already sets `AGENT_ROLE` for this reason | `agent.ts` alone reads it; nothing else sees more than `Ctx.me` |
+| `finish` at the end of a tick | A lock stays until the sweep lets it lapse | The runner, when the run exits | `finish` is already a command; the runner calls it |
+
+Each would be its own work item, filed when it is taken up.
+
 ## Rollout
 
-Each step is one PR, green on its own. Nothing changes what a tick does until
-step 7, and that step changes only how the tools find themselves.
+Each step is one PR, green on its own. No step changes which job a tick
+takes. Step 2 changes one field a job prints (`focus`, "Jobs"), and step 7
+changes how the tools find themselves.
 
 1. **The move.** `tsconfig.json` with `strict: false`, the devDependencies
    and lockfile, the `typecheck` script, a `typecheck` step in `test.yml`
    (after `npm ci`), `engines`, the renames, the shims and `main`. The
    documents are rendered again. The tests pass unchanged apart from their
    import paths.
-2. **The shared types.** `refs.ts`, `config.ts`, `trackers/types.ts`,
-   `client.ts`, `functions/types.ts` and `functions/jobs.ts`, as sketched,
-   and each function's module `satisfies` its own type. The type files go in
+2. **The shared types, and the contract they make possible.** `refs.ts`,
+   `config.ts`, `trackers/types.ts`, `client.ts`, `functions/types.ts`,
+   `functions/jobs.ts` and `args.ts`, as sketched. Each function's module
+   `satisfies` its own type, its candidates carry their `offer()`, and its
+   offers stop writing `lock` and `claimed`. `focus` becomes a ref on every
+   job. `complete` and `doneArgs` become a `Completion`, and `then` and `pass`
+   come from `MORE`, with the round-trip test. The type files go in
    at their final paths. The code they type stays where it is until step 6. A
    second config, `tsconfig.strict.json`, checks the files typed so far with
    `strict` on; the rest stays lax until step 4, and `typecheck` runs both.
 3. **The API types.** `hosts/types.ts` with `CodeHost`, Linear's types, and
-   `events.ts`, the last checked against `events.go`.
+   `events.ts` with the golden file. An agent-runner PR adds the Go test that
+   decodes the file, the CI check against swarm main, and whatever the test
+   finds `Event` and `report.Jobs` lack (today: `passed`, `verdict`,
+   `handedTo`, `ui-review`), or lists them as ignored.
 4. **Strict everywhere.** The rest of `lib/` and the scripts; `strict` on for
    the whole of `tsconfig.json`; the JSDoc typedefs that are now types are
    deleted. The test config's types tidied as far as they pay.
-5. **Roles behind `Role`.** `lib/roles/` with the `ordered` kind; the
-   engine's `nextAcross` and `readyCounts` move into it; `resolveRoles()`
+5. **Roles behind `Role`.** `lib/roles/`. The engine's `nextAcross` and
+   `readyCounts` move into it, and `nextIn` goes. `resolveRoles()`
    replaces `roleOf`, `roleFunctions`, `tickTimes`, `functionsInUse`,
-   `gatesInUse` and `checkRoles`; `run()` and `render.ts` take a `Role`. The
+   `gatesInUse` and `checkRoles`. `run()` takes a `Role`, and `render.ts`
+   reads `roles.default`. The
    assertions in `agents.test.ts` on what a tick chooses stay unchanged:
    they are what says the move changed nothing.
 6. **Adapters.** `github.ts` moves to `hosts/github/client.ts`, and
@@ -1190,9 +1449,12 @@ step 7, and that step changes only how the tools find themselves.
 7. **Callers move to `.ts`.** Everything "Taking the shims out" lists in
    items 1 to 3. It is one PR here, one in agent-runner and one in couchy,
    then the chart upgrade. The shims start printing their line and marking
-   `via`.
-8. **The shims become tombstones**, 14 days after the last line with `via`.
-   They are deleted 30 days after that.
+   `via`. agent-runner's PR also reads `via` into `report.Event` and counts
+   it (`tick_shim_commands_total{shim}`).
+8. **The shims become tombstones** once each row of the table in "Taking the
+   shims out" has its evidence: for `agent.mjs` and `bots.mjs`, the counter
+   flat for 14 days. The PR lists the evidence row by row. The tombstones are
+   deleted 30 days after that.
 
 Steps 5 and 6 don't depend on each other, and can go in either order or
 at once. Each only needs step 4 before it.
@@ -1214,16 +1476,26 @@ temporary and points here, until step 8.
   - the `then` commands of `next --look` name the file that was run;
   - `git-setup` writes the name it was run by into git config (the test at
     `bots.test.mjs:130` keeps passing);
-  - a copy made by `toolsFromMain()` runs.
+  - a copy made by `toolsFromMain()` runs;
+  - `import.meta.main` is `true` for `node agent.ts` and `false` through
+    the shim, on the CI Node and on 22.18.
+- In step 2: the round-trip test over every `Inputs`; the contract test's
+  check that every job a function offers is in its `jobs`; a job carries
+  the `lock` its candidate had, and `claimed` exactly when `nextAcross` sets
+  it today.
+- In step 3: the golden file matches what `run()` writes, and agent-runner's
+  Go test decodes every line with `DisallowUnknownFields`.
 - In step 5: `resolveRoles()` fails as `checkRoles()` does today, for each of
-  its tests; `Roles.get` finds a role by an alias, and `undefined` finds
-  `general`; the documents render the same, byte for byte.
+  its tests; `Roles.get` finds a role by an alias; `Roles.default` is
+  `general`; the documents render the same, byte for byte; the golden file
+  doesn't change.
 - In step 6: `hostContract` and `providerContract` pass for GitHub and Linear
   against recorded responses; a `host` or `CODE_HOST` that names no host exits
   2 with the ones there are, as `WORK_ITEMS` does.
 - In step 7: a handed-off copy fast-forwards a clean, stale clone and leaves a
   dirty one; `git-credential` through the shim rewrites the helper; a line
-  through a shim carries `via`, and one run directly doesn't.
+  through a shim carries `via`, and one run directly doesn't; agent-runner
+  counts `via`.
 - In step 8: each tombstone exits 2 with its message, and runs nothing.
 - By hand, once, before step 1 merges: one general tick in agent-runner's
   sandbox, and one each in Codex's and Grok's, against the branch with
@@ -1240,6 +1512,10 @@ temporary and points here, until step 8.
 - **Merge conflicts with work in flight.** Step 1 renames every file in `lib/`
   and `test/`. It lands when no other swarm PR is open, or with each open one
   rebased right after; agents' PRs against this repository are few.
+- **Node won't strip types from a file under `node_modules`**
+  (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`, tried on 22.23). Nothing
+  installs the tools that way today. If something ever does, it has to run
+  them from a clone or `git archive`'s copy.
 - **Type stripping may not be marked stable in every Node this supports.**
   Read the stability note in Node's docs for 22.18 and 24 when step 1 lands.
   What it covers is erasable syntax only, which is all this uses, and
