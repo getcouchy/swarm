@@ -1802,6 +1802,43 @@ test('a ui-review\'s fail is the feedback the builder who takes the item back is
   assert.equal('ui' in job, false, 'no build job asks for a label on its PR any more');
 });
 
+test('work that came back from QA is started before new work, in focus or not, by a builder too', async () => {
+  const waiting = { 'COU-3': { pull: 40, sha: 'm40', at: ago(30), failed: true }, 'COU-8': { pull: 41, sha: 'm41', at: ago(20) } };
+  const board = (repo) => fake({
+    repo,
+    issues: [
+      issue('COU-1', ['swarm/focus'], { priority: 'urgent' }),
+      issue('COU-2', ['area/app', 'qa-verdict/fail'], { created_at: ago(50) }), // a ui-review failed it
+      issue('COU-3', ['area/app'], { stage: 'started', created_at: ago(90) }), // the owner sent it back: the sweep's record says so
+      issue('COU-4', ['area/app']), // new, and out of focus: nobody starts it
+      issue('COU-5', ['area/app', 'qa-verdict/fail', 'swarm/agent/grok']), // somebody is fixing it
+      issue('COU-90', ['swarm/desk'], { stage: 'backlog', title: 'Agent desk' }),
+    ],
+    comments: { 'COU-90': [{ id: 1, body: `The Agent sweep reads this back on its next run.\n\n<!-- swarm-waiting: ${JSON.stringify(waiting)} -->`, created_at: ago(1), updated_at: ago(1) }] },
+  });
+  const ctx = { me: 'codex', can: new Set(), wrote: new Set(), skip: new Set(), scope: 'all' };
+  const found = await FUNCTIONS.start.candidates(snapshot(board()), ctx);
+  // What came back first, the older of them first, then what is in focus. One somebody holds is theirs.
+  assert.deepEqual(found.map((c) => [c.ref, c.why, c.weight]), [['COU-3', null, 2], ['COU-2', null, 2], ['COU-1', null, 1]]);
+  for (const role of ['general', 'builder']) {
+    const job = await next(board(), { me: 'codex', role, doClaim: false });
+    assert.deepEqual([job.job, job.issue, job.focus], ['implement', 'COU-3', null], role);
+  }
+  assert.deepEqual((await queueOf([board()], { me: 'codex' })).map((i) => i.key), ['COU-3', 'COU-2', 'COU-1'], 'the queue a run is refilled from counts them');
+  // Across repositories too: one that came back anywhere comes before new work in the home repository.
+  const home = fake({ issues: [issue('COU-11', ['swarm/focus'], { priority: 'urgent' })] });
+  const job = await nextAcross([home, board('getcouchy/couchy-agent')], { me: 'codex', doClaim: false });
+  assert.deepEqual([job.repo, job.issue], ['getcouchy/couchy-agent', 'COU-3']);
+  // Nobody taking it is overdue like any work in focus; new work out of focus still isn't.
+  const late = (await sweep(board(), { now: NOW, limits: LIMITS })).overdue.filter((o) => o.kind === 'ready').map((o) => o.number);
+  assert.deepEqual(late, ['COU-1', 'COU-2', 'COU-3']);
+  // A desk that can't be read leaves the label to say, and costs nothing else.
+  const blind = board();
+  blind.comments = async () => { throw new Error('502'); };
+  const fromLabels = await FUNCTIONS.start.candidates(snapshot(blind), ctx);
+  assert.deepEqual(fromLabels.map((c) => c.ref), ['COU-2', 'COU-1']);
+});
+
 test('sweep: a ui tick\'s lock in Review lapses like any other, and the owner\'s list is what has a verdict', async () => {
   const functions = Object.values(FUNCTIONS).filter((f) => f.name !== 'auto-merge');
   const labeled = (name, h) => [{ event: 'labeled', label: { name }, created_at: ago(h) }];

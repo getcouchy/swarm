@@ -296,7 +296,9 @@ the top and do the next, until the tick ends (see "When a tick ends"):
    "Splitting a work item"), has no open blockers, and
    that you can take (see "What you may take") and that is not waiting for
    a pm or architect tick (`swarm/task-breakdown`, `swarm/design` or `swarm/tech-design`), taken in the order "Focus"
-   gives. Nothing outside focus is started. Lock it, read it with its
+   gives. Nothing outside focus is started, but for a work item that came back
+   from Review: that one comes before any new work, in focus or not (see
+   "Focus"). Lock it, read it with its
    comments (`agent.mjs show <key>`), then build it; for a work item back from Review,
    build only the fix its feedback asks for (see "Where the work is"). A work item's blockers are the items Linear's
    "blocked by" relation names, and those its description names after
@@ -693,7 +695,15 @@ Step 4 starts only work in focus, in this order:
 3. **Age**: equal on both, the oldest. A part is as old as the item it is part
    of, so finishing comes before starting.
 
-When nothing in focus can be claimed (all held, blocked, or needing what you
+**A work item that came back from Review comes before all of these**, whether or
+not it is in focus, and for a builder too. It is one a ui-review failed (it
+carries the `fail` label of the `qa-verdict` group), or one whose pull
+request merged and which is in Todo or In Progress again, whoever sent it
+back. What it shipped is on `main` and failed there, and it holds the
+verified commit ("UI ticks") until its fix is walked. Among several, the
+order above decides.
+
+When nothing in focus or back from Review can be claimed (all held, blocked, or needing what you
 lack), start nothing. Focus changes nothing in steps 1 and 2: PRs that need
 work and reviews still come first, in or out of focus. Only the
 owner plans the sprint, sets priorities, and adds or removes the label.
