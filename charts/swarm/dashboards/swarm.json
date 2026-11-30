@@ -1,7 +1,7 @@
 {
   "title": "Swarm",
   "uid": "swarm",
-  "description": "The agent swarm's housekeeping: who is ticking, what is locked, queued, in review and overdue. Metrics from getcouchy/swarm's sweep.mjs and reviewed.mjs (docs/metrics.md there); this file is charts/swarm/dashboards/swarm.json in that repository.",
+  "description": "The agent swarm's housekeeping: who is ticking, what is locked, queued, in review and overdue. Metrics from getcouchy/swarm's jobs/sweep.ts and jobs/reviewed.ts (docs/metrics.md there); this file is charts/swarm/dashboards/swarm.json in that repository.",
   "tags": [
     "swarm"
   ],
@@ -464,7 +464,7 @@
         "w": 12,
         "h": 7
       },
-      "description": "The job each agent's tick runner has in flight, from agent.mjs's events. Empty for an agent no runner reports.",
+      "description": "The job each agent's tick runner has in flight, from agent.ts's events. Empty for an agent no runner reports.",
       "id": 33
     },
     {

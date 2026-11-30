@@ -31,11 +31,11 @@ instructions to every scheduled tick, as if they were in your prompt.
    follow them exactly. Where they differ from this file, they win, except
    for your name.
 5. If the sandbox has the `{{BOT}}_BOT_*` variables, run
-   `eval "$(node ../swarm/bots.mjs env)"` and `node ../swarm/bots.mjs git-setup`.
+   `eval "$(node ../swarm/identity.ts env)"` and `node ../swarm/identity.ts git-setup`.
    The work items are in Linear (PROTOCOL.md, "Where the work is"); the
    sandbox's `LINEAR_CLIENT_ID` and `LINEAR_CLIENT_SECRET` reach it. With
    those and a GitHub token, drive the tick from the `<repo>` checkout
-   with `GITHUB_REPOSITORY=<repo> AGENT_REPOS=<repos> AGENT_NAME=<name> node ../swarm/agent.mjs next`
+   with `GITHUB_REPOSITORY=<repo> AGENT_REPOS=<repos> AGENT_NAME=<name> node ../swarm/agent.ts next`
    / `more` / `finish`. Otherwise follow PROTOCOL.md, "By hand", with the
    tools you have. Never use GitHub issues: not to find work, not to file it.
 
@@ -45,7 +45,7 @@ Your prompt says which role you run as (PROTOCOL.md, "Roles"): {{role-phrases}}.
 Where your sandbox sets `AGENT_ROLE` already (a tick runner sets it from the
 tick's settings), that is your role: leave it as it is. If your prompt names a
 different role (a name a role had once is that role), don't pick one: run
-`agent.mjs finish`, and end the tick saying which role each names, so the
+`agent.ts finish`, and end the tick saying which role each names, so the
 tick's settings get fixed.
 An architect tick reads ARCHITECT.md too, after PROTOCOL.md. A
 pm tick that takes a `{{l.design}}` job, and every architect tick, also clones

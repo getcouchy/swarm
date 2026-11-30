@@ -18,16 +18,16 @@ since it pays for that start once: its limit and ceiling are its role's own in
 the settings, and `next` and `more` count by them (the job's
 `minutesToCeiling`). For each item:
 
-1. Read it with its comments (`agent.mjs show <key>`). Check first whatever
+1. Read it with its comments (`agent.ts show <key>`). Check first whatever
    an earlier failure says failed.
 2. Walk each acceptance check the way a person would, at 1440 × 900 and at
    390 × 844. Judge from what you see in the browser, never from the code.
 3. Save a screenshot of each check and attach them
-   (`agent.mjs attach <key> <file.png>…`), so the owner sees what you saw.
+   (`agent.ts attach <key> <file.png>…`), so the owner sees what you saw.
 4. Give your verdict:
 
 ```bash
-node ../swarm/agent.mjs done <key> --as=ui-review --verdict=pass --at=<the commit you walked> --body=<what you checked.md>
+node ../swarm/agent.ts done <key> --as=ui-review --verdict=pass --at=<the commit you walked> --body=<what you checked.md>
 ```
 
 | Verdict | When | The work item |
@@ -56,6 +56,6 @@ sweep takes the verdict's label off, and the item is walked again.
 Your verdicts move the **verified commit**: the newest commit on `{{base}}`
 with no merged work before it that still waits for a walk or failed one. The
 sweep works it out on every run and writes it on the Agent desk, and
-`node ../swarm/agent.mjs verified` prints it, with what holds it. The item
+`node ../swarm/agent.ts verified` prints it, with what holds it. The item
 whose merge is oldest is the one that holds it, which is why `next` offers
 that one first.

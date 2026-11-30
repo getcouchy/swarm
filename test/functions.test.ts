@@ -140,7 +140,7 @@ test('every offer names the job type it returns, so a misspelt field fails to co
 
 test("two functions can't both have a command", () => {
   const good = { name: 'ping', summary: 'pings', jobs: ['ping'], on: 'pull', locks: false, passable: true, candidates: async () => [] };
-  assert.throws(() => functionCommands([{ ...good, commands: { x: {} } }, { ...good, name: 'pong', commands: { x: {} } }]), /agent\.mjs x: both ping and pong have it/);
+  assert.throws(() => functionCommands([{ ...good, commands: { x: {} } }, { ...good, name: 'pong', commands: { x: {} } }]), /agent\.ts x: both ping and pong have it/);
 });
 
 test('every role names functions that exist, each once: these settings and the deployment\'s', () => {
@@ -398,11 +398,11 @@ test('a role scoped to focus takes no pm or architect work outside it', async ()
   assert.deepEqual(focus.filter((c) => c.why === null).map((c) => c.ref), [9]);
 });
 
-test('reviewed.mjs stops on settings whose roles name a function there isn\'t, before it touches a PR', () => {
+test('jobs/reviewed.ts stops on settings whose roles name a function there isn\'t, before it touches a PR', () => {
   const dir = mkdtempSync(join(tmpdir(), 'swarm-config-'));
   const file = join(dir, 'swarm.config.json');
   writeFileSync(file, JSON.stringify({ repos: ['o/r'], roles: { general: { functions: ['fix', 'automerge', 'review'] } } }));
-  const run = spawnSync(process.execPath, ['reviewed.mjs'], { cwd: root, env: { PATH: process.env.PATH, SWARM_CONFIG: file, GITHUB_TOKEN: 't', GITHUB_REPOSITORY: 'o/r' }, encoding: 'utf8' });
+  const run = spawnSync(process.execPath, ['jobs/reviewed.ts'], { cwd: root, env: { PATH: process.env.PATH, SWARM_CONFIG: file, GITHUB_TOKEN: 't', GITHUB_REPOSITORY: 'o/r' }, encoding: 'utf8' });
   assert.equal(run.status, 2, run.stderr);
   assert.match(run.stderr, /roles\.general\.functions: no such function automerge/);
 });

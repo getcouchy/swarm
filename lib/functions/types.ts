@@ -91,7 +91,7 @@ export interface SwarmFunction<TOffer extends Offer = Offer> {
   idle?(ctx: Ctx): string;
   /** Its part of the `reviewed` status, or null where it has none. It reads only what the rules read (rules.ts). */
   gate?(pr: Pull, reviews: ReviewLike[]): Gate | null;
-  /** `agent.mjs done <ref>`: what the tools write when its job is done (args.ts). */
+  /** `agent.ts done <ref>`: what the tools write when its job is done (args.ts). */
   complete?: Completion;
   commands?: Record<string, FunctionCommand>;
   overdue?(view: ReadView, ctx: { now: number; limits: Limits; released?: ReadonlySet<Ref> }): Promise<DeskLine[]>;

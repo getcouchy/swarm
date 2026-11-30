@@ -1,9 +1,9 @@
 // Writes the protocol's documents (PROTOCOL.md, TICK.md, ARCHITECT.md) from
 // their templates in templates/ and the settings (lib/config.ts, lib/render.ts).
 //
-//   node render.mjs                write each document at the root of this repository
-//   node render.mjs --check        exit 1 if a document isn't what its template renders to
-//   node render.mjs --print TICK.md   print one, rendered with the settings in use
+//   node scripts/render.ts                write each document at the root of this repository
+//   node scripts/render.ts --check        exit 1 if a document isn't what its template renders to
+//   node scripts/render.ts --print TICK.md   print one, rendered with the settings in use
 //
 // An agent reads the documents as they are in this repository, so render and
 // commit them whenever a template, a note or the settings change (`npm run
@@ -13,16 +13,16 @@
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { config, toolsRoot } from './lib/config.ts';
-import { DOCUMENTS, renderDocument } from './lib/render.ts';
-import { isEntry } from './lib/entry.ts';
+import { config, toolsRoot } from '../lib/config.ts';
+import { DOCUMENTS, renderDocument } from '../lib/render.ts';
+import { isEntry } from '../lib/entry.ts';
 
 /** The command line: what the .mjs shim and a direct run call. `self` is the file the caller ran. */
 export async function main(argv: string[], { self }: { self: URL } = { self: new URL(import.meta.url) }) {
   const [flag, name] = argv;
   if (flag === '--print') {
     if (!name || !DOCUMENTS.includes(name)) {
-      console.error(`render.mjs --print <${DOCUMENTS.join(' | ')}>`);
+      console.error(`scripts/render.ts --print <${DOCUMENTS.join(' | ')}>`);
       process.exit(2);
     }
     process.stdout.write(renderDocument(name, config));
@@ -44,7 +44,7 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
       console.log(`wrote ${doc}`);
     }
   } else {
-    console.error('render.mjs [--check | --print <document>]');
+    console.error('scripts/render.ts [--check | --print <document>]');
     process.exit(2);
   }
 }

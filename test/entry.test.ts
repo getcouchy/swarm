@@ -4,28 +4,46 @@
 // runs through one is what runs without it.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { entryOf } from '../agent.ts';
+import { entryOf, viaOf } from '../agent.ts';
 import { isEntry } from '../lib/entry.ts';
+import { mendClone } from '../lib/preflight.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const SCRIPTS = ['agent', 'bots', 'design', 'page', 'render', 'reviewed', 'sweep'];
+// Each shim, and the .ts it runs now: who runs a script decides where it lives (README.md, "Who runs which script").
+const SHIMS: Record<string, string[]> = {
+  agent: ['agent.ts'], bots: ['identity.ts', 'scripts/bots.ts'], design: ['design.ts'],
+  page: ['jobs/page.ts'], render: ['scripts/render.ts'], reviewed: ['jobs/reviewed.ts'], sweep: ['jobs/sweep.ts'],
+};
 const env = { PATH: process.env.PATH, SWARM_CONFIG: process.env.SWARM_CONFIG, AGENT_NO_SYNC: '1' };
 
 test('every .mjs at the top is a shim of its .ts, and every .ts exports main', async () => {
   const shims = readdirSync(root).filter((f) => f.endsWith('.mjs')).map((f) => f.slice(0, -4)).sort();
-  assert.deepEqual(shims, SCRIPTS);
-  for (const name of SCRIPTS) {
+  assert.deepEqual(shims, Object.keys(SHIMS).sort());
+  for (const [name, targets] of Object.entries(SHIMS)) {
     const shim = readFileSync(join(root, `${name}.mjs`), 'utf8');
     // The Node check comes before the import, and the import is dynamic: a static one would load first.
-    assert.ok(shim.indexOf('process.features.typescript') < shim.indexOf(`await import('./${name}.ts')`), `${name}.mjs checks Node before it imports ${name}.ts`);
+    assert.ok(shim.indexOf('process.features.typescript') < shim.indexOf('await import('), `${name}.mjs checks Node before it imports`);
     assert.doesNotMatch(shim, /^import /m, `${name}.mjs has no static import`);
     assert.match(shim, /await main\(process\.argv\.slice\(2\), \{ self: new URL\(import\.meta\.url\) \}\);/);
-    assert.equal(typeof (await import(`../${name}.ts`)).main, 'function', `${name}.ts exports main`);
+    for (const target of targets) {
+      assert.ok(shim.includes(`'${target}'`) || shim.includes(`'./${target}'`), `${name}.mjs runs ${target}`);
+      assert.equal(typeof (await import(`../${target}`)).main, 'function', `${target} exports main`);
+    }
+  }
+});
+
+test('a shim says on stderr which .ts to run instead, and still runs it', () => {
+  const run = spawnSync(process.execPath, ['design.mjs'], { cwd: root, env, encoding: 'utf8' });
+  assert.match(run.stderr, /^design\.mjs: run design\.ts instead; this file goes away\.\n/);
+  for (const [cmd, target] of [['create', 'scripts/bots.ts'], ['env', 'identity.ts']]) {
+    const bots = spawnSync(process.execPath, ['bots.mjs', cmd, 'NOT A NAME'], { cwd: root, env, encoding: 'utf8' });
+    assert.match(bots.stderr, new RegExp(`^bots\\.mjs: run ${target.replace('.', '\\.')} instead`), `bots.mjs ${cmd}`);
+    assert.match(bots.stderr, /is not an agent name/, `bots.mjs ${cmd} ran ${target}`);
   }
 });
 
@@ -58,24 +76,66 @@ test('a script runs its command line when it is the file Node was given, on a No
   assert.equal(isEntry({ url }, ['node', join(root, 'no-such-file.ts')]), false);
   assert.equal(isEntry({ url }, ['node']), false);
   // Every script asks this way, never import.meta.main alone.
-  for (const name of SCRIPTS) {
-    const source = readFileSync(join(root, `${name}.ts`), 'utf8');
-    assert.match(source, /^if \(isEntry\(import\.meta\)\) await main\(/m, `${name}.ts runs main through isEntry`);
-    assert.doesNotMatch(source, /if \(import\.meta\.main\)/, `${name}.ts doesn't read import.meta.main itself`);
+  for (const script of Object.values(SHIMS).flat()) {
+    const source = readFileSync(join(root, script), 'utf8');
+    assert.match(source, /^if \(isEntry\(import\.meta\)\) await main\(/m, `${script} runs main through isEntry`);
+    assert.doesNotMatch(source, /if \(import\.meta\.main\)/, `${script} doesn't read import.meta.main itself`);
   }
 });
 
-// bots.test.ts runs git-setup through bots.mjs and bots.ts: each writes the file it was run by.
+// bots.test.ts runs git-setup through bots.mjs and identity.ts: either way the helper names identity.ts.
 
-test('a copy of the tools with no node_modules, as toolsFromMain() makes one, runs through its shim', () => {
+test('a command through the shim says so on its event line; one run directly does not', () => {
+  assert.equal(viaOf(pathToFileURL(join(root, 'agent.mjs'))), 'agent.mjs');
+  assert.equal(viaOf(pathToFileURL(join(root, 'agent.ts'))), null);
+  // agents.test.ts holds the line itself to the golden file, a line through the shim among them.
+});
+
+test('a copy of the tools with no node_modules, as toolsFromMain() makes one, runs: its agent.ts, and old clones\' way in, its shim', () => {
   const copy = mkdtempSync(join(tmpdir(), 'swarm-tools-'));
   try {
     const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard'], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean);
     for (const f of files) cpSync(join(root, f), join(copy, f), { recursive: true });
-    const run = spawnSync(process.execPath, [join(copy, 'agent.mjs'), 'roles'], { cwd: copy, env, encoding: 'utf8' });
-    assert.equal(run.status, 0, run.stderr);
-    assert.equal(JSON.parse(run.stdout).default, 'general');
+    for (const script of ['agent.ts', 'agent.mjs']) {
+      const run = spawnSync(process.execPath, [join(copy, script), 'roles'], { cwd: copy, env, encoding: 'utf8' });
+      assert.equal(run.status, 0, run.stderr);
+      assert.equal(JSON.parse(run.stdout).default, 'general', script);
+    }
   } finally {
     rmSync(copy, { recursive: true, force: true });
+  }
+});
+
+/** A clone of a repository whose origin is one commit ahead of it, as an old clone of the tools is. */
+function staleClone() {
+  const dir = mkdtempSync(join(tmpdir(), 'mend-'));
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
+  git(dir, 'init', '-q', '-b', 'main', 'origin');
+  writeFileSync(join(dir, 'origin', 'agent.mjs'), 'old\n');
+  git(join(dir, 'origin'), 'add', '.');
+  git(join(dir, 'origin'), 'commit', '-qm', 'old');
+  git(dir, 'clone', '-q', 'origin', 'swarm');
+  writeFileSync(join(dir, 'origin', 'agent.ts'), 'new\n');
+  git(join(dir, 'origin'), 'add', '.');
+  git(join(dir, 'origin'), 'commit', '-qm', 'new');
+  return { clone: join(dir, 'swarm'), head: () => git(join(dir, 'swarm'), 'log', '-1', '--format=%s'), done: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+test('origin/main\'s copy brings the old clone it was handed off from forward, and leaves a dirty one as it is', () => {
+  const clean = staleClone();
+  try {
+    assert.match(mendClone(join(clean.clone, 'agent.mjs')), /brought .*swarm forward to origin\/main \(\w+ -> \w+\); its next command runs its own tools/);
+    assert.equal(clean.head(), 'new');
+    assert.match(mendClone(join(clean.clone, 'agent.mjs')), /is at origin\/main/);
+  } finally {
+    clean.done();
+  }
+  const dirty = staleClone();
+  try {
+    writeFileSync(join(dirty.clone, 'agent.mjs'), 'edited\n');
+    assert.match(mendClone(join(dirty.clone, 'agent.mjs')), /left .*swarm as it is \(uncommitted changes\); .*git -C .*swarm pull/);
+    assert.equal(dirty.head(), 'old', 'not moved');
+  } finally {
+    dirty.done();
   }
 });

@@ -34,7 +34,7 @@ export function functionCommands(functions: SwarmFunction[] = Object.values(FUNC
   const out: Record<string, FunctionCommand & { function: FunctionName }> = {};
   for (const f of functions) {
     for (const [name, c] of Object.entries(f.commands ?? {})) {
-      if (out[name]) throw new Error(`agent.mjs ${name}: both ${out[name].function} and ${f.name} have it`);
+      if (out[name]) throw new Error(`agent.ts ${name}: both ${out[name].function} and ${f.name} have it`);
       out[name] = { ...c, function: f.name };
     }
   }

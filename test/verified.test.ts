@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readVerified, readWaiting, trackVerified, verifiedLine, verifiedMarkers } from '../lib/verified.ts';
-import { deskBody } from '../sweep.ts';
+import { deskBody } from '../jobs/sweep.ts';
 import { run as runOf } from '../lib/commands.ts';
 import type { Untyped } from './untyped.ts';
 // The tests hand run() fakes and partial contexts, and read whatever it prints, so it is loose here.

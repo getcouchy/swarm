@@ -148,8 +148,8 @@ design, and the architect's design is reviewed by another agent.
   cancel.
 - **Artifact:** one work item per entry of the proposed issue sequence, in
   Backlog, in the feature's project, with Linear's "blocked by" set from each
-  entry's "Waits on". The tick copies, with `agent.mjs file-design`; it changes
-  no scope, acceptance or design. `design.mjs` has checked the entries at the
+  entry's "Waits on". The tick copies, with `agent.ts file-design`; it changes
+  no scope, acceptance or design. `design.ts` has checked the entries at the
   architect's `submit`, on the design's pull request, and at the hand-off. Each contract an entry names is pasted in full: a builder's sandbox
   may not reach couchy-design, so nothing is left as a link. The "Task breakdown: <slug>"
   work item is then Done, and keeps `swarm/task-breakdown`.
@@ -248,8 +248,8 @@ design, and the architect's design is reviewed by another agent.
 | From | To | When | How |
 | --- | --- | --- | --- |
 | Architect | Design agent and owner | The spec cannot be built as written, or one part costs far more than the rest | A question on the work item before the design's PR opens, with options and what each costs; a part that only costs more goes in "What the spec costs most" |
-| PM | Architect | An entry of the issue sequence can't be filed as written | `agent.mjs return-design`: a comment on both work items, the "Technical design" one back to Todo and the "Task breakdown" one parked in In Progress; the fix's merge moves it back to Todo |
-| Hand-off | Architect | The merged design fails `design.mjs` | couchy-design's hand-off moves the "Technical design" work item to Todo with the problems, and files no "Task breakdown" one until the fix merges |
+| PM | Architect | An entry of the issue sequence can't be filed as written | `agent.ts return-design`: a comment on both work items, the "Technical design" one back to Todo and the "Task breakdown" one parked in In Progress; the fix's merge moves it back to Todo |
+| Hand-off | Architect | The merged design fails `design.ts` | couchy-design's hand-off moves the "Technical design" work item to Todo with the problems, and files no "Task breakdown" one until the fix merges |
 | Builder | Architect | The design section is wrong | Pause the work item with the question |
 | Sweep | Architect | A work item passes its expected pull request count | The stop, and a line on the desk |
 | UI tick | Builder | A check fails in the browser | Back to Todo with a comment (`done --verdict=fail`) |

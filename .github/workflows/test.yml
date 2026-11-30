@@ -35,7 +35,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22.18.0
-      - run: node agent.mjs roles
+      - run: node agent.ts roles
         env:
           AGENT_NO_SYNC: '1'
       - run: npm test

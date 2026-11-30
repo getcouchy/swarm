@@ -74,7 +74,7 @@ jobs:
     activeDeadlineSeconds: 110
     source: getcouchy/swarm
     ref: main
-    run: [reviewed.mjs]
+    run: [jobs/reviewed.ts]
     env: {}
     # REVIEWED_CREATOR: my-app[bot]   # only this login's status counts as already posted
 
@@ -83,7 +83,7 @@ jobs:
     schedule: "*/10 * * * *"
     source: getcouchy/swarm
     ref: main
-    run: [sweep.mjs]
+    run: [jobs/sweep.ts]
     env: {}
     # CLAIM_MINUTES, READY_HOURS, REVIEW_HOURS, UI_REVIEW_HOURS, FIX_HOURS,
     # HOLD_HOURS, HEARTBEAT_HOURS: override the script's defaults.

@@ -1,7 +1,7 @@
 // The rules of the multi-provider agent protocol (see PROTOCOL.md), as pure
 // functions over the shapes the clients return: GitHub's REST shapes for pull
-// requests, and work items shaped like issues (lib/trackers/), so agent.mjs
-// (an agent's tick) and sweep.mjs (the regular check) decide the same way. No
+// requests, and work items shaped like issues (lib/trackers/), so agent.ts
+// (an agent's tick) and jobs/sweep.ts (the regular check) decide the same way. No
 // network here.
 //
 // The names and numbers the rules use (the labels, the base branch, whose bot
@@ -409,12 +409,12 @@ export function whyNotBreakdown(item: Item): string | null {
   return null;
 }
 
-// An agent's own GitHub App is named `<bots.prefix><agent>` (bots.mjs). With
+// An agent's own GitHub App is named `<bots.prefix><agent>` (scripts/bots.ts). With
 // no prefix set, no bot is an agent's.
 // The prefix is letters, digits and hyphens (config.ts checks), so it needs no escaping.
 const BOT_LOGIN = config.bots.prefix ? new RegExp(String.raw`^${config.bots.prefix}([a-z0-9-]+)\[bot\]$`) : null;
 
-/** An agent's own bot login, `acme-codex[bot]` (see bots.mjs), → `codex`; null for any other login. */
+/** An agent's own bot login, `acme-codex[bot]` (see scripts/bots.ts), → `codex`; null for any other login. */
 export function agentFromLogin(login: string | null | undefined): string | null {
   return BOT_LOGIN?.exec(login ?? '')?.[1] ?? null;
 }
@@ -517,7 +517,7 @@ export function verdictGate(fn: string = REVIEW): (pr: Pull, reviews: ReviewLike
 }
 
 /**
- * The `reviewed` commit status for a PR's head (see reviewed.mjs): GitHub's
+ * The `reviewed` commit status for a PR's head (see jobs/reviewed.ts): GitHub's
  * own record of the review gate. Once it is a required check on main, a PR
  * can't merge without an `ok` from every gate or while a hold label is on it,
  * however early auto-merge was turned on. A PR with no agent label is a

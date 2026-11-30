@@ -2,7 +2,7 @@
 // design's proposed issue sequence (lib/design.ts). Needs no token, so CI and
 // a person can run it as well as an architect tick.
 //
-//   node design.mjs check <tech-design.md>   exit 0 when it can be handed on,
+//   node design.ts check <tech-design.md>   exit 0 when it can be handed on,
 //                                            1 with each problem when it can't
 
 import { readFileSync } from 'node:fs';
@@ -13,7 +13,7 @@ import { isEntry } from './lib/entry.ts';
 export async function main(argv: string[], { self }: { self: URL } = { self: new URL(import.meta.url) }) {
   const [cmd, path] = argv;
   if (cmd !== 'check' || !path) {
-    console.error('Usage: node design.mjs check <tech-design.md>');
+    console.error('Usage: node design.ts check <tech-design.md>');
     process.exit(2);
   }
   let md;

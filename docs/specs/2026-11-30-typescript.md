@@ -1853,3 +1853,13 @@ Eric's, on 2026-11-30.
 6. **`focus` is the focused item's ref on every job.** `review` and
    `ui-review` stop printing `true`. It is the one change to what a job
    prints.
+7. **Where a script lives says who runs it** (step 7). The top level is what
+   agents run: `agent.ts`, `design.ts`, and `identity.ts`, which takes
+   `bots`' sandbox commands (`env`, `git-setup`, `git-credential`). `jobs/`
+   is what the chart and CI run: `sweep.ts`, `reviewed.ts`, `page.ts`.
+   `scripts/` is what people run by hand: `bots.ts` (`create`, `list`,
+   `export`, `check`, `token`) and `render.ts`. The shims stay at the top,
+   by their old names, and run the file in its new place; `bots.mjs` runs
+   `identity.ts` or `scripts/bots.ts` by the command it is given. Step 8's
+   evidence for `bots.mjs` is then that TICK.md and agent-runner name
+   `identity.ts`, and that no git config is left naming `bots.mjs`.

@@ -16,12 +16,12 @@
 // Needs GITHUB_TOKEN (issues read), GITHUB_REPOSITORY and GITHUB_EVENT_PATH.
 
 import { readFileSync } from 'node:fs';
-import { hostFromEnv } from './lib/hosts/index.ts';
-import { config } from './lib/config.ts';
-import { NEEDS_HUMAN, canonical, labelNames } from './lib/rules.ts';
-import { isEntry } from './lib/entry.ts';
+import { hostFromEnv } from '../lib/hosts/index.ts';
+import { config } from '../lib/config.ts';
+import { NEEDS_HUMAN, canonical, labelNames } from '../lib/rules.ts';
 
-import type { HostComment } from './lib/hosts/types.ts';
+import type { HostComment } from '../lib/hosts/types.ts';
+import { isEntry } from '../lib/entry.ts';
 
 /** What page.ts reads of the label event GitHub hands the workflow. */
 export interface LabelEvent {

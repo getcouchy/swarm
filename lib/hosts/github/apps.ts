@@ -1,7 +1,8 @@
 // GitHub App identities for the agents, and the tokens and git credentials they
 // mint (docs/specs/2026-11-30-typescript.md, "Adapters": credentials stay in the
 // adapter). Each agent name gets a private GitHub App in the org, `<prefix><name>`;
-// bots.ts is the command line over this. Moved from bots.ts as it was.
+// scripts/bots.ts is the command line people make and check them with, and
+// identity.ts the one an agent's sandbox uses them with.
 
 import { createSign } from 'node:crypto';
 import fs from 'node:fs';
@@ -15,7 +16,7 @@ import { isValidProvider } from '../../rules.ts';
 type Data = any;
 type Fetch = typeof fetch;
 
-/** An agent's GitHub App, as bots.mjs saves and reads it. `pem` is its private key. */
+/** An agent's GitHub App, as scripts/bots.ts saves and reads it. `pem` is its private key. */
 export interface Identity {
   agent: string;
   appId: number;
@@ -61,7 +62,7 @@ export function manifest(agent: string, { redirectUrl, org }: { redirectUrl: str
   return {
     name: appName(agent),
     url: `https://github.com/${org}`,
-    description: `The ${agent} coding agent's identity in ${org}. Made by the swarm's bots.mjs.`,
+    description: `The ${agent} coding agent's identity in ${org}. Made by the swarm's scripts/bots.ts.`,
     public: false, // only this org can install it
     redirect_url: redirectUrl,
     hook_attributes: { url: `https://github.com/${org}`, active: false }, // no webhooks
@@ -86,7 +87,7 @@ export const botEmail = ({ slug, userId }: { slug: string; userId: number | null
 
 /** The git author and committer an identity's commits carry. */
 export function gitIdentity(id: Pick<Identity, 'agent' | 'slug' | 'userId'>): { name: string; email: string } {
-  if (!id.userId) throw new Error(`no bot user id for ${id.slug}; run: node ../swarm/bots.mjs check ${id.agent}`);
+  if (!id.userId) throw new Error(`no bot user id for ${id.slug}; run: node ../swarm/scripts/bots.ts check ${id.agent}`);
   return { name: `${id.slug}[bot]`, email: botEmail(id) };
 }
 
@@ -164,7 +165,7 @@ export function saveIdentity(dir: string, agent: string, app: NewApp, userId: nu
 export function loadIdentity(dir: string, agent: string): Identity {
   const base = path.join(dir, agent);
   if (!fs.existsSync(path.join(base, 'app.json'))) {
-    throw new Error(`no app for ${agent} in ${dir}; make one with: node ../swarm/bots.mjs create ${agent}`);
+    throw new Error(`no app for ${agent} in ${dir}; make one with: node ../swarm/scripts/bots.ts create ${agent}`);
   }
   const id = JSON.parse(fs.readFileSync(path.join(base, 'app.json'), 'utf8'));
   return { ...id, pem: fs.readFileSync(path.join(base, 'private-key.pem'), 'utf8') };
@@ -186,7 +187,7 @@ export function identityFromEnv(env = process.env): Identity | null {
   const get = (name: string) => env[botVar(name)];
   if (!get('APP_ID') || !get('KEY')) return null;
   const agent = get('AGENT');
-  if (!isValidProvider(agent)) throw new Error(`${botVar('AGENT')} is missing or not an agent name; set all five lines \`bots.mjs export\` prints`);
+  if (!isValidProvider(agent)) throw new Error(`${botVar('AGENT')} is missing or not an agent name; set all five lines \`scripts/bots.ts export\` prints`);
   const key = get('KEY')!.trim(); // set, or it returned above
   return {
     agent,
@@ -264,3 +265,21 @@ export function tokenCache(id: Pick<Identity, 'agent' | 'appId'>, env = process.
   };
 }
 
+/** The identity a command is for: the named agent's app on this machine, else the sandbox's <ENV>_BOT_* variables. */
+export function resolveIdentity(agent: string | undefined, env: NodeJS.ProcessEnv = process.env): Identity {
+  if (agent) return loadIdentity(botsDir(env), agent);
+  const id = identityFromEnv(env);
+  if (!id) throw new Error(`name an agent, or set the ${ENV}_BOT_* variables \`scripts/bots.ts export <name>\` prints`);
+  return id;
+}
+
+/** The org the apps are in: <ENV>_ORG, else the settings' `bots.org`. Asked for only by what reaches GitHub. */
+export function orgOf(env: NodeJS.ProcessEnv = process.env): string {
+  const org = env[`${ENV}_ORG`] || config.bots.org;
+  if (!org) throw new Error(`no org: set \`bots.org\` in swarm.config.json, or ${ENV}_ORG`);
+  return org;
+}
+
+/** The usage a command line prints: the comment its file starts with. */
+export const usageOf = (file: string) => fs.readFileSync(file, 'utf8').split('\n').slice(1)
+  .filter((l, i, all) => all.slice(0, i + 1).every((x) => x.startsWith('//'))).map((l) => l.replace(/^\/\/ ?/, '')).join('\n');

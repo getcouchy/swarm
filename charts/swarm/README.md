@@ -14,8 +14,8 @@ the next run.
 
 | CronJob | Script | Schedule |
 | --- | --- | --- |
-| agent-reviewed | [`reviewed.mjs`](../../reviewed.mjs) | every 2 min |
-| agent-sweep | [`sweep.mjs`](../../sweep.mjs) | every 10 min |
+| agent-reviewed | [`jobs/reviewed.ts`](../../jobs/reviewed.ts) | every 2 min |
+| agent-sweep | [`jobs/sweep.ts`](../../jobs/sweep.ts) | every 10 min |
 
 Both come from this repository's `main`. In your values, under `jobs`:
 
@@ -38,7 +38,7 @@ jobs:
     schedule: "*/10 * * * *"
     source: getcouchy/swarm
     ref: main
-    run: [sweep.mjs]
+    run: [jobs/sweep.ts]
 ```
 
 [`values.yaml`](values.yaml) lists every key a job takes.
@@ -68,7 +68,7 @@ the metrics. Once it shows what the Agent desk's comments told you, set
 Create a GitHub App owned by your org, with no webhook. Repository permissions:
 Contents read, Issues write, Pull requests write, Commit statuses write, Checks
 read, Metadata read. Once the settings' `merge.keptBy` is `tools` (and no
-role runs the `auto-merge` function), the sweep and `reviewed.mjs` turn
+role runs the `auto-merge` function), the sweep and `jobs/reviewed.ts` turn
 auto-merge on and off themselves, and GitHub lets only an account that may
 merge do that: give the App Contents write first. Until it has it, they list
 each PR they couldn't change on the Agent desk. `reviewed.mjs` also approves
@@ -113,7 +113,7 @@ variable unset.
 ## Install
 
 ```sh
-helm upgrade --install swarm oci://ghcr.io/getcouchy/charts/swarm --version 0.4.0 \
+helm upgrade --install swarm oci://ghcr.io/getcouchy/charts/swarm --version 0.7.0 \
   -n swarm --set github.repository=<owner>/<repo> --set linear.secretName=linear
 # Try one before waiting for the schedule:
 kubectl -n swarm create job --from=cronjob/agent-reviewed reviewed-now
@@ -130,7 +130,7 @@ To keep your values and your own templates in a chart of yours:
 # Chart.yaml
 dependencies:
   - name: swarm
-    version: 0.4.0
+    version: 0.7.0
     repository: oci://ghcr.io/getcouchy/charts
 ```
 
