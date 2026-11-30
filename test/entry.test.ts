@@ -86,8 +86,15 @@ test('a script runs its command line when it is the file Node was given, on a No
 // bots.test.ts runs git-setup through bots.mjs and identity.ts: either way the helper names identity.ts.
 
 test('a command through the shim says so on its event line; one run directly does not', () => {
-  assert.equal(viaOf(pathToFileURL(join(root, 'agent.mjs'))), 'agent.mjs');
-  assert.equal(viaOf(pathToFileURL(join(root, 'agent.ts'))), null);
+  const swarm = join(tmpdir(), 'work', 'swarm');
+  const ran = (script: string, env = {}) => viaOf(entryOf(pathToFileURL(script), { cwd: join(tmpdir(), 'work', 'couchy'), env }));
+  assert.equal(ran(join(swarm, 'agent.mjs')), 'agent.mjs');
+  assert.equal(ran(join(swarm, 'agent.ts')), null);
+  // A stale clone hands the command to origin/main's copy by its agent.ts: what the agent typed still decides.
+  assert.equal(ran('/tmp/swarm-tools-0123/agent.ts', { SWARM_ENTRY: '../swarm/agent.mjs' }), 'agent.mjs');
+  assert.equal(ran('/tmp/swarm-tools-0123/agent.ts', { SWARM_ENTRY: '../swarm/agent.ts' }), null);
+  // An older clone hands it to the copy's shim, having been run by its own agent.ts or agent.mjs.
+  assert.equal(ran('/tmp/swarm-tools-0123/agent.mjs', { SWARM_ENTRY: '../swarm/agent.mjs' }), 'agent.mjs');
   // agents.test.ts holds the line itself to the golden file, a line through the shim among them.
 });
 
