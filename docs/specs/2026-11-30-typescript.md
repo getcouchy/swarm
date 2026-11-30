@@ -1240,22 +1240,24 @@ for the section and the prompt, and reads `roles.default.functions` for the
 step numbers.
 
 **The interface.** A `Role` is resolved once, when `agent.ts` reads
-`AGENT_ROLE`, and passed whole to everything that used its name. `next()` is
-typed as what the engine returns today, so this step changes no event line:
-`offered()` keeps reading `out.repos`.
+`AGENT_ROLE`, and passed whole to everything that used its name. Its times
+are final: `resolveRoles()` takes the environment, so `AGENT_TICK_MINUTES`
+and `AGENT_TICK_CEILING` are applied there, not threaded through `run()` as
+two more arguments. `choose()` is typed as what the engine returns today, so
+this step changes no event line: `offered()` keeps reading `out.repos`.
 
 ```ts
 // lib/roles/types.ts
 import type { RoleConfig, Scope, TickTimes } from '../config.ts';
-import type { View } from '../client.ts';
+import type { Issue, View } from '../client.ts';
 import type { FunctionName, SwarmFunction } from '../functions/types.ts';
 import type { Job } from '../functions/jobs.ts';
 import type { Ref, RepoName } from '../refs.ts';
 
-export interface NextOptions {
+export interface ChooseOptions {
   me: string;
   can: ReadonlySet<string>;
-  doClaim: boolean;                                  // false: only look (`next --look`)
+  doClaim: boolean;                                  // false: only look (`next --look`, `more`)
   wrote: ReadonlyMap<RepoName, ReadonlySet<number>>;
   skip: ReadonlySet<string>;
   onClaim?(repo: RepoName, job: Job): void;
@@ -1277,14 +1279,14 @@ export interface Role {
   readonly functions: readonly SwarmFunction[];      // resolved: no name left to look up
   readonly scope: Scope;
   readonly heartbeat: boolean;
-  readonly tick: TickTimes;                          // its own over the settings'; the environment's win in agent.ts
+  readonly times: TickTimes;                         // final: its own over the settings', the environment's over both
 
-  /** The job its tick does next across the repositories, the home one first: nextAcross() today. */
-  next(views: readonly View[], opts: NextOptions): Promise<Job | Idle>;
+  /** Which job comes next across the repositories, the home one first: nextAcross() today. The loop calls it. */
+  choose(views: readonly View[], opts: ChooseOptions): Promise<Job | Idle>;
   /** How many candidates each of its functions could take now, besides the job's own: an event line's `ready`. */
   ready(
     views: readonly View[],
-    opts: Omit<NextOptions, 'doClaim' | 'onClaim'> & { except?: { repo: RepoName; refs: Ref[] } },
+    opts: Omit<ChooseOptions, 'doClaim' | 'onClaim'> & { except?: { repo: RepoName; refs: Ref[] } },
   ): Promise<Partial<Record<FunctionName, number>>>;
 }
 
@@ -1295,20 +1297,133 @@ export interface Roles {
   all(): readonly Role[];
   functionsInUse(): readonly SwarmFunction[];        // what the sweep asks what is overdue
   gates(): readonly NonNullable<SwarmFunction['gate']>[];
+  /** Whether a lock on `item` is one some function in use takes it in: lockExpected() today, for the sweep. */
+  expectsLock(item: Issue): boolean;
 }
 
 /** Throws what checkRoles() throws today: a function that isn't one, an alias used twice, keptBy disagreeing. */
-export declare function resolveRoles(roles: Record<string, RoleConfig>, opts: { keptBy: 'ticks' | 'tools'; file: string | null }): Roles;
+export declare function resolveRoles(
+  roles: Record<string, RoleConfig>,
+  opts: { keptBy: 'ticks' | 'tools'; file: string | null; env: NodeJS.ProcessEnv },
+): Roles;
 ```
 
-`next()` and `ready()` are `nextAcross()` and `readyCounts()`, moved into
-the role unchanged. `nextIn()` goes: it is `next()` over one repository, and
-its handling of `claimed` already differs from `nextAcross()`'s ("Jobs").
+`choose()` and `ready()` are `nextAcross()` and `readyCounts()`, moved into
+the role unchanged. It is `choose`, not `next`, because the `next` command
+is now the loop's `begin()`, which calls it, and so does `advance()`.
+`nextIn()` goes: it is `choose()` over one repository, and its handling of
+`claimed` already differs from `nextAcross()`'s ("Jobs").
+
+### The tick loop: `lib/roles/tick.ts`
+
+A role says how a job is chosen. Everything around that is the same for
+every role, and today it is spread over three files:
+
+| Step of the loop | Where it is today |
+| --- | --- |
+| the heartbeat, and its on/off switch | `heartbeat()` in `tick.mjs`; the switch in `commands.mjs` |
+| the checkout job | `firstJob()` in `tick.mjs` |
+| locks off after a job | `releaseMine()` in `commands.mjs` |
+| the clock | `mayContinue()` in `tick.mjs`; the environment applied in `agent.mjs` |
+| the commands a job carries | `after()` and the fit text in `commands.mjs` |
+| which function a `done` is for | `doneBy()` in `commands.mjs` |
+| what the job was chosen from | `chosenFrom()` in `commands.mjs`, `queueOf()` in `tick.mjs` |
+
+Step 5 moves them into one module, the loop every role runs:
+
+```ts
+// lib/roles/tick.ts: the loop every role runs. role.choose() picks; this does the rest.
+import type { View } from '../client.ts';
+import type { CommandOutput } from '../args.ts';
+import type { CommandLine, EventItem } from '../events.ts';
+import type { Job } from '../functions/jobs.ts';
+import type { Ref, RepoName } from '../refs.ts';
+import type { Idle, Role } from './types.ts';
+
+/** One run of a role, across its commands. In step 5 it is built from MORE's parsed flags, so nothing printed changes. */
+export interface Tick {
+  readonly role: Role;
+  readonly me: string;                                         // AGENT_NAME
+  readonly can: ReadonlySet<string>;                           // AGENT_CAN
+  readonly started: string;                                    // MORE's `started` (later: the runner's)
+  readonly wrote: ReadonlyMap<RepoName, ReadonlySet<number>>;  // MORE's `wrote` (later: the tools')
+  readonly skip: ReadonlySet<string>;                          // MORE's `skip`
+  clock(now?: number): { ok: boolean; left: number; why?: string };   // mayContinue(), over role.times
+}
+
+/** What preflight found in the checkout: firstJob()'s input today. */
+export interface Checkout { state: 'left'; branch: string; dirty: string[]; behind: number; ahead?: number; why: string }
+/** The job a checkout left in a mess is, before anything else (firstJob() today). */
+export interface CheckoutJob { job: 'checkout'; why: string; advice: string; pull?: number; issues?: Ref[] }
+
+/** next: the checkout job if one was left; else the heartbeat (when role.heartbeat), then role.choose() claiming, with done, then and pass. */
+export declare function begin(tick: Tick, views: readonly View[], checkout: Checkout | null): Promise<Job | Idle | CheckoutJob>;
+/** more: my locks off, the clock, then role.choose() without claiming, with fit. */
+export declare function advance(tick: Tick, views: readonly View[]): Promise<Job | Idle>;
+/** done: the job's function's Completion (doneBy() today), else its lock off. */
+export declare function complete(tick: Tick, ref: Ref, args: string[]): Promise<CommandOutput>;
+/** finish: every lock of mine off. */
+export declare function end(tick: Tick): Promise<{ released: EventItem[] }>;
+/** The line's ready, queue and rank: role.ready(), and queueOf() where a function queues. */
+export declare function chosenFrom(tick: Tick, views: readonly View[], job: Job | Idle | CheckoutJob): Promise<Pick<CommandLine, 'ready' | 'queue' | 'rank'>>;
+
+/** What the agent did with a job: gave `done` these inputs, or passed it over. */
+export type AgentAnswer = { done: string[] } | 'pass';
+
+/** A job's ref as `more --skip` writes it: a key, or owner/name#number. */
+export declare function skipRef(job: Job): string;
+
+/** A whole tick in one process: the steps the CLI takes one per command. For tests, and for a runner that drives a tick. */
+export async function run(tick: Tick, views: readonly View[], agent: (job: Job) => Promise<AgentAnswer>) {
+  let job = await begin(tick, views, null);
+  while (job.job !== 'none' && job.job !== 'checkout') {
+    const answer = await agent(job);                 // the model's part: judge the fit, do the work, done or pass
+    if (answer === 'pass') tick = { ...tick, skip: new Set([...tick.skip, skipRef(job)]) };
+    else await complete(tick, job.lock ?? ('pull' in job ? job.pull : job.issue), answer.done);
+    job = await advance(tick, views);
+  }
+  return end(tick);
+}
+```
+
+Then each loop command in `commands.ts` is one call:
+
+```ts
+if (cmd === 'next')   return line(await begin(tick, views, checkout));
+if (cmd === 'more')   return line(await advance(tick, views));
+if (cmd === 'done')   return line(await complete(tick, ref, args));
+if (cmd === 'finish') return line(await end(tick));
+```
+
+A few things follow from this:
+
+- **No change in behaviour.** `Tick` is built from `MORE.parse(args)` and
+  the environment, exactly as `run()` in `commands.ts` reads them now. `then`
+  and `pass` still come from `MORE.format()`. So step 5's own checks still
+  hold: the assertions in `agents.test.ts`, the golden events file, and the
+  documents byte for byte.
+- **`run()` keeps both of the agent's answers.** A `pass` goes into `skip`, as
+  `more --skip` does on the command line. A `done` runs the job's
+  completion, as the `done` command does. Without those two lines, a passed
+  job would be offered again and a review's verdict would never be written.
+- **The loop doesn't depend on role kinds.** A second behaviour, such as the
+  bug pool's `choose({ only })`, changes how a job is picked and leaves the
+  loop alone.
+- **The follow-ups have one home.** `--started`, `--wrote`, `AGENT_NAME` and
+  `finish` each become a change to how one field of `Tick` is filled, or the
+  runner calling `end()` ("Follow-ups the types must not freeze").
+- **Two things are both called "complete".** `complete()` here is the `done`
+  command. `SwarmFunction.complete` is the function's `Completion`, which
+  `complete()` runs. One calls the other, so the shared name is deliberate.
 
 **What goes away.** `roleOf`, `roleFunctions`, `tickTimes`,
-`functionsInUse`, `gatesInUse` and `checkRoles` become methods of `Roles` or
-`Role`, or are done once by `resolveRoles()`. `run()` in `commands.ts` takes
-`role: Role` instead of a name.
+`functionsInUse`, `gatesInUse`, `lockExpected` and `checkRoles` become methods
+of `Roles` or `Role`, or are done once by `resolveRoles()`. `sweep.ts` asks
+`roles.expectsLock()` instead of the engine. `heartbeat()`, `mayContinue()`,
+`firstJob()` and `queueOf()` leave `tick.ts`. The heartbeat switch,
+`releaseMine()`, `after()` with the fit text, `doneBy()` and `chosenFrom()`
+leave `commands.ts`. `run()` in `commands.ts` takes a `Tick` instead of a
+role's name and six loose arguments.
 
 **Not here: kinds of role.** A role's behaviour isn't made pluggable: there
 is no `kind` setting, no registry of role kinds, and no field for one on
@@ -1316,8 +1431,8 @@ is no `kind` setting, no registry of role kinds, and no field for one on
 builds a second behaviour adds what it needs. The likely first one is the bug
 pool's run, handed one work item: "a builder's rules for that item alone"
 (`rules.mjs`), which agent-runner#68's bug-pool prompt works around. That may
-turn out to be an option to `next()` (`only?: Ref`) rather than a new kind of
-role. It is decided when it is built.
+turn out to be an option to `choose()` (`only?: Ref`) rather than a new kind
+of role. It is decided when it is built.
 
 ### Adapters: `lib/hosts/` and `lib/trackers/`
 
@@ -1349,7 +1464,8 @@ lib/
   roles/
     types.ts        Role, Roles
     index.ts        resolveRoles()
-    role.ts         next() and ready(): today's nextAcross() and readyCounts()
+    role.ts         choose() and ready(): today's nextAcross() and readyCounts()
+    tick.ts         Tick, and the loop: begin, advance, complete, end, run
   functions/
     types.ts, jobs.ts, index.ts, and one module per function, as now
 ```
@@ -1398,12 +1514,14 @@ moving one changes one module:
 
 | What the agent carries | Why it matters | Who could decide it | Where it moves, given these types |
 | --- | --- | --- | --- |
-| `--started=<time>` on every `more` | The tick's budget rests on a copied timestamp | The runner, which knows when the run began | `MORE`'s `started` stops being required and is read from the environment; `then` stops printing it |
-| `--wrote=<PRs>` | "Never review what this session wrote" is a merge guard | The tools, from this agent's commits since the tick began | `Ctx.wrote` is filled by the tools instead of parsed from `MORE` |
-| `AGENT_NAME`, typed as TICK.md says | It decides the lock label | The runner, which already sets `AGENT_ROLE` for this reason | `agent.ts` alone reads it; nothing else sees more than `Ctx.me` |
-| `finish` at the end of a tick | A lock stays until the sweep lets it lapse | The runner, when the run exits | `finish` is already a command; the runner calls it |
+| `--started=<time>` on every `more` | The tick's budget rests on a copied timestamp | The runner, which knows when the run began | `Tick.started` comes from the environment instead of `MORE` |
+| `--wrote=<PRs>` | "Never review what this session wrote" is a merge guard | The tools, from this agent's commits since the tick began | `Tick` fills `wrote` itself |
+| `AGENT_NAME`, typed as TICK.md says | It decides the lock label | The runner, which already sets `AGENT_ROLE` for this reason | `Tick.me` is read from the environment, which the runner sets |
+| `finish` at the end of a tick | A lock stays until the sweep lets it lapse | The runner, when the run exits | The runner calls `end()` |
 
-Each would be its own work item, filed when it is taken up.
+Every row moves in one place, `Tick` ("The tick loop"). Each follow-up
+changes how one of its fields is filled, and nothing that reads it. Each would
+be its own work item, filed when it is taken up.
 
 ## Rollout
 
@@ -1434,11 +1552,18 @@ changes how the tools find themselves.
 4. **Strict everywhere.** The rest of `lib/` and the scripts; `strict` on for
    the whole of `tsconfig.json`; the JSDoc typedefs that are now types are
    deleted. The test config's types tidied as far as they pay.
-5. **Roles behind `Role`.** `lib/roles/`. The engine's `nextAcross` and
-   `readyCounts` move into it, and `nextIn` goes. `resolveRoles()`
+5. **Roles behind `Role`, and the tick loop with them.** `lib/roles/`. The
+   engine's `nextAcross` and `readyCounts` move into it as `choose()` and
+   `ready()`, and `nextIn` goes. `resolveRoles()` takes the environment and
    replaces `roleOf`, `roleFunctions`, `tickTimes`, `functionsInUse`,
-   `gatesInUse` and `checkRoles`. `run()` takes a `Role`, and `render.ts`
-   reads `roles.default`. The
+   `gatesInUse`, `lockExpected` and `checkRoles`. `render.ts` reads
+   `roles.default`. `lib/roles/tick.ts` holds the loop every role runs:
+   `begin`, `advance`, `complete`, `end` and `run`, over `role.choose()` and
+   `role.ready()`. `heartbeat()`, `mayContinue()`, `firstJob()` and
+   `queueOf()` leave `tick.ts`. The heartbeat switch, `releaseMine()`,
+   `after()` with the fit text, `doneBy()` and `chosenFrom()` leave
+   `commands.ts`. `next`, `more`, `done` and `finish` in `run()` become one
+   call each. The
    assertions in `agents.test.ts` on what a tick chooses stay unchanged:
    they are what says the move changed nothing.
 6. **Adapters.** `github.ts` moves to `hosts/github/client.ts`, and
@@ -1488,7 +1613,10 @@ temporary and points here, until step 8.
 - In step 5: `resolveRoles()` fails as `checkRoles()` does today, for each of
   its tests; `Roles.get` finds a role by an alias; `Roles.default` is
   `general`; the documents render the same, byte for byte; the golden file
-  doesn't change.
+  doesn't change. `run()` with a fake agent drives each role through a whole
+  tick, passing one job and finishing another, and its event lines match the
+  golden file. `commands.ts` no longer imports `heartbeat`, `mayContinue`,
+  `firstJob` or `releaseAll`.
 - In step 6: `hostContract` and `providerContract` pass for GitHub and Linear
   against recorded responses; a `host` or `CODE_HOST` that names no host exits
   2 with the ones there are, as `WORK_ITEMS` does.
@@ -1546,3 +1674,8 @@ Eric's, on 2026-11-30.
 4. **No `swarm/needs-human` on the migration's PRs.** It loosens no rule, and
    each step changes no behaviour (step 7's self-mending aside, which changes
    only how the tools find themselves).
+5. **The tick loop moves behind `Role`, in step 5.** One loop for every role,
+   in `lib/roles/tick.ts`. A role keeps only how it chooses a job.
+6. **`focus` is the focused item's ref on every job.** `review` and
+   `ui-review` stop printing `true`. It is the one change to what a job
+   prints.
