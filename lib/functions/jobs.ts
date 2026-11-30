@@ -13,7 +13,7 @@ interface OnItem { issue: Key; title: string; url?: string }
 interface Focused { focus?: Ref }
 
 /** For one part of a split item (work.ts, partOf()). */
-interface PartOf { partOf?: { issue: Key; title: string; url?: string; how: string } }
+interface PartOf { partOf?: { issue: Ref | string; title: string; url?: string; how: string } }
 
 /** For an item that came back from QA (work.ts, returnedFrom()). */
 interface Returned {

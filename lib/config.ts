@@ -19,9 +19,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Untyped } from './untyped.ts';
 import { LABEL_NAMES } from './settings.ts';
-import type { Defaults, SwarmConfig } from './settings.ts';
+import type { Defaults, LabelKey, RoleConfig, SwarmConfig } from './settings.ts';
 
 /** The directory the tools are in: the parent of lib/. */
 export const toolsRoot = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -102,10 +101,12 @@ export const DEFAULTS: Defaults = {
 };
 
 const REPO = /^[\w.-]+\/[\w.-]+$/;
-const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+/** Settings as parsed, before check() has read them: the one shape this file can't know yet. */
+type Raw = Record<string, any>;
+const isObject = (v: unknown): v is Raw => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /** `given` over `defaults`, key by key; a key the defaults don't have is a mistake, and named. */
-function merge(defaults, given, path, open = []) {
+function merge(defaults: Raw, given: unknown, path: string, open: string[] = []): Raw {
   if (given === undefined) return structuredClone(defaults);
   if (!isObject(given)) throw new Error(`${path || 'the file'} must be an object`);
   const out = structuredClone(defaults);
@@ -125,17 +126,17 @@ const NAME = /^[a-z][a-z0-9-]*$/;
 const ROLE_KEYS = ['functions', 'scope', 'heartbeat', 'tick', 'aliases'];
 
 /** A role's settings with its defaults filled in. Which functions exist is the engine's to check (engine.ts, checkRoles). */
-function checkRole(role, r, cfg, fail, number) {
+function checkRole(role: string, r: unknown, cfg: Raw, fail: (msg: string) => never, number: (v: unknown, at: string) => unknown): RoleConfig {
   const at = `roles.${role}`;
   if (!NAME.test(role)) fail(`${at}: a role's name is lower-case letters, digits and hyphens`);
   if (!isObject(r)) fail(`${at} must be an object`);
   for (const key of Object.keys(r)) if (!ROLE_KEYS.includes(key)) fail(`${at}.${key}: no such setting (${ROLE_KEYS.join(', ')})`);
-  if (!Array.isArray(r.functions) || !r.functions.length || r.functions.some((f) => typeof f !== 'string' || !NAME.test(f))) fail(`${at}.functions must be a list of the functions it runs, in order`);
-  const twice = r.functions.find((f, i) => r.functions.indexOf(f) !== i);
+  if (!Array.isArray(r.functions) || !r.functions.length || r.functions.some((f: unknown) => typeof f !== 'string' || !NAME.test(f))) fail(`${at}.functions must be a list of the functions it runs, in order`);
+  const twice = r.functions.find((f: string, i: number) => r.functions.indexOf(f) !== i);
   if (twice) fail(`${at}.functions names ${twice} twice`);
   if (r.scope !== undefined && !['all', 'focus'].includes(r.scope)) fail(`${at}.scope must be all or focus`);
   if (r.heartbeat !== undefined && typeof r.heartbeat !== 'boolean') fail(`${at}.heartbeat must be true or false`);
-  if (r.aliases !== undefined && (!Array.isArray(r.aliases) || r.aliases.some((a) => typeof a !== 'string' || !NAME.test(a)))) fail(`${at}.aliases must be a list of names`);
+  if (r.aliases !== undefined && (!Array.isArray(r.aliases) || r.aliases.some((a: unknown) => typeof a !== 'string' || !NAME.test(a)))) fail(`${at}.aliases must be a list of names`);
   if (r.tick !== undefined) {
     if (!isObject(r.tick)) fail(`${at}.tick must be { minutes, ceiling }`);
     for (const [key, value] of Object.entries(r.tick)) {
@@ -148,17 +149,17 @@ function checkRole(role, r, cfg, fail, number) {
   return { functions: [...r.functions], scope: r.scope ?? 'all', heartbeat: r.heartbeat ?? true, aliases: [...(r.aliases ?? [])], ...(r.tick ? { tick: { ...r.tick } } : {}) };
 }
 
-function check(cfg) {
-  const fail = (msg) => { throw new Error(msg); };
-  const string = (v, at, { nullable = false }: Untyped = {}) => (typeof v === 'string' && v) || (nullable && v === null) || fail(`${at} must be a string`);
-  const number = (v, at) => (typeof v === 'number' && v > 0) || fail(`${at} must be a number above 0`);
-  const repo = (v, at) => (typeof v === 'string' && REPO.test(v)) || fail(`${at} must be owner/name`);
+function check(cfg: Raw): void {
+  const fail = (msg: string): never => { throw new Error(msg); };
+  const string = (v: unknown, at: string, { nullable = false }: { nullable?: boolean } = {}) => (typeof v === 'string' && v) || (nullable && v === null) || fail(`${at} must be a string`);
+  const number = (v: unknown, at: string) => (typeof v === 'number' && v > 0) || fail(`${at} must be a number above 0`);
+  const repo = (v: unknown, at: string) => (typeof v === 'string' && REPO.test(v)) || fail(`${at} must be owner/name`);
   string(cfg.name, 'name');
   string(cfg.owner, 'owner', { nullable: true });
   if (cfg.toolsRepo !== null) repo(cfg.toolsRepo, 'toolsRepo');
   if (cfg.designRepo !== null) repo(cfg.designRepo, 'designRepo');
   if (!Array.isArray(cfg.repos)) fail('repos must be a list of owner/name');
-  cfg.repos.forEach((r, i) => repo(r, `repos[${i}]`));
+  (cfg.repos as unknown[]).forEach((r, i) => repo(r, `repos[${i}]`));
   string(cfg.baseBranch, 'baseBranch');
   // A lower-case word and a slash: the Linear groups and the documents are built on it.
   if (!/^[a-z0-9][a-z0-9-]*\/$/.test(cfg.labels.namespace ?? '')) fail('labels.namespace must be lower-case letters, digits and hyphens, then a slash ("swarm/")');
@@ -171,7 +172,7 @@ function check(cfg) {
     if (!(key in LABEL_NAMES)) fail(`labels.aliases["${old}"]: no such label "${key}" (${Object.keys(LABEL_NAMES).join(', ')})`);
     if (PREFIXES.includes(key) !== old.endsWith('/')) fail(`labels.aliases["${old}"]: ${PREFIXES.includes(key) ? `"${key}" is a prefix, so its old name must end with a slash` : 'only a prefix ends with a slash'}`);
   }
-  const full = Object.keys(LABEL_NAMES).map((k) => cfg.labels.namespace + (cfg.labels.names[k] ?? LABEL_NAMES[k]));
+  const full = (Object.keys(LABEL_NAMES) as LabelKey[]).map((k) => cfg.labels.namespace + (cfg.labels.names[k] ?? LABEL_NAMES[k]));
   const twice = full.find((n, i) => full.indexOf(n) !== i);
   if (twice) fail(`labels.names gives two labels the name ${twice}`);
   string(cfg.labels.conflict, 'labels.conflict');
@@ -202,7 +203,7 @@ function check(cfg) {
   string(cfg.moved, 'moved', { nullable: true });
   string(cfg.notes, 'notes', { nullable: true });
   if (!isObject(cfg.roles) || !Object.hasOwn(cfg.roles, 'general')) fail('roles must have a `general` role: the one a tick runs as when AGENT_ROLE is unset');
-  const named = new Map(); // a role's name or alias -> the role
+  const named = new Map<string, string>(); // a role's name or alias -> the role
   for (const [role, r] of Object.entries(cfg.roles)) {
     cfg.roles[role] = checkRole(role, r, cfg, fail, number);
     for (const n of [role, ...cfg.roles[role].aliases]) {
@@ -219,39 +220,41 @@ function check(cfg) {
  * `dir`: the file they came from and its directory, which relative paths
  * (`moved`, `notes`) are read from.
  */
-export function resolveConfig(given: Untyped = {}, { file = null }: Untyped = {}): SwarmConfig {
-  let cfg: Untyped;
+export function resolveConfig(given: unknown = {}, { file = null }: { file?: string | null } = {}): SwarmConfig {
+  let cfg: Raw;
   try {
     cfg = merge(DEFAULTS, given, '', OPEN);
     check(cfg);
   } catch (e) {
-    throw new Error(`${file ?? 'swarm config'}: ${e.message}`);
+    throw new Error(`${file ?? 'swarm config'}: ${(e as Error).message}`);
   }
   const ns = cfg.labels.namespace;
   const stem = ns.slice(0, -1);
-  cfg.label = Object.fromEntries(Object.keys(LABEL_NAMES).map((k) => [k, ns + (cfg.labels.names[k] ?? LABEL_NAMES[k])]));
+  cfg.label = Object.fromEntries((Object.keys(LABEL_NAMES) as LabelKey[]).map((k) => [k, ns + (cfg.labels.names[k] ?? LABEL_NAMES[k])]));
   cfg.linear.groups.agent ??= `${stem}-agent`;
   cfg.linear.groups.protocol ??= stem;
   cfg.file = file;
   cfg.dir = file ? dirname(file) : null;
-  return cfg;
+  // check() has read every setting: from here they are what SwarmConfig says.
+  return cfg as SwarmConfig;
 }
 
 /** Where the settings are: SWARM_CONFIG, else swarm.config.json beside the tools; null when there is neither. */
-export function configFile(env = process.env, root = toolsRoot) {
+export function configFile(env: NodeJS.ProcessEnv = process.env, root: string = toolsRoot): string | null {
   if (env.SWARM_CONFIG) return isAbsolute(env.SWARM_CONFIG) ? env.SWARM_CONFIG : resolve(env.SWARM_CONFIG);
   const beside = join(root, 'swarm.config.json');
   return existsSync(beside) ? beside : null;
 }
 
 /** The settings in `file`, or the defaults for null. A file that is named and can't be read is an error, not the defaults. */
-export function loadConfig(file): SwarmConfig {
+export function loadConfig(file: string | null): SwarmConfig {
   if (!file) return resolveConfig();
-  let given;
+  let given: unknown;
   try {
     given = JSON.parse(readFileSync(file, 'utf8'));
   } catch (e) {
-    throw new Error(`${file}: ${e.code === 'ENOENT' ? 'no such file (SWARM_CONFIG names it)' : e.message}`);
+    const err = e as NodeJS.ErrnoException;
+    throw new Error(`${file}: ${err.code === 'ENOENT' ? 'no such file (SWARM_CONFIG names it)' : err.message}`);
   }
   return resolveConfig(given, { file });
 }
@@ -260,7 +263,7 @@ export function loadConfig(file): SwarmConfig {
  * A path the settings give (`moved`, `notes`), from the directory their file
  * is in; null when it isn't set, or is relative with no file to be relative to.
  */
-export function configPath(cfg, name) {
+export function configPath(cfg: SwarmConfig, name: 'moved' | 'notes'): string | null {
   if (!cfg[name]) return null;
   if (isAbsolute(cfg[name])) return cfg[name];
   return cfg.dir ? join(cfg.dir, cfg[name]) : null;

@@ -862,15 +862,15 @@ test('preflight: a clean main fast-forwards; anything else is left and explained
 
   for (const opts of [{ branch: 'codex/issue-12', behind: 3 }, { status: ' M api/x.go\n?? notes.txt', behind: 3 }]) {
     r = repo(opts);
-    const left = sync(r.git);
+    const left: Untyped = sync(r.git);
     assert.equal(left.state, 'left');
     assert.ok(!r.calls.some((c) => c.startsWith('merge')), 'never pulls over work in progress');
   }
-  assert.deepEqual(sync(repo({ status: ' M api/x.go\n?? notes.txt' }).git).dirty, ['api/x.go', 'notes.txt']);
-  assert.match(sync(repo({ behind: 1, ff: false }).git).why, /git refused/);
+  assert.deepEqual((sync(repo({ status: ' M api/x.go\n?? notes.txt' }).git) as Untyped).dirty, ['api/x.go', 'notes.txt']);
+  assert.match((sync(repo({ behind: 1, ff: false }).git) as Untyped).why, /git refused/);
 
   const left = { branch: 'codex/issue-12', dirty: ['api/x.go'] };
-  assert.equal(likelyWork(left, { me: 'codex', pulls: [pull(50, ['swarm/pr'], { head: { ref: 'codex/issue-12' } })] }).pull, 50);
+  assert.equal(likelyWork(left, { me: 'codex', pulls: [pull(50, ['swarm/pr'], { head: { ref: 'codex/issue-12' } }) as Untyped] }).pull, 50);
   const held = [issue(12, ['couchy-ux/approved', 'swarm/agent/codex']), issue(13, ['couchy-ux/approved', 'swarm/agent/grok'])];
   assert.deepEqual(likelyWork(left, { me: 'codex', issues: held }).issues, [12]);
   assert.match(likelyWork(left, { me: 'codex' }).advice, /Do not discard/);
@@ -883,10 +883,10 @@ test('preflight: a main ahead of origin is left alone, diverged or not', () => {
     if (a[0] === 'merge') throw new Error('not ff');
     return '';
   };
-  const ahead = sync(git(2, 0));
+  const ahead: Untyped = sync(git(2, 0));
   assert.deepEqual([ahead.state, ahead.ahead], ['left', 2]);
   assert.match(ahead.why, /2 commits that origin\/main lacks/);
-  assert.match(sync(git(1, 4)).why, /can't fast-forward/);
+  assert.match((sync(git(1, 4)) as Untyped).why, /can't fast-forward/);
 });
 
 test('preflight: a detached checkout of origin/main is a place to tick from', () => {
