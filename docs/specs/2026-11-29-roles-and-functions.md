@@ -639,6 +639,8 @@ Each step is a PR of its own. Nothing changes what a tick does until step 6.
    on any that lacks it, through a new hook, `tend`, which the sweep runs for
    each function in use before asking what is overdue. No `needs`: every tick's
    sandbox has a browser (the runner's instructions say the web smoke works).
+   [UI review after the merge](2026-11-30-ui-review-after-merge.md) proposes
+   moving it from open pull requests to merged work items.
 
 Later: pointed runs (bug ticks through `next --item`), refill for every role,
 and `unstick`.
