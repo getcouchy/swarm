@@ -507,6 +507,19 @@ test('counters: a newly labelled item adds one; the first run only records', () 
   assert.equal(readCounters('<!-- swarm-counters: {oops -->').fresh, true);
 });
 
+test('counters: a work item in Needs Human, stored by its key, keeps the totals counting', () => {
+  // COU-1166: a key among the stored items read back as a broken marker, so every run started from zero.
+  const now = { needsHuman: [{ number: 'COU-12', type: 'issue', agent: 'codex' }, { number: 40, type: 'pull', agent: 'grok' }], hold: [] };
+  const first = countLabelled(readCounters(''), now);
+  assert.deepEqual(first.labelled.needsHuman, [40, 'COU-12'], 'numbers first, then keys');
+  const stored = readCounters(deskBody([], NOW, { ...first, needsHuman: { 'pull|grok': 2 } }));
+  assert.equal(stored.fresh, false);
+  assert.deepEqual(stored.needsHuman, { 'pull|grok': 2 }, 'the totals come back as written');
+  const second = countLabelled(stored, { ...now, needsHuman: [...now.needsHuman, { number: 41, type: 'pull', agent: 'grok' }] });
+  assert.deepEqual(second.needsHuman, { 'pull|grok': 3 }, 'only #41 is new');
+  assert.deepEqual(second.labelled.needsHuman, [40, 41, 'COU-12']);
+});
+
 test('desk: comments can be turned off; the body still carries state and counters', async () => {
   const gh = fake({ issues: [issue(90, ['swarm/desk'], { body: '' })] });
   const overdue = [{ section: 'Needs you', key: 'human:7', line: '#7 x' }];
@@ -584,6 +597,7 @@ test('counters: a marker of the wrong shape is a fresh start', () => {
   assert.equal(readCounters(marker({ ...ok, hold: 'ab' })).fresh, true);
   assert.equal(readCounters(marker({ ...ok, needsHuman: { 'issue|claude': '3' } })).fresh, true);
   assert.equal(readCounters(marker({ ...ok, labelled: { needsHuman: 'x', hold: [] } })).fresh, true);
+  assert.equal(readCounters(marker({ ...ok, labelled: { needsHuman: ['not a key'], hold: [] } })).fresh, true);
 });
 
 test('desk: with comments off, the body does not promise one', () => {

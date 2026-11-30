@@ -24,7 +24,7 @@ import { pathToFileURL } from 'node:url';
 import { fromEnv } from './lib/github.mjs';
 import { config } from './lib/config.mjs';
 import { pushRun } from './lib/metrics.mjs';
-import { providerFromEnv, tracker } from './lib/workitems.mjs';
+import { isKey, providerFromEnv, tracker } from './lib/workitems.mjs';
 import { finishedParts } from './lib/tick.mjs';
 import { checkRoles, functionsInUse, lockExpected } from './lib/engine.mjs';
 import { snapshot } from './lib/snapshot.mjs';
@@ -486,14 +486,16 @@ const COUNTERS = /<!-- swarm-counters: (.*?) -->/s;
  * items carried each label at the last run. A run lasts seconds, so they are
  * kept in the desk's body from one run to the next. `fresh` says there was
  * nothing to read: no marker yet, or one somebody broke by hand (JSON that
- * doesn't parse, or totals that aren't whole numbers).
+ * doesn't parse, totals that aren't whole numbers, or items that are neither a
+ * PR's number nor a work item's key).
  */
 export function readCounters(body) {
   const totals = (t) => t && typeof t === 'object' && !Array.isArray(t) && Object.values(t).every((v) => Number.isSafeInteger(v) && v >= 0);
-  const numbers = (list) => Array.isArray(list) && list.every(Number.isSafeInteger);
+  // A PR goes in under its number, a work item under its key (`ABC-12`).
+  const refs = (list) => Array.isArray(list) && list.every((r) => Number.isSafeInteger(r) || isKey(r));
   try {
     const c = JSON.parse(COUNTERS.exec(body ?? '')[1]);
-    if (!totals(c.needsHuman) || !totals(c.hold) || !numbers(c.labelled.needsHuman) || !numbers(c.labelled.hold)) throw new Error('not the shape countLabelled writes');
+    if (!totals(c.needsHuman) || !totals(c.hold) || !refs(c.labelled.needsHuman) || !refs(c.labelled.hold)) throw new Error('not the shape countLabelled writes');
     return {
       needsHuman: { ...c.needsHuman }, hold: { ...c.hold },
       labelled: { needsHuman: [...c.labelled.needsHuman], hold: [...c.labelled.hold] }, fresh: false,
@@ -510,6 +512,9 @@ export function readCounters(body) {
  * fresh start only records who carries the labels: counting them would read
  * as that many handoffs in one run.
  */
+// PR numbers in order, then work item keys in order: the order the desk keeps them in.
+const byRef = (a, b) => (typeof a === typeof b ? (typeof a === 'number' ? a - b : String(a).localeCompare(String(b))) : typeof a === 'number' ? -1 : 1);
+
 export function countLabelled(prev, labelled) {
   const next = { needsHuman: { ...prev.needsHuman }, hold: { ...prev.hold }, labelled: { needsHuman: [], hold: [] } };
   const keyOf = { needsHuman: (i) => `${i.type}|${i.agent}`, hold: (i) => i.agent };
@@ -518,7 +523,7 @@ export function countLabelled(prev, labelled) {
       if (prev.fresh || prev.labelled[label].includes(item.number)) continue;
       next[label][keyOf[label](item)] = (next[label][keyOf[label](item)] ?? 0) + 1;
     }
-    next.labelled[label] = labelled[label].map((i) => i.number).sort((a, b) => a - b);
+    next.labelled[label] = labelled[label].map((i) => i.number).sort(byRef);
   }
   return next;
 }
