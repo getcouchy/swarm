@@ -66,6 +66,7 @@ const board = (extra) => repo({
     pull(21, ['swarm/pr'], { body: 'Closes #8' }),
     pull(22, ['swarm/pr'], { body: 'Closes #2' }),
     pull(23, ['swarm/pr'], { body: 'Part of #3', draft: true }),
+    pull(24, ['swarm/pr', 'swarm/ui'], { body: 'Closes #11' }),
   ],
   checks: { sha20: [{ name: 'check', conclusion: 'failure' }] },
   reviews: { 21: [verdict('ok')] },

@@ -15,6 +15,7 @@ import { run, UsageError, writeEvent } from '../lib/commands.mjs';
 import { report, reportAll, status } from '../reviewed.mjs';
 import { likelyWork, sync, toolsCommit, toolsStale } from '../lib/preflight.mjs';
 import { snapshot } from '../lib/snapshot.mjs';
+import { config } from '../lib/config.mjs';
 import { FUNCTIONS } from '../lib/functions/index.mjs';
 
 const NOW = Date.parse('2026-11-10T12:00:00Z');
@@ -1672,4 +1673,63 @@ test("done on a pm's work item is its submit, found from the item's label", asyn
   assert.deepEqual(gh.log, ['comment COU-7', 'remove COU-7 swarm/task-breakdown', 'remove COU-7 swarm/agent/codex']);
   const line = await event();
   assert.deepEqual([line.function, line.key, line.released.map((r) => r.key)], ['breakdown', 'COU-7', ['COU-7']]);
+});
+
+test('ui-review: the sweep labels a PR from its work item, its gate waits on that PR alone, and a build job says to label it', async () => {
+  const before = config.uiReview.labels;
+  config.uiReview.labels = ['platform/web'];
+  try {
+    const said = (body) => by({ body, state: 'COMMENTED', user: { login: 'owner', type: 'User' }, submitted_at: ago(1) });
+    const gh = fake({
+      issues: [issue('COU-5', ['swarm/focus', 'platform/web']), issue('COU-6', ['swarm/focus', 'area/api']), issue('COU-8', ['swarm/focus', 'platform/web'])],
+      pulls: [pull(30, ['swarm/pr'], { body: 'Closes COU-5', created_at: ago(9) }), pull(31, ['swarm/pr'], { body: 'Closes COU-6' })],
+    });
+    const ui = FUNCTIONS['ui-review'];
+    // Before the sweep has been, the PR is ui-review's already: its work item says so.
+    let found = await ui.candidates(snapshot(gh), { me: 'claude-ui-1', can: new Set(), wrote: new Set(), skip: new Set(), scope: 'all' });
+    assert.deepEqual(found.map((c) => c.ref), [30]);
+    assert.match((await ui.offer(found[0], snapshot(gh), {})).how, /Playwright, at 1440×900 and at 390×844/);
+    // The sweep puts swarm/ui on it, once.
+    const functions = [...Object.values(FUNCTIONS).filter((f) => f.name !== 'auto-merge')];
+    let result = await sweep(gh, { now: NOW, limits: LIMITS, functions });
+    assert.deepEqual(result.tended, ['#30: swarm/ui, since COU-5 changes what people see.']);
+    assert.ok(gh.log.includes('add 30 swarm/ui'));
+    assert.ok(result.overdue.some((o) => o.key === 'ui-review:30'), 'waiting nine hours for its ui-review');
+    result = await sweep(gh, { now: NOW, limits: LIMITS, functions });
+    assert.deepEqual(result.tended, []);
+    // Its gate is on the labelled PR alone: the review's ok isn't enough there, and is elsewhere.
+    const gates = [verdictGate(), ui.gate];
+    const [labelled, other] = await gh.openPulls();
+    assert.deepEqual(reviewedStatus(labelled, [said('<!-- agent: grok verdict: ok -->')], gates), { state: 'pending', description: 'Waiting for a ui-review verdict' });
+    assert.equal(reviewedStatus(labelled, [said('<!-- agent: grok verdict: ok -->'), said('<!-- agent: codex ui-review: ok -->')], gates).state, 'success');
+    assert.deepEqual(reviewedStatus(other, [said('<!-- agent: grok verdict: ok -->')], gates), { state: 'success', description: 'Reviewed ok' });
+    // Once it has a verdict since its last push, it is nobody's ui-review job.
+    gh.reviews = async (n) => (n === 30 ? [said('<!-- agent: codex ui-review: ok -->')] : []);
+    found = await ui.candidates(snapshot(gh), { me: 'claude-ui-1', can: new Set(), wrote: new Set(), skip: new Set(), scope: 'all' });
+    assert.deepEqual(found, []);
+    // A builder starting work that changes what people see is told to label its PR.
+    const job = await next(fake({ issues: [issue('COU-8', ['swarm/focus', 'platform/web'])] }), { me: 'codex', doClaim: false });
+    assert.match(job.ui, /put swarm\/ui on its PR beside swarm\/pr/);
+    assert.equal('ui' in await next(fake({ issues: [issue('COU-6', ['swarm/focus', 'area/api'])] }), { me: 'codex', doClaim: false }), false);
+  } finally {
+    config.uiReview.labels = before;
+  }
+});
+
+test('done --as=ui-review posts its verdict under its own name', async () => {
+  const posted = [];
+  const gh = fake({ pulls: [pull(30, ['swarm/pr', 'swarm/ui'])] });
+  gh.createReview = async (n, body) => { posted.push(body); };
+  const { out } = await run('done', ['30', '--as=ui-review', '--verdict=changes', 'The list overflows at 390 px.'], { clients: [gh], me: 'claude-ui-1', can: new Set(), role: 'ui', ceiling: 45, minutes: 20, entry: 'agent.mjs' });
+  assert.deepEqual(out, { function: 'ui-review', pull: 30, reviewed: true, verdict: 'changes' });
+  assert.deepEqual(posted, ['The list overflows at 390 px.\n\n<!-- agent: claude-ui-1 ui-review: changes -->']);
+  // A ui tick's role says whose verdict it is, with no --as. (The test settings have no ui role: it is the deployment's.)
+  config.roles.ui = { functions: ['ui-review'], scope: 'all', heartbeat: true, aliases: [] };
+  try {
+    const { out: again } = await run('done', ['30', '--verdict=ok', 'Holds at both sizes.'], { clients: [gh], me: 'claude-ui-1', can: new Set(), role: 'ui', ceiling: 45, minutes: 20, entry: 'agent.mjs' });
+    assert.equal(again.function, 'ui-review');
+    assert.match(posted[1], /<!-- agent: claude-ui-1 ui-review: ok -->$/);
+  } finally {
+    delete config.roles.ui;
+  }
 });

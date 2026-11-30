@@ -43,7 +43,7 @@ instructions to every scheduled tick, as if they were in your prompt.
 
 ## The tick
 
-Your prompt says which role you run as (PROTOCOL.md, "Roles"): "run your tick" or "run your general tick" (a general tick; once `all` or `regular`), "run your builder tick" (PROTOCOL.md, "Builder ticks"; set `AGENT_ROLE=builder`; once `focus`), "run your pm tick" (PROTOCOL.md, "PM ticks"; set `AGENT_ROLE=pm`; once `task-breakdown`, `shape` or `shaping`) or "run your architect tick" (PROTOCOL.md, "Architect ticks"; set `AGENT_ROLE=architect`).
+Your prompt says which role you run as (PROTOCOL.md, "Roles"): "run your tick" or "run your general tick" (a general tick; once `all` or `regular`), "run your builder tick" (PROTOCOL.md, "Builder ticks"; set `AGENT_ROLE=builder`; once `focus`), "run your pm tick" (PROTOCOL.md, "PM ticks"; set `AGENT_ROLE=pm`; once `task-breakdown`, `shape` or `shaping`), "run your architect tick" (PROTOCOL.md, "Architect ticks"; set `AGENT_ROLE=architect`) or "run your ui tick" (PROTOCOL.md, "UI ticks"; set `AGENT_ROLE=ui`).
 Where your sandbox sets `AGENT_ROLE` already (a tick runner sets it from the
 tick's settings), that is your role: leave it as it is. If your prompt names a
 different role (a name a role had once is that role), don't pick one: run

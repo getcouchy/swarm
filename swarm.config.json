@@ -21,6 +21,7 @@
     "labels": ["platform/web", "platform/ios", "area/app"],
     "skipLabels": ["area/api", "area/tooling", "area/ci"]
   },
+  "uiReview": { "labels": ["platform/web"] },
   "tick": { "minutes": 20, "ceiling": 45 },
   "sweep": { "claimMinutes": 90, "readyHours": 4, "reviewHours": 4, "fixHours": 2, "holdHours": 24, "heartbeatHours": 8 },
   "bots": { "prefix": "couchy-", "org": "getcouchy", "env": "COUCHY" },
@@ -40,6 +41,7 @@
     "general": { "functions": ["fix", "auto-merge", "review", "resume", "start"], "aliases": ["all", "regular"] },
     "builder": { "functions": ["fix", "auto-merge", "resume", "start"], "scope": "focus", "aliases": ["focus"] },
     "pm": { "functions": ["breakdown"], "aliases": ["task-breakdown", "shape", "shaping"] },
-    "architect": { "functions": ["tech-design"] }
+    "architect": { "functions": ["tech-design"] },
+    "ui": { "functions": ["ui-review"] }
   }
 }

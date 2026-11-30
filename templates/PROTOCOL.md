@@ -136,7 +136,9 @@ looks, until the label comes off. Only the owner adds or removes it.
 
 A pull request the agents opened carries `{{l.pr}}` for its whole life. That
 label, not the lock, is what lets the swarm review, fix and merge it.
-Put it on every PR you open.
+Put it on every PR you open.{{#if ui.labels}} A PR for a work item labelled
+{{ui.labels}} gets `{{l.ui}}` too (the job says so): it waits for a ui-review in a
+browser as well as the review (see "UI ticks").{{/if}}
 
 A person who wants the agents' review on their own PR, and nothing more, puts
 `{{l.reviewOnly}}` on it. Review it like any other (step {{step:review}}), and the
@@ -155,6 +157,9 @@ Every label this protocol owns starts with `{{ns}}` on GitHub, and is in the
 | `{{l.agent}}<name>` | that agent is working on this work item or PR right now | the agent, for the length of its tick |
 | `{{l.pr}}` | a PR the agents opened, which they review, fix and merge | the agent that opens it |
 | `{{l.reviewOnly}}` | a person's PR the agents review, and the `{{status}}` check gates, but never fix, continue or merge | the PR's author or the owner |
+{{#if ui.labels}}
+| `{{l.ui}}` | a PR that changes what people see: its work item is labelled {{ui.labels}}. Its merge waits for a ui-review's verdict as well as the review's (see "UI ticks") | the agent that opens it, and the sweep on any that lacks it |
+{{/if}}
 | `{{l.focus}}` | a work item to take first, beside the sprint (see "Focus") | the owner only |
 | `{{l.taskBreakdown}}` | make this work item ready to build: scope, acceptance criteria, labels, blockers, slices (see "PM ticks"); no tick builds it meanwhile | the owner only |
 | `{{l.design}}` | break it down, and design it in {{design}}: spec and wireframes (see "PM ticks"); no tick builds it meanwhile | the owner only |
@@ -539,7 +544,8 @@ every `{{l.pr}}` PR. What they couldn't change is listed on the Agent desk.
 - **Where `{{status}}` is a required check, {{#if merge.byTicks}}turn auto-merge on when you open the
   PR**{{/if}}{{#unless merge.byTicks}}auto-merge goes on when the PR opens**{{/unless}} (when it leaves draft, if it started as one). The `{{status}}` status on
   the PR's head is GitHub's own record of the review: green once the latest
-  verdict of every function that gates a merge is `ok` (today, the review's),
+  verdict of every function that gates a merge is `ok` (the review's{{#if ui.labels}},
+  and on a PR labelled `{{l.ui}}` the ui-review's too{{/if}}),
   waiting until then and while `{{l.needsHuman}}` or `{{l.hold}}`
   is on the PR, red on a `changes`. Another function's verdict ends with its own
   name in the marker, `<!-- agent: <your name> <function>: ok -->`, and its
@@ -673,6 +679,12 @@ waiting behind the rest.
 
 {{function:tech-design}}
 
+{{#if ui.labels}}
+## UI ticks
+
+{{function:ui-review}}
+
+{{/if}}
 ## What you may take
 
 - `{{l.needs}}<thing>` on a work item (in Linear `needs-<thing>` in the

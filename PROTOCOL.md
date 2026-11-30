@@ -142,7 +142,9 @@ looks, until the label comes off. Only the owner adds or removes it.
 
 A pull request the agents opened carries `swarm/pr` for its whole life. That
 label, not the lock, is what lets the swarm review, fix and merge it.
-Put it on every PR you open.
+Put it on every PR you open. A PR for a work item labelled
+`platform/web` gets `swarm/ui` too (the job says so): it waits for a ui-review in a
+browser as well as the review (see "UI ticks").
 
 A person who wants the agents' review on their own PR, and nothing more, puts
 `swarm/review-only` on it. Review it like any other (step 3), and the
@@ -161,6 +163,7 @@ Every label this protocol owns starts with `swarm/` on GitHub, and is in the
 | `swarm/agent/<name>` | that agent is working on this work item or PR right now | the agent, for the length of its tick |
 | `swarm/pr` | a PR the agents opened, which they review, fix and merge | the agent that opens it |
 | `swarm/review-only` | a person's PR the agents review, and the `reviewed` check gates, but never fix, continue or merge | the PR's author or the owner |
+| `swarm/ui` | a PR that changes what people see: its work item is labelled `platform/web`. Its merge waits for a ui-review's verdict as well as the review's (see "UI ticks") | the agent that opens it, and the sweep on any that lacks it |
 | `swarm/focus` | a work item to take first, beside the sprint (see "Focus") | the owner only |
 | `swarm/task-breakdown` | make this work item ready to build: scope, acceptance criteria, labels, blockers, slices (see "PM ticks"); no tick builds it meanwhile | the owner only |
 | `swarm/design` | break it down, and design it in getcouchy/couchy-design: spec and wireframes (see "PM ticks"); no tick builds it meanwhile | the owner only |
@@ -214,6 +217,7 @@ the tools' functions (`node agent.mjs roles` prints them).
 | **Builder** | `builder` (once `focus`) | "run your builder tick" | fixes pull requests that need it, keeps auto-merge right, carries on unfinished work and starts new work items, only for work in focus ("Builder ticks") |
 | **PM** | `pm` (once `task-breakdown`, `shape` or `shaping`) | "run your pm tick" | breaks work down until an agent can build it ("PM ticks") |
 | **Architect** | `architect` | "run your architect tick" | writes a feature's technical design ("Architect ticks") |
+| **UI** | `ui` | "run your ui tick" | checks in a browser the pull requests that change what people see ("UI ticks") |
 
 A name a role had once still works, in `AGENT_ROLE` and in a prompt that says
 it ("run your <that name> tick").
@@ -604,7 +608,8 @@ standing instruction to every agent working here.
 - **Where `reviewed` is a required check, turn auto-merge on when you open the
   PR** (when it leaves draft, if it started as one). The `reviewed` status on
   the PR's head is GitHub's own record of the review: green once the latest
-  verdict of every function that gates a merge is `ok` (today, the review's),
+  verdict of every function that gates a merge is `ok` (the review's,
+  and on a PR labelled `swarm/ui` the ui-review's too),
   waiting until then and while `swarm/needs-human` or `swarm/hold`
   is on the PR, red on a `changes`. Another function's verdict ends with its own
   name in the marker, `<!-- agent: <your name> <function>: ok -->`, and its
@@ -889,6 +894,34 @@ hand-off workflow files "Task breakdown: <slug>", labelled `swarm/task-breakdown
 pm tick files the design's proposed issue sequence ("PM ticks", "A merged technical design").
 [`LIFECYCLE.md`](LIFECYCLE.md) is the whole path a feature takes, from
 the idea to QA, and who checks what along it.
+
+## UI ticks
+
+A ui tick checks in a browser the pull requests that change what people see;
+it builds nothing. Its prompt says "run your **ui tick** as `<name>`" (with the
+tool: `AGENT_ROLE=ui`). It has a name and label of its own
+(`swarm/agent/claude-ui-1`) and takes one job at a time: a non-draft PR labelled
+`swarm/ui`, or whose work item is labelled `platform/web`, with no ui-review
+verdict since its last push; those in focus first, then the oldest. Never one
+you opened or pushed to in this session.
+
+Check out its branch and start the web app as your repository's `AGENTS.md`
+says for its web smoke. Walk each of the work item's acceptance checks
+(`agent.mjs show <key>`) in a browser with Playwright, at 1440 × 900 and at
+390 × 844, and save a screenshot of each. Attach them to the work item
+(`agent.mjs attach <key> <file.png>…`), so the owner sees what you saw. Then
+give your verdict:
+
+```bash
+node ../swarm/agent.mjs done <PR> --as=ui-review --verdict=ok --body=<what you checked.md>
+```
+
+Give `changes` for anything that doesn't do what the work item says, or that
+breaks at either size, and say what and where: a ui-review's `changes` is the
+PR's fix job, like a review's. Give `ok` when every check holds at both sizes.
+On a PR labelled `swarm/ui`, `reviewed` waits for this verdict and the
+review's, so it merges once both are `ok`. A ui tick reviews no code, and fixes
+and merges nothing.
 
 ## What you may take
 
