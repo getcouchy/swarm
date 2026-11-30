@@ -266,15 +266,20 @@ test('render: who keeps auto-merge right follows the roles, and the steps renumb
   assert.ok(!/No agent turns auto-merge on or off/.test(ticks));
 });
 
-test('render: the UI parts of the documents come with uiReview.labels, and only then', () => {
+test('render: the UI parts of the documents come with a ui role, and only then', () => {
   const without = renderDocument('PROTOCOL.md', resolveConfig(acme), root);
-  assert.ok(!/## UI ticks|swarm\/ui|bots\/ui/.test(without));
-  const roles = { ...structuredClone(DEFAULTS.roles), ui: { functions: ['ui-review'] } };
-  const withUi = renderDocument('PROTOCOL.md', resolveConfig({ ...acme, uiReview: { labels: ['ui'] }, roles }), root);
-  assert.match(withUi, /\n## UI ticks\n\nA ui tick checks in a browser/);
-  assert.match(withUi, /\| `bots\/ui` \| a PR that changes what people see: its work item is labelled `ui`/);
-  assert.match(withUi, /\| \*\*UI\*\* \| `ui` \| "run your ui tick" \| checks in a browser the pull requests that change what people see \("UI ticks"\) \|/);
-  assert.throws(() => resolveConfig({ uiReview: { labels: [''] } }), /uiReview\.labels must be a list of label names/);
+  assert.ok(!/## UI ticks|ui-review|bots\/ui/.test(without));
+  assert.match(without, / \| waiting on the owner's review; no agent takes it\. /);
+  const roles = { ...structuredClone(DEFAULTS.roles), ui: { functions: ['ui-review'], tick: { minutes: 60, ceiling: 90 } } };
+  const withUi = renderDocument('PROTOCOL.md', resolveConfig({ ...acme, uiReview: { verdicts: 'walked' }, roles }), root);
+  assert.match(withUi, /\n## UI ticks\n\nA ui tick walks merged work in a browser\./);
+  assert.match(withUi, /puts\nthe verdict's label on the item \(`walked\/pass`\)/);
+  assert.match(withUi, /only a ui tick takes it, to walk it in a browser first/);
+  assert.match(withUi, /\| \*\*UI\*\* \| `ui` \| "run your ui tick" \| walks merged work in a browser \("UI ticks"\) \|/);
+  assert.ok(!/swarm\/ui/.test(withUi), 'no pull request waits for a ui-review any more');
+  assert.throws(() => resolveConfig({ uiReview: { verdicts: '' } }), /uiReview\.verdicts must be the name of a label group/);
+  // The setting it had before the walk moved to merged work is refused by name, not read as nothing.
+  assert.throws(() => resolveConfig({ uiReview: { labels: ['platform/web'] } }), /uiReview\.labels: no such setting/);
 });
 
 test('render: a deployment without a builder, or any role but general, still renders', () => {

@@ -1,25 +1,52 @@
-A ui tick checks in a browser the pull requests that change what people see;
-it builds nothing. Its prompt says "run your **ui tick** as `<name>`" (with the
-tool: `AGENT_ROLE=ui`). It has a name and label of its own
-(`{{l.agent}}claude-ui-1`) and takes one job at a time: a non-draft PR labelled
-`{{l.ui}}`, or whose work item is labelled {{ui.labels}}, with no ui-review
-verdict since its last push; those in focus first, then the oldest. Never one
-you opened or pushed to in this session.
+A ui tick walks merged work in a browser. It builds nothing, reviews no code,
+and merges nothing. Its prompt says "run your **ui tick** as `<name>`" (with
+the tool: `AGENT_ROLE=ui`). It has a name and label of its own
+(`{{l.agent}}claude-ui-1`).
 
-Check out its branch and start the web app as your repository's `AGENTS.md`
-says for its web smoke. Walk each of the work item's acceptance checks
-(`agent.mjs show <key>`) in a browser with Playwright, at 1440 × 900 and at
-390 × 844, and save a screenshot of each. Attach them to the work item
-(`agent.mjs attach <key> <file.png>…`), so the owner sees what you saw. Then
-give your verdict:
+Pull requests merge without waiting for it. Its work is every work item in
+{{state.qa}} that no ui-review has given a verdict since its last merge, the
+one longest there first, in focus or not. It leaves a design that waits there
+for the owner's merge (`{{l.techDesign}}`, `{{l.design}}`), an item marked
+`{{l.handsOff}}`, and one another agent holds. `next` locks the item where it
+is, in {{state.qa}}: the one place an agent's label goes on merged work.
+
+Start the app once, on `{{base}}`, as your repository's `AGENTS.md` says for a
+ui tick, and keep it for the whole tick. A finished walk doesn't end the tick,
+and the next item needs no new start while the app's commit contains that
+item's last merge (the job's `contains`). A ui tick is longer than the others,
+since it pays for that start once: its limit and ceiling are its role's own in
+the settings, and `next` and `more` count by them (the job's
+`minutesToCeiling`). For each item:
+
+1. Read it with its comments (`agent.mjs show <key>`). Check first whatever
+   an earlier failure says failed.
+2. Walk each acceptance check the way a person would, at 1440 × 900 and at
+   390 × 844. Judge from what you see in the browser, never from the code.
+3. Save a screenshot of each check and attach them
+   (`agent.mjs attach <key> <file.png>…`), so the owner sees what you saw.
+4. Give your verdict:
 
 ```bash
-node ../swarm/agent.mjs done <PR> --as=ui-review --verdict=ok --body=<what you checked.md>
+node ../swarm/agent.mjs done <key> --as=ui-review --verdict=pass --at=<the commit you walked> --body=<what you checked.md>
 ```
 
-Give `changes` for anything that doesn't do what the work item says, or that
-breaks at either size, and say what and where: a ui-review's `changes` is the
-PR's fix job, like a review's. Give `ok` when every check holds at both sizes.
-On a PR labelled `{{l.ui}}`, `{{status}}` waits for this verdict and the
-review's, so it merges once both are `ok`. A ui tick reviews no code, and fixes
-and merges nothing.
+| Verdict | When | The work item |
+| --- | --- | --- |
+| `pass` | every check seen working, at both sizes | stays in {{state.qa}}, for the owner |
+| `partial` | nothing failed, but the app's data couldn't show some checks: say which | stays in {{state.qa}} |
+| `not-judged` | a browser can't show it at all (an iOS-only sheet) | stays in {{state.qa}} |
+| `fail` | a check seen failing, or broken at either size | goes back to Todo |
+
+`done` refuses a commit that lacks the item's last merge, so a stale checkout
+can't pass new work. It posts what you checked as a comment that ends with
+your marker (`<!-- agent: <your name> ui-review: pass at <commit> -->`), puts
+the verdict's label on the item (`{{ui.verdicts}}/pass`) in place of any
+earlier one, moves a failed item to Todo, and takes your lock off.
+
+A `fail` is the next builder's job, and your comment is all that builder
+gets: name the check that failed in the item's own words, the steps to
+reproduce it, and what you saw. A defect inside a check that otherwise holds
+(a sentence printed twice, a toast worded differently) is a note for the
+owner, not a failure. Never move a work item to Done: a pass waits in
+{{state.qa}} for the owner. When another pull request for the item merges, the
+sweep takes the verdict's label off, and the item is walked again.
