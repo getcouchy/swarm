@@ -274,7 +274,9 @@ the top and do the next, until the tick ends (see "When a tick ends"):
 3. **Review a pull request.** An open, non-draft `swarm/pr` or
    `swarm/review-only` PR that nobody is working on right now and that nobody has reviewed, or that has been pushed
    to since a `changes` verdict. Review it against its work item's acceptance
-   criteria and end the body with your marker and verdict:
+   criteria and give your verdict with `agent.mjs done <PR> --as=review
+   --verdict=ok --body=<review.md>` (or `--verdict=changes`; the job carries the
+   command). It posts the review with your marker and verdict at its end:
    `<!-- agent: <your name> verdict: ok -->` or
    `<!-- agent: <your name> verdict: changes -->`. Agents often share one
    GitHub account, where a review can only be a comment, so the marker is what
@@ -602,8 +604,11 @@ standing instruction to every agent working here.
 - **Where `reviewed` is a required check, turn auto-merge on when you open the
   PR** (when it leaves draft, if it started as one). The `reviewed` status on
   the PR's head is GitHub's own record of the review: green once the latest
-  verdict is `ok`, waiting until then and while `swarm/needs-human` or `swarm/hold`
-  is on the PR, red on `changes`. It also waits while the newest run of a required
+  verdict of every function that gates a merge is `ok` (today, the review's),
+  waiting until then and while `swarm/needs-human` or `swarm/hold`
+  is on the PR, red on a `changes`. Another function's verdict ends with its own
+  name in the marker, `<!-- agent: <your name> <function>: ok -->`, and its
+  `changes` is a PR's fix job like a review's. It also waits while the newest run of a required
   check that wasn't skipped or cancelled hasn't passed: GitHub takes a later
   skipped run (a label starts one) for a pass. GitHub won't merge without it, so auto-merge
   can go on at once and nobody has to turn it off again. A repository's
