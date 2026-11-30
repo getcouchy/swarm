@@ -901,7 +901,7 @@ the tool: `AGENT_ROLE=ui`). It has a name and label of its own
 
 Pull requests merge without waiting for it. Its work is every work item in
 Review that no ui-review has given a verdict since its last merge, the
-one longest there first, in focus or not. It leaves a design that waits there
+one whose merge is oldest first, in focus or not. It leaves a design that waits there
 for the owner's merge (`swarm/tech-design`, `swarm/design`), an item marked
 `swarm/hands-off`, and one another agent holds. `next` locks the item where it
 is, in Review: the one place an agent's label goes on merged work.
@@ -953,8 +953,8 @@ Your verdicts move the **verified commit**: the newest commit on `main`
 with no merged work before it that still waits for a walk or failed one. The
 sweep works it out on every run and writes it on the Agent desk, and
 `node ../swarm/agent.mjs verified` prints it, with what holds it. The item
-longest in Review is the one that holds it, which is why `next` offers that
-one first.
+whose merge is oldest is the one that holds it, which is why `next` offers
+that one first.
 
 ## What you may take
 

@@ -1724,6 +1724,16 @@ test('ui-review: merged work in Review waits for a walk until a verdict stands o
   // Never two roles on the same work: a session that wrote the PR doesn't walk it.
   found = await ui.candidates(snapshot(board()), ctx({ wrote: new Set([40]) }));
   assert.deepEqual(found.filter((c) => c.why).map((c) => [c.ref, c.why]), [['COU-1', 'this session wrote a pull request that closes it']]);
+  // The order is the sweep's record of each merge, oldest first: that item holds the verified commit. The tracker's
+  // own order (longest unchanged) is only for what the sweep has no record of yet.
+  const records = { 'COU-3': { pull: 41, sha: 'm41', at: ago(90) }, 'COU-1': { pull: 40, sha: 'm40', at: ago(31) }, 'COU-2': { pull: 42, sha: 'm42', at: ago(200) } };
+  const withDesk = fake({
+    issues: [issue('COU-90', ['swarm/desk'], { stage: 'backlog', title: 'Agent desk' })],
+    qa: [inReview('COU-9'), inReview('COU-1'), inReview('COU-2', ['qa-verdict/pass']), inReview('COU-3')],
+    comments: { 'COU-90': [{ id: 1, body: `<!-- swarm-waiting: ${JSON.stringify(records)} -->`, created_at: ago(1), updated_at: ago(1) }] },
+  });
+  found = await ui.candidates(snapshot(withDesk), ctx());
+  assert.deepEqual(found.map((c) => c.ref), ['COU-3', 'COU-1', 'COU-9'], 'COU-2 has a verdict, whatever its record says');
   // The ui role's next locks the item where it is, and its job carries what the walk needs.
   await withUiRole(async () => {
     const gh = fake({ qa: [inReview('COU-1')], ...shippedIn('COU-1', 40, 'abc1234def') });
