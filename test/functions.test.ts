@@ -3,7 +3,7 @@
 // does with a role's functions, whatever they are.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FUNCTIONS as REGISTRY, assertFunction, functionCommands as commandsOf } from '../lib/functions/index.ts';
+import { FUNCTIONS as REGISTRY, functionCommands as commandsOf } from '../lib/functions/index.ts';
 import { ITEM_COMMANDS } from '../lib/breakdown.ts';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -87,7 +87,9 @@ const ctx = (over = {}) => ({ me: 'codex', can: new Set(), wrote: new Set(), ski
 
 test('every function keeps the contract: it reads, offers what it found, and writes nothing', async () => {
   for (const fn of Object.values(FUNCTIONS)) {
-    assertFunction(fn);
+    // What the SwarmFunction type can't say: how a name is spelt, and that a command's usage starts with its name.
+    for (const name of [fn.name, ...fn.jobs, ...Object.keys(fn.commands ?? {})]) assert.match(name, /^[a-z][a-z0-9-]*$/, `${fn.name}: ${name} is lower-case letters, digits and hyphens`);
+    for (const [name, c] of Object.entries<Untyped>(fn.commands ?? {})) assert.ok(c.usage.startsWith(`${name} `), `${fn.name}: the usage of ${name} starts with "${name} "`);
     assert.ok(existsSync(join(root, 'templates', 'functions', `${fn.name}.md`)), `${fn.name}: its section of the protocol, templates/functions/${fn.name}.md`);
     if (fn.holds) assert.ok(fn.holds.every((s) => STAGES.includes(s)), fn.name);
     const view = snapshot(board());
@@ -132,19 +134,8 @@ test('every offer names the job type it returns, so a misspelt field fails to co
   assert.ok(offers >= 8, `found only ${offers} offers: the pattern no longer matches how they are written`);
 });
 
-test('the contract refuses a function that would break the engine', () => {
+test("two functions can't both have a command", () => {
   const good = { name: 'ping', summary: 'pings', jobs: ['ping'], on: 'pull', locks: false, passable: true, candidates: async () => [] };
-  assert.equal(assertFunction(good), good);
-  assert.throws(() => assertFunction({ ...good, name: 'Ping' }), /a name of lower-case/);
-  assert.throws(() => assertFunction({ ...good, summary: '' }), /summary: what it does/);
-  assert.throws(() => assertFunction({ ...good, on: 'issue' }), /on: 'pull' or 'item'/);
-  assert.throws(() => assertFunction({ ...good, locks: 'yes' }), /locks: true or false/);
-  assert.throws(() => assertFunction({ ...good, holds: ['todo'] }), /holds: stages/);
-  assert.throws(() => assertFunction({ ...good, candidates: undefined }), /candidates\(\)/);
-  // The old contract: offer() on the function. Each candidate carries its own now.
-  assert.throws(() => assertFunction({ ...good, offer: async () => ({}) }), /offer\(\) belongs on each candidate/);
-  assert.throws(() => assertFunction({ ...good, complete: async () => ({}) }), /complete: a Completion/);
-  assert.throws(() => assertFunction({ ...good, commands: { ping: { usage: 'pong <key>', run: async () => ({}) } } }), /commands\.ping: \{ usage: "ping …", run\(\) \}/);
   assert.throws(() => functionCommands([{ ...good, commands: { x: {} } }, { ...good, name: 'pong', commands: { x: {} } }]), /agent\.mjs x: both ping and pong have it/);
 });
 
@@ -187,11 +178,11 @@ test('a role runs its functions in order, and a builder only what is in focus', 
 });
 
 test('a new function and role need nothing of the engine', async () => {
-  const ping = assertFunction({
+  const ping = {
     name: 'ping', summary: 'pings', jobs: ['ping'], on: 'pull', locks: true, passable: true,
     candidates: async (view) => (await view.openPulls()).map((p) => ({ ref: p.number, why: p.draft ? 'a draft' : null, focus: null, lock: p.number, offer: async () => ({ job: 'ping', pull: p.number }) })),
     idle: () => 'nothing to ping',
-  });
+  };
   FUNCTIONS.ping = ping;
   config.roles.pinger = { functions: ['ping'], scope: 'all', heartbeat: true, aliases: [] };
   try {
