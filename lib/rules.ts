@@ -346,7 +346,7 @@ export const openParents = (items: Item[]) => new Set(items.filter((i) => i.stat
  * (PROTOCOL.md, "Splitting a work item"). A parent in any other state is a
  * grouping of the owner's, and its sub-issues are work of their own.
  */
-export const splitFrom = (item: Pick<Item, 'parent'>, open: Item[]): Item | null => (item.parent && open.find((i) => i.id === item.parent && i.stage === 'started')) || null;
+export const splitFrom = <T extends Item>(item: Pick<Item, 'parent'>, open: T[]): T | null => (item.parent && open.find((i) => i.id === item.parent && i.stage === 'started')) || null;
 
 /**
  * Why `me` may not claim this work item, or null when it may.

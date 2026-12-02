@@ -4,7 +4,7 @@
 // in two parts: what a function may read, and what the commands, the sweep and the
 // functions' writing methods may also do. A snapshot of it (snapshot.ts) is a View.
 
-import type { CheckRun, Commit, CommitStatus, HostIssue, MergeMethod, PullRequest, Review } from './hosts/types.ts';
+import type { CheckRun, CodeHost, Commit, CommitStatus, HostComment, HostEvent, HostIssue, MergeMethod, PullRequest, Review } from './hosts/types.ts';
 import type { Key, Ref, RepoName } from './refs.ts';
 import type { Comment, LabelEvent, Stage, WorkItem } from './trackers/types.ts';
 
@@ -16,11 +16,12 @@ export interface ClientReads {
   readonly repo: RepoName;
   // Pull requests, from the host
   openPulls(): Promise<PullRequest[]>;
-  closedPulls?(): Promise<PullRequest[]>;
+  closedPulls(): Promise<PullRequest[]>;
   pull(n: number): Promise<PullRequest>;
   reviews(n: number): Promise<Review[]>;
   checks(sha: string): Promise<CheckRun[]>;
   commit(sha: string): Promise<Commit>;
+  compare: CodeHost['compare'];
   requiredChecks(branch?: string): Promise<string[]>;
   labelled(label: string): Promise<HostIssue[]>;      // the host's PRs only: the swarm's issues are work items
   contains?(ref: string, sha: string): Promise<boolean>;
@@ -32,11 +33,11 @@ export interface ClientReads {
   inQA?(): Promise<WorkItem[]>;
   labelledItems?(name: string): Promise<WorkItem[]>;
   subIssues(ref: Ref, depth?: number): Promise<Ref[]>;
-  blockers(item: Issue): Promise<string[]>;           // keys, or `#12` and `owner/name#12` from the host
-  blocking(item: Issue): Promise<string[]>;
+  blockers(item: Pick<WorkItem, 'key'> & Partial<Pick<WorkItem, 'id' | 'body'>>): Promise<string[]>;           // keys, or `#12` and `owner/name#12` from the host
+  blocking(item: Pick<WorkItem, 'key'>): Promise<string[]>;
   links(ref: Ref): Promise<{ url: string; title: string }[]>;
-  comments(ref: Ref): Promise<Comment[]>;
-  events(ref: Ref): Promise<LabelEvent[]>;
+  comments(ref: Ref): Promise<(Comment | HostComment)[]>;   // a work item's, or the host's on a PR
+  events(ref: Ref): Promise<(LabelEvent | HostEvent)[]>;
   seen?(key: Key): WorkItem | null;
   findIssue?(ref: Ref): Promise<WorkItem | null>;      // a work item by its key, or by the GitHub issue it was copied from
 }
@@ -44,15 +45,16 @@ export interface ClientReads {
 /** What the commands, the sweep and the functions' writing methods may also do. */
 export interface Client extends ClientReads {
   readonly items?: unknown;                           // workItems(): the tracker's own view, typed in step 3
-  addLabel(ref: Ref, name: string): Promise<void>;
-  removeLabel(ref: Ref, name: string): Promise<void>;
+  readonly dryRun?: boolean;                          // writes are logged, not made
+  addLabel(ref: Ref, name: string): Promise<unknown>;
+  removeLabel(ref: Ref, name: string): Promise<unknown>;
   comment(ref: Ref, body: string): Promise<unknown>;
-  editComment(id: string | number, body: string): Promise<void>;
+  editComment(id: string | number, body: string): Promise<unknown>;
   setStage?(key: Key, stage: Stage): Promise<Stage>;
   createReview(n: number, body: string): Promise<unknown>;
-  setStatus(sha: string, status: CommitStatus): Promise<void>;
-  enableAutoMerge(pr: PullRequest, method?: MergeMethod): Promise<void>;   // by number from step 6, when the adapter keeps ids
-  disableAutoMerge(pr: PullRequest): Promise<void>;
+  setStatus(sha: string, status: CommitStatus): Promise<unknown>;
+  enableAutoMerge(pr: PullRequest, method?: MergeMethod): Promise<unknown>;   // by number from step 6, when the adapter keeps ids
+  disableAutoMerge(pr: PullRequest): Promise<unknown>;
   rateLimitRemaining(): number | null;
   workItemsRateLimitRemaining?(): number | null;
   workItemsComplexityRemaining?(): number | null;

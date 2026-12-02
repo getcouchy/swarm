@@ -320,12 +320,16 @@ The code tells a work item from a pull request by the shape of its ref
 (`isKey`), in dozens of places. Giving the two their own types makes each
 call say which it takes.
 
+Both names are plain strings. Step 4 tried template types (`${string}/${string}`,
+`${string}-${number}`), and every name the tools read from text, settings or a URL
+became a cast; the type names still say which a parameter takes.
+
 ```ts
 /** owner/name. */
-export type RepoName = `${string}/${string}`;
+export type RepoName = string;
 
-/** A work item's key: ABC-12, or a moved item's old key. The regex in isKey is the real check. */
-export type Key = `${string}-${number}`;
+/** A work item's key: ABC-12, or a moved item's old key. isKey's regex is the check. */
+export type Key = string;
 
 /** A pull request's number in its repository. */
 export type PullNumber = number;
