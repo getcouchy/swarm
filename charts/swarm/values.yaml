@@ -1,6 +1,9 @@
 # Node image the jobs run in. Each run downloads the tarball of the job's
 # source repository at its ref and runs one of its scripts, so a change to a
 # script on that ref takes effect at the next run.
+# The swarm's scripts are TypeScript, which Node runs as it is from 22.18 on:
+# an image you set here must have Node 22.18 or later (and not 23.0 to 23.5,
+# which don't run TypeScript). On an older Node every run fails.
 image: node:24.11.1-alpine3.22
 
 github:

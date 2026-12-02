@@ -3,7 +3,9 @@
 // script works on), downloads and unpacks the source ref's tarball, then runs
 // `node <script> [args]` from the source's root with the token in GITHUB_TOKEN
 // and the other token variables the scripts read. SOURCE_REPOSITORY defaults
-// to GITHUB_REPOSITORY. Node 20+, no dependencies.
+// to GITHUB_REPOSITORY. No dependencies. This file is plain JavaScript, but the
+// swarm's scripts it runs are TypeScript, so the image's Node must be 22.18 or
+// later (values.yaml, `image`).
 import { createSign } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
