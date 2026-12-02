@@ -10,6 +10,11 @@ tarball of the job's source repository at its ref, and runs one script from it
 with the token in `GITHUB_TOKEN`. A change to a script on that ref applies from
 the next run.
 
+The swarm's scripts are TypeScript, which Node runs as it is from 22.18 on. The
+chart's own `image` is new enough. One you set yourself must have Node 22.18 or
+later (and not 23.0 to 23.5, which don't run TypeScript): on an older Node
+every run fails.
+
 ## Jobs
 
 | CronJob | Script | Schedule |
