@@ -488,6 +488,10 @@ test('sweep: only work in focus is waiting for an agent; Needs you says what eac
     '#5 Issue 5. Holds up #6 (in focus), and 1 more further down.',
     '#8 Issue 8. Holds up #1.',
   ]);
+  // A code host's own issue has no `stage`, and its label still says what it holds up.
+  const { stage: _, ...hosted } = issue(5, ['swarm/needs-human']);
+  const host = await sweep(fake({ issues: [hosted, issue(6, undefined, { body: 'Blocked by #5.' })], blockers: { 6: [5] } }), { now: NOW, limits: LIMITS });
+  assert.deepEqual(host.overdue.filter((o) => o.section === 'Needs you').map((o) => o.line), ['#5 Issue 5. Holds up #6 (in focus).']);
   // swarm/blocked follows the blockers: on while one is open, off once none is or the item closes.
   const tagged = [issue(30), issue(31, ['couchy-ux/approved', 'swarm/blocked']), issue(32, ['couchy-ux/approved', 'swarm/blocked'])];
   const done = issue(33, ['area/app', 'swarm/blocked'], { state: 'closed', stage: 'completed' });

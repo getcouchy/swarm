@@ -176,6 +176,8 @@ export async function sweep(
   const flag = (section: string, key: string, line: string, { number = null, agent = '', since = null }: { number?: Ref | null; agent?: string | null; since?: string | null } = {}) =>
     overdue.push({ section, key, line, kind: key.split(':')[0]!, number, agent, since });
   const typeOf = (item: WorkItem | PullRequest): 'pull' | 'issue' => (('pull_request' in item && item.pull_request) || ('head' in item && item.head) ? 'pull' : 'issue');
+  // An issue is whatever isn't a pull request: a code host's own issue too, which has no `stage`.
+  const isIssue = (item: WorkItem | PullRequest): item is WorkItem => typeOf(item) === 'issue';
   let locks: Lock[] = [];
   const fixedCounts: Record<string, number> = { lock_lapsed: 0, lock_doubled: 0 };
   const states = new Map<number, string>(); // PR number -> its state, where a loop below worked it out
@@ -317,7 +319,7 @@ export async function sweep(
     const since = 'stage' in item && item.stage === 'needs-human' ? item.updated_at ?? item.created_at
       : lastLabeled(await gh.events(item.number), (n) => n === NEEDS_HUMAN) ?? item.created_at;
     const inFocus = (n: Ref) => Boolean(focused.of(issues.find((i) => i.number === n) ?? { number: n }));
-    const held = 'stage' in item ? holdsUp(blocks, item, (await gh.blocking?.(item)) ?? [], inFocus) : '';
+    const held = isIssue(item) ? holdsUp(blocks, item, (await gh.blocking?.(item)) ?? [], inFocus) : '';
     flag('Needs you', `human:${item.number}`, `${refText(item.number)} ${item.title}${held}`, { number: item.number, agent: agentOf(item), since });
     labelled.needsHuman.push({ number: item.number, type: typeOf(item), agent: agentOf(item) });
   }
