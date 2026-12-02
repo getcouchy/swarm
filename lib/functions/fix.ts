@@ -4,8 +4,9 @@
 
 import { CONFLICT, FAILED, agentOf, fixReasons, freeFor, hoursSince, isReviewOnly, isSwarmPull, labelNames, providers, refText } from '../rules.ts';
 import { age, board, lastLabeled, passedOver } from '../work.ts';
+import type { FixOffer } from './jobs.ts';
+import type { SwarmFunction } from './types.ts';
 
-/** @type {import('./index.ts').SwarmFunction} */
 export default {
   name: 'fix',
   summary: 'fixes pull requests that need it',
@@ -22,14 +23,14 @@ export default {
       if (pr.draft || isReviewOnly(pr) || !freeFor(pr, ctx.me) || passed(pr)) continue;
       const reasons = fixReasons(pr, { checks, reviews, pushedAt });
       if (!reasons.length) continue;
-      out.push({ ref: pr.number, why: null, focus: await b.pullFocus(pr), lock: pr.number, read: { pr, reasons } });
+      out.push({
+        ref: pr.number, why: null, focus: await b.pullFocus(pr), lock: pr.number,
+        offer: async (): Promise<FixOffer> => ({ job: 'fix', pull: pr.number, title: pr.title, branch: pr.head.ref, reasons }),
+      });
     }
     return out;
   },
 
-  async offer({ read: { pr, reasons } }) {
-    return { job: 'fix', pull: pr.number, title: pr.title, branch: pr.head.ref, reasons, lock: pr.number };
-  },
 
   /** A PR its author left: no push since it needed work, for longer than `limits.fix`. */
   async overdue(view, { now, limits }) {
@@ -52,4 +53,4 @@ export default {
     }
     return out;
   },
-};
+} satisfies SwarmFunction<FixOffer>;

@@ -24,10 +24,29 @@ import { PASSED, age, passedOver, shippedBy, url } from '../work.ts';
 import { waitingSince } from '../verified.ts';
 import { isKey } from '../workitems.ts';
 import { FunctionUsage } from './usage.ts';
-import { opt, verdictText } from './verdicts.ts';
+import { bodyText } from './verdicts.ts';
+import { completion, inputs } from '../args.ts';
+import type { UiReviewOffer } from './jobs.ts';
+import type { SwarmFunction } from './types.ts';
 
 const NAME = 'ui-review';
 const SECTION = 'Merged work waiting for a UI review';
+
+/** What its done takes: the verdict, the commit walked, and what was checked; each with its own words when it's wrong. */
+export const DONE = inputs({
+  verdict: {
+    kind: 'choice', values: UI_VERDICTS, required: true,
+    message: `done --as=${NAME} takes --verdict=${UI_VERDICTS.join(', ').replace(/, ([^,]+)$/, ' or $1')}, --at=<the commit you walked>, and what you checked: --body=<file.md>, or its text after the work item.`,
+  },
+  at: {
+    kind: 'value', pattern: /^[0-9a-f]{7,40}$/, required: true, hint: 'the commit you walked',
+    message: `done --as=${NAME} needs --at=<commit>: the commit of ${BASE_BRANCH} the app you walked was built from (git rev-parse HEAD in its checkout).`,
+  },
+  body: {
+    kind: 'file', orText: true, required: true, hint: 'what you checked.md',
+    message: `done --as=${NAME} needs what you checked: --body=<file.md>, or its text after the work item. Name each acceptance check and what you saw.`,
+  },
+});
 
 /**
  * The work items in Review that wait for a ui-review: the one whose merge is
@@ -42,7 +61,19 @@ async function waiting(view) {
   return [...recorded, ...items.filter((i) => !since(i))];
 }
 
-/** @type {import('./index.ts').SwarmFunction} */
+/** The job for one item that waits: what shipped it, and how to walk it. */
+async function offerFor(view, item): Promise<UiReviewOffer> {
+  const shipped = await shippedBy(view, item);
+  const last = shipped.at(-1);
+  const on = last?.sha ? `${BASE_BRANCH} at or after ${last.sha.slice(0, 7)} (#${last.pull}, its last merge)` : BASE_BRANCH;
+  return {
+    job: NAME, issue: item.number, title: item.title, ...url(item), labels: labelNames(item),
+    shipped: shipped.map(({ pull, url: at, merged_at }) => ({ pull, url: at, merged_at })),
+    ...(last?.sha ? { contains: last.sha } : {}),
+    how: `Read ${item.number} with its comments (agent.mjs show ${item.number}), and check first whatever an earlier failure says failed. Walk each of its acceptance checks in a browser as the repository's AGENTS.md says for a ui tick, on ${on}: the app this tick already has running will do if its commit contains that one. Walk at 1440×900 and at 390×844, save a screenshot of each check, and attach them (agent.mjs attach ${item.number} <file.png>…). Then give your verdict with done, with the commit you walked as --at: pass (every check seen working), partial (nothing failed, but some checks couldn't be shown: say which), not-judged (a browser can't show it at all), or fail (say which check, the steps to reproduce it and what you saw: that comment is all the builder who fixes it gets).`,
+  };
+}
+
 export default {
   name: NAME,
   summary: 'walks merged work in a browser',
@@ -53,7 +84,6 @@ export default {
   // The one stage it locks in: merged work, which no other function touches.
   holds: ['qa'],
   wants: waitsForUiReview,
-  doneArgs: '--verdict=<pass|partial|fail|not-judged> --at=<the commit you walked> --body=<what you checked.md>',
 
   /**
    * Every item that waits, whatever is in focus: merged work has left the
@@ -78,22 +108,11 @@ export default {
         continue;
       }
       const isMine = held.includes(ctx.me);
-      (isMine ? mine : free).push({ ref: item.number, why: null, focus: null, weight: 0, lock: item.number, ...(isMine ? { mine: true } : {}), read: { item } });
+      (isMine ? mine : free).push({ ref: item.number, why: null, focus: null, weight: 0, lock: item.number, ...(isMine ? { mine: true } : {}), offer: () => offerFor(view, item) });
     }
     return [...mine, ...free, ...skipped];
   },
 
-  async offer({ read: { item } }, view) {
-    const shipped = await shippedBy(view, item);
-    const last = shipped.at(-1);
-    const on = last?.sha ? `${BASE_BRANCH} at or after ${last.sha.slice(0, 7)} (#${last.pull}, its last merge)` : BASE_BRANCH;
-    return {
-      job: NAME, issue: item.number, title: item.title, ...url(item), labels: labelNames(item), lock: item.number,
-      shipped: shipped.map(({ pull, url: at, merged_at }) => ({ pull, url: at, merged_at })),
-      ...(last?.sha ? { contains: last.sha } : {}),
-      how: `Read ${item.number} with its comments (agent.mjs show ${item.number}), and check first whatever an earlier failure says failed. Walk each of its acceptance checks in a browser as the repository's AGENTS.md says for a ui tick, on ${on}: the app this tick already has running will do if its commit contains that one. Walk at 1440×900 and at 390×844, save a screenshot of each check, and attach them (agent.mjs attach ${item.number} <file.png>…). Then give your verdict with done, with the commit you walked as --at: pass (every check seen working), partial (nothing failed, but some checks couldn't be shown: say which), not-judged (a browser can't show it at all), or fail (say which check, the steps to reproduce it and what you saw: that comment is all the builder who fixes it gets).`,
-    };
-  },
 
   idle: () => 'no merged work waits for a ui-review',
 
@@ -104,14 +123,10 @@ export default {
    * for a commit that lacks the item's last merge: a stale checkout can't pass
    * new work.
    */
-  async complete(ref, args, { client, me, readFile = readFileSync }) {
-    const verdict = opt(args, 'verdict');
-    if (!UI_VERDICTS.includes(verdict)) throw new FunctionUsage(`done --as=${NAME} takes --verdict=${UI_VERDICTS.join(', ').replace(/, ([^,]+)$/, ' or $1')}, --at=<the commit you walked>, and what you checked: --body=<file.md>, or its text after the work item.`);
+  complete: completion(DONE, async (ref, { verdict, at, body }, { client, me, readFile = readFileSync }) => {
     if (!isKey(ref)) throw new FunctionUsage(`done --as=${NAME} is for a merged work item (ABC-12), not pull request ${ref}: a ui-review walks what merged.`);
-    const at = opt(args, 'at');
-    if (!/^[0-9a-f]{7,40}$/.test(at ?? '')) throw new FunctionUsage(`done --as=${NAME} needs --at=<commit>: the commit of ${BASE_BRANCH} the app you walked was built from (git rev-parse HEAD in its checkout).`);
-    const text = verdictText(args, readFile);
-    if (!text) throw new FunctionUsage(`done --as=${NAME} needs what you checked: --body=<file.md>, or its text after the work item. Name each acceptance check and what you saw.`);
+    const text = bodyText(body, readFile);
+    if (!text) throw new FunctionUsage(DONE.flags.body.message);
     const item = await client.issue(ref);
     if (!item) throw new FunctionUsage(`done --as=${NAME}: there is no work item ${ref}.`);
     if (item.stage !== 'qa' || requestKind(item)) throw new FunctionUsage(`${ref} is not merged work in Review (it is in ${item.stage}${requestKind(item) ? `, and waits for ${requestKind(item)}` : ''}): there is nothing to give a verdict on.`);
@@ -135,7 +150,7 @@ export default {
     const stage = verdict === 'fail' ? await client.setStage(ref, 'unstarted') : item.stage;
     await release(client, ref, me);
     return { issue: ref, verdict, at, stage, released: [ref] };
-  },
+  }),
 
   /** Merged work that has waited longer than `limits.uiReview` for its walk. */
   async overdue(view, { now, limits }) {
@@ -148,4 +163,4 @@ export default {
     }
     return out;
   },
-};
+} satisfies SwarmFunction<UiReviewOffer>;

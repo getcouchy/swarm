@@ -9,6 +9,7 @@
 
 import { config } from './config.ts';
 import type { Untyped } from './untyped.ts';
+import type { Gate } from './functions/types.ts';
 
 const { label } = config;
 
@@ -16,7 +17,7 @@ const { label } = config;
 // `started` stages. In Progress with nobody on it and no PR open is
 // work an agent let go of; Backlog is not ready yet, and Needs Human waits on
 // a person (`needs-human`, the work item's side of the swarm/needs-human label).
-export const READY_STAGES = ['unstarted', 'started'];
+export const READY_STAGES = ['unstarted', 'started'] as const;
 // Every label the agents' protocol owns is under one namespace (`swarm/`
 // unless the deployment says otherwise), so a person reading an issue's labels
 // can tell them from the product's. The comments below call each by its
@@ -477,7 +478,7 @@ export function verdictGate(fn = REVIEW) {
   const said = fn === REVIEW
     ? { ok: 'Reviewed ok', changes: 'The latest review asks for changes', none: 'Waiting for a review verdict' }
     : { ok: `${fn}: ok`, changes: `The latest ${fn} verdict asks for changes`, none: `Waiting for a ${fn} verdict` };
-  return (pr, reviews) => {
+  return (pr, reviews): Gate => {
     const last = lastVerdict(pr, reviews, fn)?.verdict;
     if (last === 'ok') return { state: 'success', description: said.ok };
     if (last === 'changes') return { state: 'failure', description: said.changes };

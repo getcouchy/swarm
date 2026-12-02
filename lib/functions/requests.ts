@@ -3,16 +3,20 @@
 // focus first, then by priority, then the one more work waits on
 // (PROTOCOL.md, "PM ticks" and "Architect ticks"). Neither builds nor reviews.
 
-import { BreakdownUsage, breakdownCommand } from '../breakdown.ts';
+import { BreakdownUsage, SUBMIT, breakdownCommand } from '../breakdown.ts';
+import { completion } from '../args.ts';
+import type { Untyped } from '../untyped.ts';
 import { hoursSince, labelNames, providers, refText, requestKind, whyNotBreakdown } from '../rules.ts';
 import { FunctionUsage } from './usage.ts';
 import { PASSED, board, passedOver, startOrder, url } from '../work.ts';
+import type { BreakdownOffer } from './jobs.ts';
+import type { SwarmFunction } from './types.ts';
 
 /** A function that takes the work items labelled for one of `kinds`. */
-export function requestFunction({ name, summary, kinds, holds, idle, commands = {}, doneArgs }) {
+export function requestFunction({ name, summary, kinds, holds, idle, commands = {}, done = ['summary'] }: Untyped): SwarmFunction<BreakdownOffer> {
   const wanted = (i) => kinds.includes(requestKind(i));
   const wants = wanted;
-  const job = (issue, extra) => ({ job: 'task-breakdown', kind: requestKind(issue), issue: issue.number, title: issue.title, ...url(issue), labels: labelNames(issue), lock: issue.number, ...extra });
+  const job = async (issue, extra): Promise<BreakdownOffer> => ({ job: 'task-breakdown', kind: requestKind(issue), issue: issue.number, title: issue.title, ...url(issue), labels: labelNames(issue), ...extra });
   return {
     name,
     summary,
@@ -22,15 +26,15 @@ export function requestFunction({ name, summary, kinds, holds, idle, commands = 
     passable: true,
     holds,
     commands,
-    doneArgs,
     /** Done is `submit` (breakdown.ts): the summary, then whichever ending its work takes. */
-    async complete(ref, args, ctx) {
+    // SUBMIT declares what it takes; submit itself still checks it, in the order it always has (holding first).
+    complete: completion(SUBMIT, async (ref, _values, ctx, args) => {
       try {
-        return await breakdownCommand('submit', [String(ref), ...args.filter((a) => !a.startsWith('--as=')).filter((a) => a !== String(ref))], ctx);
+        return await breakdownCommand('submit', [String(ref), ...args.filter((a) => !a.startsWith('--as=')).filter((a) => a !== String(ref))], ctx as Untyped);
       } catch (e) {
         throw e instanceof BreakdownUsage ? new FunctionUsage(e.message) : e;
       }
-    },
+    }, { usage: done }),
     /** The items its `holds` is about: those labelled for it. */
     wants,
 
@@ -39,7 +43,7 @@ export function requestFunction({ name, summary, kinds, holds, idle, commands = 
       const passed = passedOver(view, ctx.skip);
       const open = await b.open();
       const mine = open.find((i) => wanted(i) && providers(i).includes(ctx.me) && !passed(i));
-      if (mine) return [{ ref: mine.number, why: null, focus: null, weight: 2, mine: true, read: { issue: mine, extra: { resumed: true, claimed: true } } }];
+      if (mine) return [{ ref: mine.number, why: null, focus: null, weight: 2, mine: true, lock: mine.number, offer: () => job(mine, { resumed: true }) }];
       const skipped = [];
       const candidates = [];
       for (const issue of open.filter(wanted)) {
@@ -53,14 +57,11 @@ export function requestFunction({ name, summary, kinds, holds, idle, commands = 
       const rest = ctx.scope === 'focus' ? [] : candidates.filter((i) => !focused.of(i));
       const offer = (issue) => {
         const focus = focused.of(issue);
-        return { ref: issue.number, why: null, focus, weight: focus ? 1 : 0, lock: issue.number, read: { issue, extra: focus ? { focus } : {} } };
+        return { ref: issue.number, why: null, focus, weight: focus ? 1 : 0, lock: issue.number, offer: () => job(issue, focus ? { focus } : {}) };
       };
       return [...(await startOrder(view, inFocus, open)).map(offer), ...(await startOrder(view, rest, open)).map(offer), ...skipped];
     },
 
-    async offer({ read: { issue, extra } }) {
-      return job(issue, extra);
-    },
 
     idle: () => idle,
 

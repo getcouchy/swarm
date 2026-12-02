@@ -5,8 +5,9 @@
 
 import { MERGE_METHOD, agentOf, fixReasons, hoursSince, isReviewOnly, isSwarmPull, lastVerdict, mergeHeld, mergeReady, providers, refText } from '../rules.ts';
 import { age, board } from '../work.ts';
+import type { HoldOffer, MergeOffer } from './jobs.ts';
+import type { SwarmFunction } from './types.ts';
 
-/** @type {import('./index.ts').SwarmFunction} */
 export default {
   name: 'auto-merge',
   summary: 'keeps auto-merge right',
@@ -25,16 +26,15 @@ export default {
     for (const { pr, checks, reviews } of await b.seen(ctx)) {
       const held = !isReviewOnly(pr) && mergeHeld(pr, { reviews, checks, gated });
       // Taking auto-merge off comes first across repositories: it stops held work merging.
-      if (held) out.push({ ref: pr.number, why: null, focus: await b.pullFocus(pr), weight: 1, read: { pr, held } });
-      else if (!pr.auto_merge && mergeReady(pr, { reviews, checks, gated })) out.push({ ref: pr.number, why: null, focus: await b.pullFocus(pr), weight: 0, read: { pr } });
+      if (held) {
+        out.push({ ref: pr.number, why: null, focus: await b.pullFocus(pr), weight: 1, offer: async (): Promise<HoldOffer> => ({ job: 'hold', pull: pr.number, title: pr.title, why: held, how: 'turn auto-merge off' }) });
+      } else if (!pr.auto_merge && mergeReady(pr, { reviews, checks, gated })) {
+        out.push({ ref: pr.number, why: null, focus: await b.pullFocus(pr), weight: 0, offer: async (): Promise<MergeOffer> => ({ job: 'merge', pull: pr.number, title: pr.title, how: `turn on auto-merge (${MERGE_METHOD})` }) });
+      }
     }
     return out;
   },
 
-  async offer({ read: { pr, held } }) {
-    if (held) return { job: 'hold', pull: pr.number, title: pr.title, why: held, how: 'turn auto-merge off' };
-    return { job: 'merge', pull: pr.number, title: pr.title, how: `turn on auto-merge (${MERGE_METHOD})` };
-  },
 
   /** Auto-merge left wrong: on for a PR now held, off for longer than `limits.review` on one that should have it. */
   async overdue(view, { now, limits }) {
@@ -57,4 +57,4 @@ export default {
     }
     return out;
   },
-};
+} satisfies SwarmFunction<MergeOffer | HoldOffer>;

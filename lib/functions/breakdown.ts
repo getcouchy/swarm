@@ -16,7 +16,6 @@ export default requestFunction({
   kinds: ['design', 'task-breakdown'],
   holds: ['backlog', 'unstarted'],
   idle: 'nothing is waiting for task breakdown',
-  doneArgs: '"<summary>"',
   commands: {
     'file-design': own('file-design'),
     // The "Technical design" item goes back to Todo, where tech-design takes it.

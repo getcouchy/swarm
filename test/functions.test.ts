@@ -92,9 +92,11 @@ test('every function keeps the contract: it reads, offers what it found, and wri
       assert.ok(c.why === null || (typeof c.why === 'string' && c.why), `${fn.name}: why is null or says`);
       if (c.why !== null) continue;
       if (fn.locks && !c.mine) assert.equal(c.lock, c.ref, `${fn.name}: a locking function names what to lock`);
-      const job = await fn.offer(c, view, ctx());
+      const job = await c.offer();
       assert.ok(fn.jobs.includes(job.job), `${fn.name} hands out ${job.job}`);
-      if (fn.locks) assert.ok(job.lock != null, `${fn.name}: its job carries its lock`);
+      // The engine copies the candidate's lock onto the job and says whether it claimed it: offers write neither.
+      assert.ok(!('lock' in job) && !('claimed' in job), `${fn.name}: its offer leaves lock and claimed to the engine`);
+      if (fn.locks) assert.ok(c.lock != null, `${fn.name}: its candidate names its lock`);
     }
     // What it says is overdue, it says from reading alone, each line keyed and placed.
     const late = await fn.overdue?.(view, { now: Date.now() + 1000 * 3_600_000, limits: { ready: 4, review: 4, uiReview: 12, fix: 2, hold: 24 }, released: new Set() }) ?? [];
@@ -103,14 +105,17 @@ test('every function keeps the contract: it reads, offers what it found, and wri
 });
 
 test('the contract refuses a function that would break the engine', () => {
-  const good = { name: 'ping', summary: 'pings', jobs: ['ping'], on: 'pull', locks: false, passable: true, candidates: async () => [], offer: async () => ({}) };
+  const good = { name: 'ping', summary: 'pings', jobs: ['ping'], on: 'pull', locks: false, passable: true, candidates: async () => [] };
   assert.equal(assertFunction(good), good);
   assert.throws(() => assertFunction({ ...good, name: 'Ping' }), /a name of lower-case/);
   assert.throws(() => assertFunction({ ...good, summary: '' }), /summary: what it does/);
   assert.throws(() => assertFunction({ ...good, on: 'issue' }), /on: 'pull' or 'item'/);
   assert.throws(() => assertFunction({ ...good, locks: 'yes' }), /locks: true or false/);
   assert.throws(() => assertFunction({ ...good, holds: ['todo'] }), /holds: stages/);
-  assert.throws(() => assertFunction({ ...good, offer: undefined }), /offer\(\)/);
+  assert.throws(() => assertFunction({ ...good, candidates: undefined }), /candidates\(\)/);
+  // The old contract: offer() on the function. Each candidate carries its own now.
+  assert.throws(() => assertFunction({ ...good, offer: async () => ({}) }), /offer\(\) belongs on each candidate/);
+  assert.throws(() => assertFunction({ ...good, complete: async () => ({}) }), /complete: a Completion/);
   assert.throws(() => assertFunction({ ...good, commands: { ping: { usage: 'pong <key>', run: async () => ({}) } } }), /commands\.ping: \{ usage: "ping …", run\(\) \}/);
   assert.throws(() => functionCommands([{ ...good, commands: { x: {} } }, { ...good, name: 'pong', commands: { x: {} } }]), /agent\.mjs x: both ping and pong have it/);
 });
@@ -156,8 +161,7 @@ test('a role runs its functions in order, and a builder only what is in focus', 
 test('a new function and role need nothing of the engine', async () => {
   const ping = assertFunction({
     name: 'ping', summary: 'pings', jobs: ['ping'], on: 'pull', locks: true, passable: true,
-    candidates: async (view) => (await view.openPulls()).map((p) => ({ ref: p.number, why: p.draft ? 'a draft' : null, focus: null, lock: p.number })),
-    offer: async (c) => ({ job: 'ping', pull: c.ref, lock: c.ref }),
+    candidates: async (view) => (await view.openPulls()).map((p) => ({ ref: p.number, why: p.draft ? 'a draft' : null, focus: null, lock: p.number, offer: async () => ({ job: 'ping', pull: p.number }) })),
     idle: () => 'nothing to ping',
   });
   FUNCTIONS.ping = ping;

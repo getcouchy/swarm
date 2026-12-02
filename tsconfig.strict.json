@@ -1,0 +1,10 @@
+{
+  // The files typed so far, checked with strict on (docs/specs/2026-11-30-typescript.md, "Rollout",
+  // step 2). Everything they import must pass too. Step 4 turns strict on for all of lib/ and drops this.
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "strict": true, "noUncheckedIndexedAccess": true },
+  "include": [
+    "lib/refs.ts", "lib/settings.ts", "lib/client.ts", "lib/args.ts",
+    "lib/trackers/types.ts", "lib/hosts/types.ts", "lib/functions/types.ts", "lib/functions/jobs.ts"
+  ]
+}

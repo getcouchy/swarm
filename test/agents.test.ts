@@ -1100,7 +1100,8 @@ test('a builder tick builds what is in focus and nothing else; other ticks revie
 
   // An ordinary tick reviews the PR in focus before an older one that isn't.
   job = await next(fake({ issues: issues(), subIssues, pulls: [theirs, theirsFocus] }), { me: 'codex' });
-  assert.deepEqual([job.job, job.pull, job.focus], ['review', 61, true]);
+  // focus names the item in focus that put the review first (spec, decision 6).
+  assert.deepEqual([job.job, job.pull, job.focus], ['review', 61, 1412]);
 });
 
 test('swarm/hands-off takes an issue or a PR out of the agents\' hands', async () => {
