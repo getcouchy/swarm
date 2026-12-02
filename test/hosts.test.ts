@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { HOSTS, HOST_METHODS, assertHost } from '../lib/hosts/index.ts';
+import { HOSTS, HOST_METHODS, assertHost, hostFromEnv } from '../lib/hosts/index.ts';
 import { client } from '../lib/hosts/github/client.ts';
 import type { CodeHost } from '../lib/hosts/types.ts';
 import type { Untyped } from './untyped.ts';
@@ -151,6 +151,18 @@ test('the code host interface: every method and field, and a host that lacks one
 
 test('GitHub keeps the code host contract', async () => {
   await hostContract((opts) => client({ token: 't', repo: REPO, ...opts }));
+});
+
+test('a host from an environment is for that environment\'s home repository', async () => {
+  // The repository and the token come from the one `env`, whatever this process's own names.
+  const mine = process.env.GITHUB_REPOSITORY;
+  process.env.GITHUB_REPOSITORY = 'mine/here';
+  try {
+    assert.equal((await hostFromEnv(undefined, { GITHUB_REPOSITORY: 'theirs/there', GITHUB_TOKEN: 't' })).repo, 'theirs/there');
+    assert.equal((await hostFromEnv('named/repo', { GITHUB_REPOSITORY: 'theirs/there', GITHUB_TOKEN: 't' })).repo, 'named/repo', 'told which, it is that one');
+  } finally {
+    if (mine === undefined) delete process.env.GITHUB_REPOSITORY; else process.env.GITHUB_REPOSITORY = mine;
+  }
 });
 
 test('a code host there isn\'t stops the tools, naming the ones there are', () => {

@@ -42,15 +42,20 @@ export function homeRepo(env: NodeJS.ProcessEnv = process.env): RepoName {
   return repo;
 }
 
-/** A repository's code host, from the environment: the home repository's, unless told which. Exits 2 for a host there isn't. */
-export async function hostFromEnv(repo: RepoName = homeRepo(), env: NodeJS.ProcessEnv = process.env): Promise<CodeHost> {
+/**
+ * A repository's code host, from the environment: the home repository's, unless
+ * told which. The repository and the credentials come from the same `env`.
+ * Exits 2 for a host there isn't.
+ */
+export async function hostFromEnv(repo?: RepoName, env: NodeJS.ProcessEnv = process.env): Promise<CodeHost> {
+  const which = repo ?? homeRepo(env);
   const name = env.CODE_HOST || config.host;
   const make = Object.hasOwn(hosts, name) ? hosts[name] : undefined;
   if (!make) {
     console.error(`CODE_HOST=${name}: no such code host (${Object.keys(hosts).join(', ')}).`);
     process.exit(2);
   }
-  return assertHost(await make(repo, env));
+  return assertHost(await make(which, env));
 }
 
 /**
