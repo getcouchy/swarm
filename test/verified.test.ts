@@ -1,0 +1,131 @@
+// node --test
+// The verified commit (lib/verified.ts): what holds it, what lets it go, and
+// how the desk and `agent.mjs verified` carry it from the sweep to a reader.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { readVerified, readWaiting, trackVerified, verifiedLine, verifiedMarkers } from '../lib/verified.ts';
+import { deskBody } from '../sweep.ts';
+import { run } from '../lib/commands.ts';
+import type { Untyped } from '../lib/untyped.ts';
+
+const NOW = Date.parse('2026-11-30T12:00:00Z');
+const ago = (h) => new Date(NOW - h * 3_600_000).toISOString();
+const L = (...names) => names.map((name) => ({ name }));
+const item = (number, stage, labels = []) => ({ number, title: `Issue ${number}`, stage, state: ['qa', 'completed'].includes(stage) ? 'closed' : 'open', labels: L(...labels) });
+const url = (n) => `https://github.com/getcouchy/couchy/pull/${n}`;
+const merge = (key, pull, hoursAgo) => ({ key, pull, sha: `m${pull}`, at: ago(hoursAgo) });
+
+/** A repository with work items by key, the merged PRs linked to them, and a base branch 23 merges past any commit. */
+function repo({ items = {}, shipped = {}, broken = false }: Untyped = {}) {
+  const pulls = Object.fromEntries(Object.values(shipped).flat().map(([n, key, h]) => [n, { number: n, body: `Closes ${key}`, merged_at: ago(h), merge_commit_sha: `m${n}`, html_url: url(n) }]));
+  return {
+    repo: 'getcouchy/couchy',
+    items,
+    inQA: async () => Object.values<Untyped>(items).filter((i) => i.stage === 'qa'),
+    labelledItems: async (name) => Object.values<Untyped>(items).filter((i) => i.labels.some((l) => l.name === name)),
+    findIssue: async (key) => (items[key] && !['completed', 'cancelled'].includes(items[key].stage) ? items[key] : null),
+    links: async (key) => (shipped[key] ?? []).map(([n]) => ({ url: url(n) })),
+    subIssues: async () => [],
+    pull: async (n) => pulls[n],
+    commit: async (ref) => {
+      if (broken) throw new Error('GET /commits: 502');
+      return ref === 'main' ? { sha: 'head000aaa' } : { sha: ref, parents: [{ sha: `before-${ref}` }] };
+    },
+    compare: async () => ({ ahead_by: 23 }),
+  };
+}
+const stored = (r) => verifiedMarkers(r).join('\n');
+
+test('nothing waits: the base branch is verified up to its head', async () => {
+  const gh = repo({ items: { 'COU-2': item('COU-2', 'qa', ['qa-verdict/pass']), 'COU-4': item('COU-4', 'qa', ['swarm/tech-design']) } });
+  const { waiting, verified, lines } = await trackVerified(gh, { now: NOW });
+  assert.deepEqual(waiting, {});
+  assert.deepEqual(verified, { commit: 'head000aaa', behind: 0, head: 'head000aaa', asOf: new Date(NOW).toISOString(), heldBy: [], more: 0, counts: {}, unplaced: [] });
+  assert.deepEqual(lines, ['`main` is verified up to its head, `head000`: no merged work waits for a ui-review or failed one.']);
+});
+
+test('the oldest merge that waits holds it: unwalked, failed, or fixed and not walked again', async () => {
+  const gh = repo({
+    items: {
+      'COU-1': item('COU-1', 'qa'), // merged this run
+      'COU-3': item('COU-3', 'unstarted', ['qa-verdict/fail']), // failed before the records began
+      'COU-5': item('COU-5', 'qa'), // in Review since before the records began
+      'COU-6': item('COU-6', 'qa'), // nothing merged is linked to it
+      'COU-7': item('COU-7', 'qa', ['swarm/hands-off']), // the owner's own walk still holds what is built
+    },
+    shipped: { 'COU-3': [[40, 'COU-3', 50]], 'COU-5': [[58, 'COU-5', 30], [59, 'COU-5', 20]], 'COU-7': [[61, 'COU-7', 5]] },
+  });
+  const first = await trackVerified(gh, { merges: [merge('COU-1', 60, 10)], now: NOW });
+  assert.deepEqual(first.waiting, {
+    'COU-1': { pull: 60, sha: 'm60', at: ago(10) },
+    'COU-5': { pull: 58, sha: 'm58', at: ago(30) },
+    'COU-7': { pull: 61, sha: 'm61', at: ago(5) },
+    'COU-3': { pull: 40, sha: 'm40', at: ago(50), failed: true },
+  });
+  assert.deepEqual([first.verified.commit, first.verified.behind], ['before-m40', 23], 'the commit before the oldest waiting merge');
+  assert.deepEqual(first.verified.heldBy, [
+    { item: 'COU-3', pull: 40, why: 'failed' }, { item: 'COU-5', pull: 58, why: 'not walked' },
+    { item: 'COU-1', pull: 60, why: 'not walked' }, { item: 'COU-7', pull: 61, why: 'not walked' },
+  ]);
+  assert.deepEqual(first.verified.unplaced, ['COU-6']);
+  assert.deepEqual(first.verified.counts, { failed: 1, 'not walked': 3 });
+  assert.deepEqual(first.lines, ['`main` is verified up to `before-`, 23 merges behind its head. COU-3 holds it (#40, failed), and 3 more items wait behind it. COU-6 waits for a walk with no merged pull request linked, so it holds nothing.']);
+
+  // The fix for COU-3 merges and it is back in Review: its first merge still holds, until the fix is walked.
+  // COU-1 passes. The owner sends COU-5 back by hand, with no label: it failed all the same.
+  Object.assign(gh.items['COU-3'], { stage: 'qa', labels: [] });
+  gh.items['COU-1'].labels = L('qa-verdict/pass');
+  gh.items['COU-5'].stage = 'started';
+  const second = await trackVerified(gh, { stored: stored(first), merges: [merge('COU-3', 70, 1)], now: NOW });
+  assert.deepEqual(second.verified.heldBy, [
+    { item: 'COU-3', pull: 40, why: 'fix not walked' }, { item: 'COU-5', pull: 58, why: 'failed' }, { item: 'COU-7', pull: 61, why: 'not walked' },
+  ]);
+  assert.deepEqual(second.lines, [], 'the commit hasn\'t moved, so nothing new to log');
+
+  // COU-3's fix passes; the owner moves COU-5 to Backlog and COU-7 to Done: each lets go.
+  gh.items['COU-3'].labels = L('qa-verdict/partial');
+  gh.items['COU-5'].stage = 'backlog';
+  gh.items['COU-7'].stage = 'completed';
+  gh.items['COU-6'].labels = L('qa-verdict/not-judged');
+  const third = await trackVerified(gh, { stored: stored(second), now: NOW });
+  assert.deepEqual([third.waiting, third.verified.commit, third.verified.heldBy, third.verified.unplaced], [{}, 'head000aaa', [], []]);
+});
+
+test('a second merge for an item that waits doesn\'t move its record forward', async () => {
+  const gh = repo({ items: { 'COU-1': item('COU-1', 'qa') } });
+  const first = await trackVerified(gh, { merges: [merge('COU-1', 60, 10)], now: NOW });
+  const second = await trackVerified(gh, { stored: stored(first), merges: [merge('COU-1', 65, 2)], now: NOW });
+  assert.deepEqual(second.waiting, { 'COU-1': { pull: 60, sha: 'm60', at: ago(10) } });
+});
+
+test('GitHub not answering costs the commit, never the sweep, and the records are kept', async () => {
+  const gh = repo({ items: { 'COU-1': item('COU-1', 'qa') }, broken: true });
+  const { waiting, verified, lines } = await trackVerified(gh, { merges: [merge('COU-1', 60, 10)], now: NOW });
+  assert.deepEqual([Object.keys(waiting), verified], [['COU-1'], null]);
+  assert.match(lines[0], /couldn't work out the verified commit: GET \/commits: 502/);
+  assert.deepEqual(verifiedMarkers({ waiting, verified }).length, 1, 'only the records are written; the last commit recorded is not replaced by nothing');
+});
+
+test('the desk carries the sentence and the markers, and agent.mjs verified reads them back', async () => {
+  const gh = repo({ items: { 'COU-1': item('COU-1', 'qa') } });
+  const found = await trackVerified(gh, { merges: [merge('COU-1', 60, 10)], now: NOW });
+  const body = deskBody([], NOW, null, found);
+  assert.match(body, /\n`main` is verified up to `before-`, 23 merges behind its head\. COU-1 holds it \(#60, not walked\)\.\n\nAs of /);
+  assert.deepEqual(readWaiting(body), found.waiting);
+  assert.deepEqual(readVerified(body), found.verified);
+  assert.equal(verifiedLine({ ...found.verified, behind: 1 }).includes('1 merge behind'), true);
+  // A desk nobody has written a commit on, or a marker broken by hand, reads as none.
+  assert.deepEqual([readVerified('<!-- swarm-verified: {oops -->'), readWaiting('')], [null, {}]);
+  assert.ok(!/swarm-verified|is verified/.test(deskBody([], NOW, null)), 'where no role walks merged work, the desk says nothing of it');
+
+  // On a work item the markers are in the desk's state comment.
+  const desk = { number: 'COU-90', body: 'What the agents are behind on.', labels: L('swarm/desk') };
+  const client = (comments) => ({ repo: 'getcouchy/couchy', openIssues: async (labels = []) => (labels.includes('swarm/desk') ? [desk] : []), comments: async () => comments, openPulls: async () => [] });
+  const ctx = { me: undefined, can: new Set(), role: 'general', ceiling: 45, minutes: 20, entry: 'agent.mjs' };
+  const { out, event } = await run('verified', [], { clients: [client([{ body: `The Agent sweep reads this back.\n\n${stored(found)}` }])], ...ctx });
+  assert.deepEqual([out.repo, out.commit, out.behind, out.heldBy], ['getcouchy/couchy', 'before-m60', 23, [{ item: 'COU-1', pull: 60, why: 'not walked' }]]);
+  assert.equal(event, null, 'reading is no event');
+  const none = await run('verified', ['--repo=getcouchy/couchy'], { clients: [client([])], ...ctx });
+  assert.deepEqual([none.out.commit, none.out.why], [null, 'the sweep has recorded no verified commit yet: it does where a role runs ui-review']);
+  await assert.rejects(run('verified', ['--repo=o/other'], { clients: [client([])], ...ctx }), /verified --repo=o\/other: not one of getcouchy\/couchy/);
+});

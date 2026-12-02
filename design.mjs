@@ -1,26 +1,10 @@
 #!/usr/bin/env node
-// Checks a technical design the way a pm tick reads it before it files the
-// design's proposed issue sequence (lib/design.mjs). Needs no token, so CI and
-// a person can run it as well as an architect tick.
-//
-//   node design.mjs check <tech-design.md>   exit 0 when it can be handed on,
-//                                            1 with each problem when it can't
-
-import { readFileSync } from 'node:fs';
-import { reportDesign } from './lib/design.mjs';
-
-const [cmd, path] = process.argv.slice(2);
-if (cmd !== 'check' || !path) {
-  console.error('Usage: node design.mjs check <tech-design.md>');
+// design.mjs runs design.ts, for the callers that still name this file: other
+// repositories, the chart and old clones. It goes in step 8 of
+// docs/specs/2026-11-30-typescript.md.
+if (!process.features.typescript) {
+  console.error(`The swarm's tools need Node 22.18 or later, which runs TypeScript; this is ${process.version}.`);
   process.exit(2);
 }
-let md;
-try {
-  md = readFileSync(path, 'utf8');
-} catch (e) {
-  console.error(`${path}: ${e.message}`);
-  process.exit(2);
-}
-const report = reportDesign(path, md);
-console.log(report.text);
-process.exit(report.ok ? 0 : 1);
+const { main } = await import('./design.ts');
+await main(process.argv.slice(2), { self: new URL(import.meta.url) });
