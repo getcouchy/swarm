@@ -168,7 +168,7 @@ test('a host from an environment is for that environment\'s home repository', as
 test('a code host there isn\'t stops the tools, naming the ones there are', () => {
   const root = fileURLToPath(new URL('..', import.meta.url));
   const env = { PATH: process.env.PATH, AGENT_NAME: 'codex', AGENT_NO_SYNC: '1', GITHUB_TOKEN: 't', GITHUB_REPOSITORY: REPO, CODE_HOST: 'gitlab' };
-  const run = spawnSync(process.execPath, ['agent.mjs', 'next', '--look'], { cwd: root, env, encoding: 'utf8' });
+  const run = spawnSync(process.execPath, ['agent.ts', 'next', '--look'], { cwd: root, env, encoding: 'utf8' });
   assert.equal(run.status, 2, run.stderr);
   assert.match(run.stderr, /CODE_HOST=gitlab: no such code host \(github\)/);
 });

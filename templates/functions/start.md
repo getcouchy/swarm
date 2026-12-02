@@ -7,7 +7,7 @@ a pm or architect tick (`{{l.taskBreakdown}}`, `{{l.design}}` or `{{l.techDesign
 gives. Nothing outside focus is started{{#if role.ui}}, but for a work item that came back
 from {{state.qa}}: that one comes before any new work, in focus or not (see
 "Focus"){{/if}}. Lock it, read it with its
-comments (`agent.mjs show <key>`), then build it; for a work item back from {{state.qa}},
+comments (`agent.ts show <key>`), then build it; for a work item back from {{state.qa}},
 build only the fix its feedback asks for (see "Where the work is"). A work item's blockers are the items Linear's
 "blocked by" relation names, and those its description names after
 "Blocked by" (`{{KEY}}-40`, a key the item had before a move, or `#640` for the

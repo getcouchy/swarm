@@ -143,8 +143,8 @@ test('design: every rule has a name and a check', () => {
   assert.equal(new Set(DESIGN_RULES.map((r) => r.name)).size, DESIGN_RULES.length);
 });
 
-test('design.mjs check: exit 0 and "ready" for a complete design; exit 1 and each problem for one that is not', () => {
-  const script = join(here, '..', 'design.mjs');
+test('design.ts check: exit 0 and "ready" for a complete design; exit 1 and each problem for one that is not', () => {
+  const script = join(here, '..', 'design.ts');
   const ok = spawnSync(process.execPath, [script, 'check', join(here, 'fixtures', 'design.md')], { encoding: 'utf8' });
   assert.equal(ok.status, 0, ok.stderr);
   assert.match(ok.stdout, /ready to hand on: 3 entries/);

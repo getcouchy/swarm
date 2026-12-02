@@ -15,7 +15,7 @@ const bare = { PATH: process.env.PATH, HOME: process.env.HOME, AGENT_NO_SYNC: '1
 test('a command leaves a line when it starts and one when it returns, whatever it returns', () => {
   const file = eventsFile();
   // No GitHub token: it exits 2 before it does anything, and that is a return.
-  const r = spawnSync(process.execPath, ['agent.mjs', 'next', '--look'], { cwd: root, env: { ...bare, TICK_EVENTS_FILE: file }, encoding: 'utf8' });
+  const r = spawnSync(process.execPath, ['agent.ts', 'next', '--look'], { cwd: root, env: { ...bare, TICK_EVENTS_FILE: file }, encoding: 'utf8' });
   assert.equal(r.status, 2, r.stderr);
   const [start, end, ...rest] = lines(file);
   assert.deepEqual(rest, []);
@@ -27,7 +27,7 @@ test('a command leaves a line when it starts and one when it returns, whatever i
 
 test('a copy that is handed the command writes nothing of its own', () => {
   const file = eventsFile();
-  spawnSync(process.execPath, ['agent.mjs', 'next', '--look'], { cwd: root, env: { ...bare, TICK_EVENTS_FILE: file, AGENT_COMMAND_ID: 'the-parents' } });
+  spawnSync(process.execPath, ['agent.ts', 'next', '--look'], { cwd: root, env: { ...bare, TICK_EVENTS_FILE: file, AGENT_COMMAND_ID: 'the-parents' } });
   assert.throws(() => lines(file), /ENOENT/);
 });
 

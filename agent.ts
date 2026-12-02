@@ -1,7 +1,7 @@
 // An agent's side of the multi-provider protocol (see PROTOCOL.md).
 // Run it from the checkout you work in, with this repository cloned beside it:
 //
-//   node ../swarm/agent.mjs next             what to do now, as JSON; claims the issue it hands out.
+//   node ../swarm/agent.ts next             what to do now, as JSON; claims the issue it hands out.
 //                                                First it fast-forwards a clean main to origin/main and, if
 //                                                that moved, starts again on the new code. A checkout that is
 //                                                dirty, on another branch, or ahead of origin is left alone
@@ -11,27 +11,27 @@
 // Whatever the command, if this clone of the tools differs from origin/main's
 // (an old clone, or the branch of a swarm PR), origin/main's copy is run
 // instead, from a temporary directory.
-//   node ../swarm/agent.mjs next --look      the same, without claiming
-//   node ../swarm/agent.mjs more --started=<ISO time> [--wrote=12,15] [--skip=ABC-12,57]
+//   node ../swarm/agent.ts next --look      the same, without claiming
+//   node ../swarm/agent.ts more --started=<ISO time> [--wrote=12,15] [--skip=ABC-12,57]
 //                                                after any job: the next one, while the tick has time left;
 //                                                --wrote lists the PRs this session wrote, which it won't review;
 //                                                --skip, the work items and PRs it passed over, not to offer again
-//   node ../swarm/agent.mjs finish           the end of the tick: take my lock off everything
-//   node ../swarm/agent.mjs claim ABC-12   lock one work item (by key) or PR (by number)
-//   node ../swarm/agent.mjs release ABC-12 "why"   unlock it, with a comment
-//   node ../swarm/agent.mjs needs-human ABC-12 "question"
+//   node ../swarm/agent.ts finish           the end of the tick: take my lock off everything
+//   node ../swarm/agent.ts claim ABC-12   lock one work item (by key) or PR (by number)
+//   node ../swarm/agent.ts release ABC-12 "why"   unlock it, with a comment
+//   node ../swarm/agent.ts needs-human ABC-12 "question"
 //                                                hand it to a person: the comment, then swarm/needs-human
-//   node ../swarm/agent.mjs hold 57 "what it waits for"
+//   node ../swarm/agent.ts hold 57 "what it waits for"
 //                                                hold a PR's merge: the comment, then swarm/hold
-//   node ../swarm/agent.mjs done 57 --verdict=ok --body=review.md
+//   node ../swarm/agent.ts done 57 --verdict=ok --body=review.md
 //                                                a job done, as its function says (--as=<function>, else the
 //                                                item's): a review's verdict posted with its marker, a pm's or
 //                                                architect's submit, else the lock off; each job carries its own
-//   node ../swarm/agent.mjs show ABC-12      a work item as Markdown, with its comments and attachments
-//   node ../swarm/agent.mjs verified         the newest commit on the base branch with no unwalked or failed work in it,
+//   node ../swarm/agent.ts show ABC-12      a work item as Markdown, with its comments and attachments
+//   node ../swarm/agent.ts verified         the newest commit on the base branch with no unwalked or failed work in it,
 //                                            as the sweep last recorded it (lib/verified.ts); needs no AGENT_NAME,
 //                                            and exits 1 when there is none to give
-//   node ../swarm/agent.mjs images ABC-12    download its description's images and its attachments to read
+//   node ../swarm/agent.ts images ABC-12    download its description's images and its attachments to read
 // Every tick also has describe, create, blocked-by, labels, attach and
 // submit on a work item (breakdown.ts; PROTOCOL.md, "PM ticks"), and each
 // function's own commands (lib/functions/): file-design and return-design are
@@ -53,7 +53,7 @@
 // (PROTOCOL.md, "Roles"), one of the settings' `roles`: by default general
 // when unset, builder ("Builder ticks"), pm ("PM ticks") or architect
 // (ARCHITECT.md), and a role's `aliases` still work (focus for builder,
-// task-breakdown and shape for pm). `node agent.mjs roles` prints them.
+// task-breakdown and shape for pm). `node agent.ts roles` prints them.
 // AGENT_TICK_MINUTES and AGENT_TICK_CEILING are the tick's limit and
 // ceiling, in minutes (PROTOCOL.md, "When a tick ends"; the role's `tick`,
 // else the settings' `tick`, when unset: 20 and 45 by default).
@@ -64,13 +64,13 @@
 // GitHub requests left (commands.ts).
 
 import { spawnSync } from 'node:child_process';
-import { relative } from 'node:path';
+import { basename, dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { run, UsageError, writeEvent } from './lib/commands.ts';
 import { reposFromEnv } from './lib/hosts/index.ts';
 import { providerFromEnv } from './lib/trackers/index.ts';
 import { joinClient } from './lib/client.ts';
-import { syncHere, toolsCommit, toolsFromMain } from './lib/preflight.ts';
+import { mendClone, syncHere, toolsCommit, toolsDir, toolsFromMain } from './lib/preflight.ts';
 import { config } from './lib/config.ts';
 import { isValidProvider } from './lib/rules.ts';
 import { rolesFrom } from './lib/roles/index.ts';
@@ -85,6 +85,13 @@ import { isEntry } from './lib/entry.ts';
  */
 export const entryOf = (self: URL, { cwd = process.cwd(), env = process.env }: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) =>
   env.SWARM_ENTRY || relative(cwd, fileURLToPath(self));
+
+/**
+ * The shim the agent ran (agent.mjs), else null: read off how it ran this
+ * script (entryOf()), so a copy run from origin/main still says what the agent
+ * typed in its own clone.
+ */
+export const viaOf = (entry: string) => (entry.endsWith('.mjs') ? basename(entry) : null);
 
 /** The command line: what the .mjs shim and a direct run call. `self` is the file the caller ran. */
 export async function main(argv: string[], { self }: { self: URL } = { self: new URL(import.meta.url) }) {
@@ -119,6 +126,14 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
   // How the agent ran this script, for the `then` commands it prints; a copy run
   // from origin/main is handed the original's path.
   const entry = entryOf(self);
+  // The shim a command came through, for its event line, until the shims go: what shows they've no callers left.
+  const via = viaOf(entry);
+  // A copy run from origin/main for an old clone: it brings that clone forward, so the handing off stops.
+  // A clone it has to leave alone hears so once, by a note the copy keeps in its own directory.
+  if (process.env.AGENT_TOOLS_FROM_MAIN && process.env.SWARM_ENTRY) {
+    const mended = mendClone(resolve(process.env.SWARM_ENTRY), undefined, { marks: dirname(toolsDir) });
+    if (mended) console.error(mended);
+  }
   // Every command runs origin/main's tools, whatever branch this checkout is on:
   // a PR branch carries the tools from when it was cut, and those may read the
   // labels by rules that have since changed. AGENT_NO_SYNC=1 turns this off.
@@ -155,7 +170,7 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
   let result;
   try {
     // Only `verified` runs without a name, and it reads none.
-    result = await run(cmd ?? '', args, { clients, me: me ?? '', can, role, entry, checkout, swarm: toolsCommit() });
+    result = await run(cmd ?? '', args, { clients, me: me ?? '', can, role, entry, checkout, swarm: toolsCommit(), via });
   } catch (e) {
     if (!(e instanceof UsageError)) throw e;
     console.error(e.message);

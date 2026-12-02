@@ -111,17 +111,17 @@ const least = (clients: readonly Client[], budget: 'rateLimitRemaining' | 'workI
 };
 
 /** Who a line is about: the role, the clients it read, and the tools' commit. */
-export interface LineOf { role: Role; clients: readonly Client[]; swarm?: string | null }
+export interface LineOf { role: Role; clients: readonly Client[]; swarm?: string | null; via?: string | null }
 
 /**
  * How to build a command's line: built only when asked for, since it can cost
  * reads (withLinks reads the open pull requests).
  */
-export const lineOf = (cmd: string, { role, clients, swarm }: LineOf, fields: () => LineFields | Promise<LineFields>) => async (): Promise<CommandLine> => {
+export const lineOf = (cmd: string, { role, clients, swarm, via }: LineOf, fields: () => LineFields | Promise<LineFields>) => async (): Promise<CommandLine> => {
   const line = await withLinks(clients, await fields());
   const complexity = least(clients, 'workItemsComplexityRemaining');
   return {
-    v: 1, at: new Date().toISOString(), cmd, role: role.name, ...line, ...(swarm ? { swarm } : {}), rateLimitRemaining: least(clients, 'rateLimitRemaining'),
+    v: 1, at: new Date().toISOString(), cmd, role: role.name, ...line, ...(swarm ? { swarm } : {}), ...(via ? { via } : {}), rateLimitRemaining: least(clients, 'rateLimitRemaining'),
     ...(complexity === null ? {} : { trackerComplexityRemaining: complexity }),
   };
 };

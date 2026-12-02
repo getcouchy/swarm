@@ -1,7 +1,7 @@
 // The commands a pm tick works a work item with (PROTOCOL.md,
 // "PM ticks"), the two any tick reads one with (`show` and `images`), and how any tick
 // splits one it is building (`create --sub` and `submit --split`: "Splitting a work item"). Each gets
-// the work item's client (client.ts) and returns what agent.mjs prints.
+// the work item's client (client.ts) and returns what agent.ts prints.
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -39,7 +39,7 @@ export const USAGES = {
 
 /**
  * The commands any tick may run on a work item: read it, edit it, split it,
- * submit it. The rest here are a function's own, and reach agent.mjs through
+ * submit it. The rest here are a function's own, and reach agent.ts through
  * it (lib/functions/): file-design and return-design are breakdown's.
  */
 /**
@@ -116,7 +116,7 @@ function readDesign(path: string | undefined, readFile: (p: string, e: 'utf8') =
 
 /**
  * Stops an architect's submit until a pm tick could file the design's
- * proposed issue sequence as written (design.mjs): once the owner merges it,
+ * proposed issue sequence as written (design.ts): once the owner merges it,
  * a missing part costs a round trip through the owner.
  */
 function checkDesignFile(path: string | undefined, readFile: (p: string, e: 'utf8') => string) {
@@ -165,11 +165,11 @@ export async function breakdownCommand(
   { client, me, readFile = readFileSync, writeFile = writeFileSync, mkdir = (d) => mkdirSync(d, { recursive: true }), dir = tmpdir() }: BreakdownCtx,
 ): Promise<CommandOutput> {
   const [key, ...rest] = positional(args);
-  if (!key) throw new BreakdownUsage(`Usage: agent.mjs ${BREAKDOWN_USAGE.split(' | ').find((u) => u.startsWith(cmd))}`);
+  if (!key) throw new BreakdownUsage(`Usage: agent.ts ${BREAKDOWN_USAGE.split(' | ').find((u) => u.startsWith(cmd))}`);
   const item = await client.issue(key);
   if (!item) throw new BreakdownUsage(`${key}: no such work item.`);
   const holding = () => {
-    if (!providers(item).includes(me)) throw new BreakdownUsage(`${cmd} changes ${key}: claim it first (agent.mjs claim ${key}).`);
+    if (!providers(item).includes(me)) throw new BreakdownUsage(`${cmd} changes ${key}: claim it first (agent.ts claim ${key}).`);
   };
   // Its sub-issues go to Todo on the owner's approval of the item itself, so it must have that.
   const splittable = () => {
@@ -193,7 +193,7 @@ export async function breakdownCommand(
       links: (await client.links?.(key)) ?? [],
       children: children.map((k) => ({ key: k, title: client.seen?.(k)?.title ?? null, stage: client.seen?.(k)?.stage ?? null })),
       comments: comments.map((c) => ({ at: c.created_at, text: c.body })),
-      then: `Images in the description and attachments: agent.mjs images ${key}`,
+      then: `Images in the description and attachments: agent.ts images ${key}`,
     };
   }
 
@@ -230,7 +230,7 @@ export async function breakdownCommand(
   if (cmd === 'describe') {
     holding();
     const [file] = rest;
-    if (!file) throw new BreakdownUsage('Usage: agent.mjs describe <key> <file.md>');
+    if (!file) throw new BreakdownUsage('Usage: agent.ts describe <key> <file.md>');
     const body = readFile(file, 'utf8');
     const title = opt(args, 'title');
     if (title) checkTitle(title, args);
@@ -246,7 +246,7 @@ export async function breakdownCommand(
   if (cmd === 'create') {
     holding();
     const [file] = rest;
-    if (!file) throw new BreakdownUsage(`Usage: agent.mjs ${BREAKDOWN_USAGE.split(' | ').find((u) => u.startsWith('create'))}`);
+    if (!file) throw new BreakdownUsage(`Usage: agent.ts ${BREAKDOWN_USAGE.split(' | ').find((u) => u.startsWith('create'))}`);
     const asPart = args.includes('--sub') ? { parent: key } : {};
     if (asPart.parent) splittable();
     const { title, body } = titled(readFile(file, 'utf8'), opt(args, 'title'));
@@ -267,7 +267,7 @@ export async function breakdownCommand(
   if (cmd === 'blocked-by') {
     holding();
     const blockedBy = keys(rest[0]);
-    if (!blockedBy.length) throw new BreakdownUsage('Usage: agent.mjs blocked-by <key> <key,key>');
+    if (!blockedBy.length) throw new BreakdownUsage('Usage: agent.ts blocked-by <key> <key,key>');
     await client.relate(key, 'blocked_by', blockedBy);
     return { key, blockedBy };
   }
@@ -275,7 +275,7 @@ export async function breakdownCommand(
   if (cmd === 'labels') {
     holding();
     const changes = rest.map((r) => ({ add: r.startsWith('+'), name: r.slice(1) }));
-    if (!changes.length || rest.some((r) => !/^[+-]./.test(r))) throw new BreakdownUsage('Usage: agent.mjs labels <key> +<name> -<name>…');
+    if (!changes.length || rest.some((r) => !/^[+-]./.test(r))) throw new BreakdownUsage('Usage: agent.ts labels <key> +<name> -<name>…');
     const theirs = changes.filter((c) => c.name.startsWith(NS));
     if (theirs.length) throw new BreakdownUsage(`${theirs.map((c) => c.name).join(', ')}: ${NS} labels change only through their own commands (PROTOCOL.md, "The labels").`);
     // Removals first: a group that takes one label (`area`, `platform`, `repo`) takes `-area/app +area/api` as a swap.
@@ -286,7 +286,7 @@ export async function breakdownCommand(
 
   if (cmd === 'attach') {
     holding();
-    if (!rest.length) throw new BreakdownUsage('Usage: agent.mjs attach <key> <file>…');
+    if (!rest.length) throw new BreakdownUsage('Usage: agent.ts attach <key> <file>…');
     const attached = [];
     for (const file of rest) {
       const type = TYPES[extname(file).toLowerCase()];
@@ -304,7 +304,7 @@ export async function breakdownCommand(
     const md = readDesign(path, readFile, { needs: 'file-design', from: 'the tech-design.md the item names, in your design checkout on its default branch' });
     const report = reportDesign(path!, md); // readDesign threw without one
     if (!report.ok) {
-      throw new BreakdownUsage(`${report.text}\n\nFile nothing. Send the design back to the architect: agent.mjs return-design ${key} "<the entries, and what each lacks>".`);
+      throw new BreakdownUsage(`${report.text}\n\nFile nothing. Send the design back to the architect: agent.ts return-design ${key} "<the entries, and what each lacks>".`);
     }
     const design = parseDesign(md);
     // A tick that stopped half way filed some already: those are found by title in the item's project, not filed again.
@@ -347,7 +347,7 @@ export async function breakdownCommand(
     holding();
     breakdownOnly();
     const text = rest.join(' ').trim();
-    if (!text) throw new BreakdownUsage(`Usage: agent.mjs ${BREAKDOWN_USAGE.split(' | ').find((u) => u.startsWith('return-design'))}`);
+    if (!text) throw new BreakdownUsage(`Usage: agent.ts ${BREAKDOWN_USAGE.split(' | ').find((u) => u.startsWith('return-design'))}`);
     const designKey = opt(args, 'design-item') ?? /Technical design:\s*([A-Z][A-Z0-9]*-\d+)/.exec(item.body ?? '')?.[1];
     if (!designKey) throw new BreakdownUsage(`${key}'s description names no "Technical design: <key>": pass --design-item=<key>.`);
     const design = await client.issue(designKey);
@@ -365,19 +365,19 @@ export async function breakdownCommand(
   if (cmd === 'submit') {
     holding();
     const text = rest.join(' ').trim();
-    if (!text) throw new BreakdownUsage('Usage: agent.mjs submit <key> "<what you did, what the owner should look at, and any design PR>" [--replaced-by=<slice keys> | --filed=<work item keys> | --split=<sub-issue keys>]');
+    if (!text) throw new BreakdownUsage('Usage: agent.ts submit <key> "<what you did, what the owner should look at, and any design PR>" [--replaced-by=<slice keys> | --filed=<work item keys> | --split=<sub-issue keys>]');
     const given = opt(args, 'split');
     if (given != null) {
       splittable();
       const split = keys(given);
       const parts = await Promise.all(split.map((k) => client.issue(k)));
       const others = split.filter((k, i) => parts[i]?.parent !== item.id);
-      if (others.length || !split.length) throw new BreakdownUsage(`${split.length ? `${others.join(', ')}: not a sub-issue of ${key}` : '--split needs the keys of its sub-issues'} (agent.mjs create ${key} <file.md> --sub makes one).`);
+      if (others.length || !split.length) throw new BreakdownUsage(`${split.length ? `${others.join(', ')}: not a sub-issue of ${key}` : '--split needs the keys of its sub-issues'} (agent.ts create ${key} <file.md> --sub makes one).`);
       await client.comment(key, `${text}\n\nSplit into ${split.join(', ')}.\n\n<!-- agent: ${me} -->`);
       // All of them at once, after the last is made: until then one in Backlog keeps the item from counting as finished.
       for (const p of parts as WorkItem[]) if (p.stage === 'backlog') await client.setStage(p.key, 'unstarted'); // each a sub-issue, checked above
       await client.removeLabel(key, AGENT_PREFIX + me);
-      return { key, submitted: true, split, released: [key], then: `Claim the part you build now, e.g. agent.mjs claim ${split[0]}; its PR says "Closes <its key> (part of ${key})".` };
+      return { key, submitted: true, split, released: [key], then: `Claim the part you build now, e.g. agent.ts claim ${split[0]}; its PR says "Closes <its key> (part of ${key})".` };
     }
     const request = async () => {
       for (const label of [TASK_BREAKDOWN, DESIGN]) if (labelNames(item).includes(label)) await client.removeLabel(key, label);

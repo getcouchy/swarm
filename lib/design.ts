@@ -2,8 +2,8 @@
 // sequence as written (ARCHITECT.md, "Proposed issue sequence"; PROTOCOL.md,
 // "A merged technical design"), checked by a program, so a design that lacks
 // a part stops before it is handed on rather than after the owner merges it.
-// `agent.mjs submit` refuses an architect's design while this finds a
-// problem, and `design.mjs check` prints the same for anyone.
+// `agent.ts submit` refuses an architect's design while this finds a
+// problem, and `design.ts check` prints the same for anyone.
 //
 // Each check is one rule in DESIGN_RULES. To add one, add an object with its
 // name and a check.

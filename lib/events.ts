@@ -59,6 +59,7 @@ export interface CommandLine extends LineBase, Partial<EventItem> {
   rank?: number | null;                                      // where the job stood in `queue`, 1 first
   ready?: Partial<Record<FunctionName, number>>;             // candidates each of the role's functions could take
   swarm?: string;                                            // the tools' commit, twelve digits
+  via?: string;                                              // the shim the command came through (agent.ts), until step 8 takes it out
   rateLimitRemaining: number | null;
   trackerComplexityRemaining?: number;
 }

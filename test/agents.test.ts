@@ -8,7 +8,7 @@ import {
   agentFromLogin, agentOf, refText, markerIn, verdictMarker, lastVerdict, needsReview, whyNotMerge, verdictGate, labelNames, checkToWaitFor, bodyBlockers, claimWinner, closingIssues, fixReasons, independentReviews, canonical, lockLapsed, openParents, pullState, isReviewOnly, isSwarmPull, oldName, providers, linkedPulls, reviewedStatus, requestKind, whyNotClaimable, whyNotBreakdown,
 } from '../lib/rules.ts';
 import { client as githubClient } from '../lib/hosts/github/client.ts';
-import { LABELS, countLabelled as countLabelledOf, deskBody, migrateLabels as migrateLabelsOf, readCounters, sweep, sweepMetrics as sweepMetricsOf, writeDesk } from '../sweep.ts';
+import { LABELS, countLabelled as countLabelledOf, deskBody, migrateLabels as migrateLabelsOf, readCounters, sweep, sweepMetrics as sweepMetricsOf, writeDesk } from '../jobs/sweep.ts';
 import { registry } from '../lib/metrics.ts';
 import { claim, releaseAll } from '../lib/locks.ts';
 import { focusOf, returnedFrom } from '../lib/work.ts';
@@ -18,7 +18,7 @@ import { firstJob, mayContinue, next, nextAcross, run, runnerOf } from './runner
 import { run as tick } from '../lib/roles/tick.ts';
 import { timeCommand } from '../lib/timing.ts';
 import type { EventLine } from '../lib/events.ts';
-import { report as reportOf, reportAll, status } from '../reviewed.ts';
+import { report as reportOf, reportAll, status } from '../jobs/reviewed.ts';
 import { likelyWork, sync, toolsCommit, toolsStale } from '../lib/preflight.ts';
 import { snapshot } from '../lib/snapshot.ts';
 import { config } from '../lib/config.ts';
@@ -1151,9 +1151,9 @@ const NO_QUEUE = { queue: { size: 0, items: [] }, rank: null };
 // What a general tick's functions could take besides the job offered: nothing.
 const READY0 = { fix: 0, 'auto-merge': 0, review: 0, resume: 0, start: 0 };
 /** Run an agent.mjs command on fake clients and read back the one line it wrote to TICK_EVENTS_FILE, less its time. */
-async function tickEvent(clients, cmd, args = []) {
+async function tickEvent(clients, cmd, args = [], more = {}) {
   const file = join(mkdtempSync(join(tmpdir(), 'tick-events-')), 'events.jsonl');
-  const { out, event } = await run(cmd, args, { clients, me: 'codex', can: new Set(), role: 'general', ceiling: 45, minutes: 20, entry: 'agent.mjs' });
+  const { out, event } = await run(cmd, args, { clients, me: 'codex', can: new Set(), role: 'general', ceiling: 45, minutes: 20, entry: 'agent.mjs', ...more });
   await writeEvent(file, event);
   const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
   assert.equal(lines.length, 1);
@@ -2032,6 +2032,8 @@ test('event lines: one of every shape, as test/fixtures/events.jsonl holds them'
   reviewer.createReview = async () => {};
   await keep([reviewer], 'done', ['21', '--verdict=ok', 'Meets all four checks.']);
   await keep([fake({ issues: [issue(3, ['swarm/agent/codex'])] })], 'finish');
+  // A command that came through the agent.mjs shim says so, until step 8 takes the shim out.
+  lines.push({ at: AT, ...(await tickEvent([fake()], 'finish', [], { via: 'agent.mjs' })).line });
   // A command's start and end (timing.ts): the same id, the end with its exit code and seconds.
   const timed = join(mkdtempSync(join(tmpdir(), 'tick-events-')), 'events.jsonl');
   const exits = [];

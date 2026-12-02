@@ -1,7 +1,7 @@
 // The swarm's Prometheus metrics (docs/metrics.md): their definitions, a
 // registry that holds one run's samples, the text format, and the push to a
 // Pushgateway. A CronJob run is over before Prometheus could scrape it, so
-// sweep.mjs and reviewed.mjs push at the end of a run instead. A push replaces
+// jobs/sweep.ts and jobs/reviewed.ts push at the end of a run instead. A push replaces
 // everything the same job pushed for the repository before, so a series for
 // an item that is no longer open goes away with the next run.
 //
