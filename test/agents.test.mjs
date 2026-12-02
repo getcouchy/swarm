@@ -1072,7 +1072,7 @@ test('a claim under both the old name and today\'s is one holder; stale tools ar
   assert.equal(toolsStale(git(false)), false);
 });
 
-test('a builder tick builds what is in focus and nothing else; other ticks review focus first', async () => {
+test('a builder tick builds what is in focus first, and the rest when none of it is left; other ticks review focus first', async () => {
   const seq = issue(1412, ['swarm/focus'], { stage: 'backlog' });
   const issues = () => [issue(3, ['couchy-ux/approved']), seq, issue(1223, ['couchy-ux/approved']), issue(1224, ['couchy-ux/approved', 'swarm/agent/grok'])];
   const subIssues = { 1412: [1223, 1224] };
@@ -1084,15 +1084,55 @@ test('a builder tick builds what is in focus and nothing else; other ticks revie
   let job = await next(gh, { me: 'codex-focus-1', role: 'builder' });
   assert.deepEqual([job.job, job.issue, job.focus], ['implement', 1223, 1412]);
   assert.deepEqual(gh.log, ['add 1223 swarm/agent/codex-focus-1']);
-  // With nothing in focus left to take it stops, though #3 is free.
-  job = await next(fake({ issues: [issue(3, ['couchy-ux/approved']), seq], pulls: [theirs] }), { me: 'codex-focus-1', role: 'builder' });
-  assert.deepEqual([job.job, job.why], ['none', 'nothing in focus is claimable']);
-  // A PR in focus that needs work comes first, whoever opened it; one outside focus is not a builder's.
+  // With nothing in focus left to take, it takes #3, which is free and outside focus.
+  gh = fake({ issues: [issue(3, ['couchy-ux/approved']), seq], pulls: [theirs] });
+  job = await next(gh, { me: 'codex-focus-1', role: 'builder' });
+  assert.deepEqual([job.job, job.issue, job.focus], ['implement', 3, null]);
+  assert.deepEqual(gh.log, ['add 3 swarm/agent/codex-focus-1']);
+  // A PR in focus that needs work comes first, whoever opened it.
   const mine = pull(62, ['swarm/pr'], { body: 'Closes #1223' });
-  job = await next(fake({ issues: issues(), subIssues, pulls: [mine], checks: { sha62: [{ name: 'check', conclusion: 'failure' }] } }), { me: 'codex-focus-1', role: 'builder' });
+  const red = (n) => ({ [`sha${n}`]: [{ name: 'check', conclusion: 'failure' }] });
+  job = await next(fake({ issues: issues(), subIssues, pulls: [mine], checks: red(62) }), { me: 'codex-focus-1', role: 'builder' });
   assert.deepEqual([job.job, job.pull], ['fix', 62]);
-  job = await next(fake({ issues: [seq], subIssues, pulls: [theirs], checks: { sha60: [{ name: 'check', conclusion: 'failure' }] } }), { me: 'codex-focus-1', role: 'builder' });
-  assert.equal(job.job, 'none');
+  // Work in focus comes before any outside it, whatever the step: a new item in focus before a failing PR that isn't.
+  job = await next(fake({ issues: issues(), subIssues, pulls: [theirs], checks: red(60) }), { me: 'codex-focus-1', role: 'builder', doClaim: false });
+  assert.deepEqual([job.job, job.issue], ['implement', 1223]);
+  // With none in focus left, that failing PR is its to fix, before it starts anything new outside focus.
+  job = await next(fake({ issues: [issue(3, ['couchy-ux/approved']), seq], subIssues, pulls: [theirs], checks: red(60) }), { me: 'codex-focus-1', role: 'builder' });
+  assert.deepEqual([job.job, job.pull], ['fix', 60]);
+  // A draft outside focus is carried on then too, when its work item is open to agents; then new work.
+  const draft = (n, closes) => pull(n, ['swarm/pr'], { body: `Closes #${closes}`, draft: true });
+  const outside = (extra = []) => [issue(3, ['couchy-ux/approved']), issue(4, ['couchy-ux/approved', ...extra])];
+  job = await next(fake({ issues: outside(), pulls: [draft(63, 4)] }), { me: 'codex-focus-1', role: 'builder', doClaim: false });
+  assert.deepEqual([job.job, job.pull, job.issue, job.resumed], ['implement', 63, 4, true]);
+  job = await next(fake({ issues: outside(['swarm/hands-off']), pulls: [draft(63, 4)] }), { me: 'codex-focus-1', role: 'builder', doClaim: false });
+  assert.deepEqual([job.job, job.issue, job.resumed], ['implement', 3, undefined], 'the owner keeps a draft paused with swarm/hands-off on its work item');
+  // An ordinary tick still leaves both where they are: a draft and a new item outside focus wait.
+  job = await next(fake({ issues: outside(), pulls: [draft(63, 4)] }), { me: 'codex', doClaim: false });
+  assert.deepEqual([job.job, job.why], ['none', 'nothing in focus is claimable']);
+  // Nothing in focus and nothing outside it: it stops, and says it looked at both.
+  job = await next(fake({ issues: [seq] }), { me: 'codex-focus-1', role: 'builder' });
+  assert.deepEqual([job.job, job.why], ['none', 'nothing in focus or outside it is claimable']);
+  // What it couldn't take is named once, not once for each look.
+  job = await next(fake({ issues: [issue(5, ['couchy-ux/approved'], { body: 'Blocked by #6.' }), issue(6, ['couchy-ux/approved', 'swarm/agent/grok'])], blockers: { 5: [6] } }), { me: 'codex-focus-1', role: 'builder' });
+  assert.deepEqual(job.skipped.map((s) => s.issue), [5]);
+
+  // A role scoped to `focus` goes no further: with nothing in focus it stops, though #3 is free and PR 60 is failing.
+  config.roles.strict = { functions: ['fix', 'resume', 'start'], scope: 'focus', heartbeat: true, aliases: [] };
+  try {
+    job = await next(fake({ issues: [issue(3, ['couchy-ux/approved']), seq], pulls: [theirs], checks: red(60) }), { me: 'codex-focus-1', role: 'strict' });
+    assert.deepEqual([job.job, job.why], ['none', 'nothing in focus is claimable']);
+  } finally {
+    delete config.roles.strict;
+  }
+  // Across repositories: work in focus in the second comes before work outside focus in the first.
+  const first = () => fake({ issues: [issue(3, ['couchy-ux/approved'])] });
+  job = await nextAcross([first(), fake({ repo: 'getcouchy/couchy-agent', issues: [issue(12)] })], { me: 'codex-focus-1', role: 'builder', doClaim: false });
+  assert.deepEqual([job.repo, job.issue], ['getcouchy/couchy-agent', 12]);
+  job = await nextAcross([first(), fake({ repo: 'getcouchy/couchy-agent' })], { me: 'codex-focus-1', role: 'builder', doClaim: false });
+  assert.deepEqual([job.repo, job.issue, job.focus], ['getcouchy/couchy', 3, null]);
+  job = await nextAcross([fake(), fake({ repo: 'getcouchy/couchy-agent' })], { me: 'codex-focus-1', role: 'builder', doClaim: false });
+  assert.deepEqual([job.job, job.why], ['none', 'getcouchy/couchy: nothing in focus or outside it is claimable; getcouchy/couchy-agent: nothing in focus or outside it is claimable']);
   // It turns auto-merge on for a PR in focus where reviewed is required, and leaves the others.
   job = await next(fake({ issues: issues(), subIssues, pulls: [theirs, mine], required: ['reviewed'] }), { me: 'codex-focus-1', role: 'builder' });
   assert.deepEqual([job.job, job.pull], ['merge', 62]);

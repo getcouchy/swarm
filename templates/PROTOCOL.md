@@ -652,14 +652,15 @@ order above decides.
 
 {{/if}}
 When nothing in focus{{#if role.ui}} or back from {{state.qa}}{{/if}} can be claimed (all held, blocked, or needing what you
-lack), start nothing. Focus changes nothing in {{step-range:fix:review}}: PRs that need
+lack), start nothing.{{#if role.builder.focusFirst}} A builder is the exception: with nothing in focus left for it
+to do, it takes work outside focus (see "Builder ticks").{{/if}} Focus changes nothing in {{step-range:fix:review}}: PRs that need
 work{{#if merge.byTicks}}, auto-merge{{/if}} and reviews still come first, in or out of focus. Only the
 owner plans the sprint, sets priorities, and adds or removes the label.
 
 {{#if role.builder}}
 ## Builder ticks
 
-Some scheduled tasks exist only to build what is in focus. Their prompt says
+Some scheduled tasks exist only to build{{#unless role.builder.focusFirst}} what is in focus{{/unless}}{{#if role.builder.focusFirst}}: what is in focus first, and the rest when none of that is left{{/if}}. Their prompt says
 "run your **builder tick** as `<name>`" (with the tool: `AGENT_ROLE=builder`).
 A builder is an agent like any other, with a name and label of its own
 (`{{l.agent}}codex-builder-1`), and everything in this file applies to it
@@ -667,10 +668,17 @@ except the tick's steps, which for a builder are:
 
 {{brief:builder}}
 
-When none of them applies, it stops.
+{{#unless role.builder.focusFirst}}When none of them applies, it stops.{{/unless}}{{#if role.builder.focusFirst}}**When nothing in focus is left for it, a builder takes work outside focus.**
+When none of these steps applies to work in focus, in any of its repositories,
+it takes the same steps for the rest: it fixes a `{{l.pr}}` PR that needs it,
+carries on a draft whose work item is open, then starts one new work item
+from Todo, in the order "Focus" gives. The tool decides which it is: build
+the job `next` or `more` hands you, in focus or not. What the owner wants
+left alone carries `{{l.handsOff}}`, there as everywhere. When nothing is left
+outside focus either, it stops.{{/if}}
 
 What sets a builder apart is that it reviews nothing, and fixes{{#if merge.byTicks}} and merges{{/if}} only
-PRs in focus. The other ticks do
+PRs in focus{{#if role.builder.focusFirst}} while there is work in focus for it to do{{/if}}. The other ticks do
 the reviewing, and they review a PR that is in focus (it closes, or is part
 of, a work item in focus) before any other, so the builders' work merges without
 waiting behind the rest.

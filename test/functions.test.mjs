@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkRoles, functionsInUse, nextAcross, nextIn, roleFunctions, tickTimes } from '../lib/engine.mjs';
+import { checkRoles, functionsInUse, nextAcross, nextIn, readyCounts, roleFunctions, tickTimes } from '../lib/engine.mjs';
 import { config, loadConfig } from '../lib/config.mjs';
 import { snapshot } from '../lib/snapshot.mjs';
 import { USAGE, run } from '../lib/commands.mjs';
@@ -120,7 +120,7 @@ test('every role names functions that exist, each once: these settings and the d
   const deployment = loadConfig(join(root, 'swarm.config.json'));
   checkRoles(deployment.roles, { file: deployment.file, keptBy: deployment.merge.keptBy });
   for (const role of Object.keys(config.roles)) assert.ok(roleFunctions(role).functions.every(Boolean), role);
-  assert.equal(roleFunctions('focus').scope, 'focus', 'under a name it had before');
+  assert.equal(roleFunctions('focus').scope, 'focus-first', 'under a name it had before');
   assert.throws(() => roleFunctions('architekt'), /no such role: architekt/);
   assert.throws(() => checkRoles({ qa: { functions: ['ui-reveiw'] } }, { file: 'x.json' }), /x\.json: roles\.qa\.functions: no such function ui-reveiw \(there are fix, auto-merge/);
   // Who keeps auto-merge right must agree with the roles, both ways.
@@ -142,14 +142,24 @@ test('a role may have its own tick times, under the environment\'s', () => {
   }
 });
 
-test('a role runs its functions in order, and a builder only what is in focus', async () => {
+test('a role runs its functions in order, and a builder what is in focus first', async () => {
   const roleJobs = async (role, over) => (await nextIn(board(over), { me: 'codex', role, doClaim: false })).job;
   assert.equal(await roleJobs('general'), 'fix');
   assert.equal(await roleJobs('pm'), 'task-breakdown');
   assert.equal((await nextIn(board(), { me: 'codex', role: 'architect', doClaim: false })).kind, 'tech-design');
-  // PR 20 closes #9, which isn't in focus: a builder leaves it, and its merge, to the others.
+  // PR 20 closes #9, which isn't in focus: a builder leaves it, and its merge, to the others while it has work in focus.
   assert.equal(await roleJobs('builder'), 'implement');
   assert.equal((await nextIn(board(), { me: 'codex', role: 'builder', doClaim: false })).pull, 23);
+});
+
+test('what a builder chose from is counted in focus while any is left there, and beyond it only then', async () => {
+  const outside = (n) => issue(n, []);
+  const mixed = [repo({ issues: [issue(1), outside(40), outside(41)] })];
+  assert.equal((await readyCounts(mixed, { me: 'codex', role: 'builder' })).start, 1, 'the one in focus: the rest was not on offer');
+  const dry = () => [repo({ issues: [outside(40), outside(41)] })];
+  assert.equal((await readyCounts(dry(), { me: 'codex', role: 'builder' })).start, 2);
+  assert.equal((await readyCounts(dry(), { me: 'codex', role: 'builder', except: { repo: 'getcouchy/couchy', refs: [40] } })).start, 1, 'besides the job it was offered');
+  assert.equal((await readyCounts(dry(), { me: 'codex', role: 'general' })).start, 0, 'a general tick starts nothing outside focus');
 });
 
 test('a new function and role need nothing of the engine', async () => {

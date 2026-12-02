@@ -212,7 +212,7 @@ the tools' functions (`node agent.mjs roles` prints them).
 | Role | `AGENT_ROLE` | The prompt says | Does |
 | --- | --- | --- | --- |
 | **General** | unset or `general` (once `all` or `regular`) | "run your tick" or "run your general tick" | fixes pull requests that need it, reviews, carries on unfinished work and starts new work items ("Your tick") |
-| **Builder** | `builder` (once `focus`) | "run your builder tick" | fixes pull requests that need it, carries on unfinished work and starts new work items, only for work in focus ("Builder ticks") |
+| **Builder** | `builder` (once `focus`) | "run your builder tick" | fixes pull requests that need it, carries on unfinished work and starts new work items, for work in focus first ("Builder ticks") |
 | **PM** | `pm` (once `task-breakdown`, `shape` or `shaping`) | "run your pm tick" | breaks work down until an agent can build it ("PM ticks") |
 | **Architect** | `architect` | "run your architect tick" | writes a feature's technical design ("Architect ticks") |
 | **UI** | `ui` | "run your ui tick" | walks merged work in a browser ("UI ticks") |
@@ -288,7 +288,8 @@ the top and do the next, until the tick ends (see "When a tick ends"):
    item in focus (see "Focus") that no other agent is on, whoever opened it:
    lock it, read what it says is left, and continue on its branch. Finishing
    comes before starting. A draft for work outside focus waits until its work
-   item is in focus again; non-draft PRs outside focus are still fixed and
+   item is in focus again, or until a builder with nothing left to do in focus
+   carries it on (see "Builder ticks"); non-draft PRs outside focus are still fixed and
    reviewed (steps 1 and 2), so written work lands.
 4. **Start one new work item in focus** (see "Focus"): one in Todo (or In
    Progress with nobody on it and no PR open) that has no `swarm/agent/*`
@@ -298,7 +299,8 @@ the top and do the next, until the tick ends (see "When a tick ends"):
    a pm or architect tick (`swarm/task-breakdown`, `swarm/design` or `swarm/tech-design`), taken in the order "Focus"
    gives. Nothing outside focus is started, but for a work item that came back
    from Review: that one comes before any new work, in focus or not (see
-   "Focus"). Lock it, read it with its
+   "Focus"). A builder with nothing left to do in focus starts work
+   outside it too (see "Builder ticks"). Lock it, read it with its
    comments (`agent.mjs show <key>`), then build it; for a work item back from Review,
    build only the fix its feedback asks for (see "Where the work is"). A work item's blockers are the items Linear's
    "blocked by" relation names, and those its description names after
@@ -704,26 +706,34 @@ verified commit ("UI ticks") until its fix is walked. Among several, the
 order above decides.
 
 When nothing in focus or back from Review can be claimed (all held, blocked, or needing what you
-lack), start nothing. Focus changes nothing in steps 1 and 2: PRs that need
+lack), start nothing. A builder is the exception: with nothing in focus left for it
+to do, it takes work outside focus (see "Builder ticks"). Focus changes nothing in steps 1 and 2: PRs that need
 work and reviews still come first, in or out of focus. Only the
 owner plans the sprint, sets priorities, and adds or removes the label.
 
 ## Builder ticks
 
-Some scheduled tasks exist only to build what is in focus. Their prompt says
+Some scheduled tasks exist only to build: what is in focus first, and the rest when none of that is left. Their prompt says
 "run your **builder tick** as `<name>`" (with the tool: `AGENT_ROLE=builder`).
 A builder is an agent like any other, with a name and label of its own
 (`swarm/agent/codex-builder-1`), and everything in this file applies to it
 except the tick's steps, which for a builder are:
 
-1. **Fix a pull request that needs it** (step 1), for work in focus only.
+1. **Fix a pull request that needs it** (step 1), for work in focus first.
 2. **Carry on unfinished work in focus** (step 3).
 3. **Start one new work item in focus** (step 4).
 
-When none of them applies, it stops.
+**When nothing in focus is left for it, a builder takes work outside focus.**
+When none of these steps applies to work in focus, in any of its repositories,
+it takes the same steps for the rest: it fixes a `swarm/pr` PR that needs it,
+carries on a draft whose work item is open, then starts one new work item
+from Todo, in the order "Focus" gives. The tool decides which it is: build
+the job `next` or `more` hands you, in focus or not. What the owner wants
+left alone carries `swarm/hands-off`, there as everywhere. When nothing is left
+outside focus either, it stops.
 
 What sets a builder apart is that it reviews nothing, and fixes only
-PRs in focus. The other ticks do
+PRs in focus while there is work in focus for it to do. The other ticks do
 the reviewing, and they review a PR that is in focus (it closes, or is part
 of, a work item in focus) before any other, so the builders' work merges without
 waiting behind the rest.
