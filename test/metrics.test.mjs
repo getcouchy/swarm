@@ -90,5 +90,5 @@ test('definitions: every name is swarm_*, counters end in _total', () => {
     assert.equal(d.type === 'counter', name.endsWith('_total'));
     assert.ok(!d.labels.includes('job') && !d.labels.includes('repository'));
   }
-  assert.equal(Object.keys(METRICS).length, 15);
+  assert.equal(Object.keys(METRICS).length, 16);
 });

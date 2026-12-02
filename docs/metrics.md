@@ -11,7 +11,8 @@ A run is over in seconds, before Prometheus could scrape it, so each run ends
 by pushing to a [Pushgateway](https://github.com/prometheus/pushgateway), which
 Prometheus scrapes. Set `SWARM_PUSHGATEWAY_URL` to its address
 (`http://pushgateway:9091`); in the chart that is `metrics.pushgatewayUrl`.
-Unset, nothing is pushed. `DRY_RUN=true` pushes nothing either.
+Unset, nothing is pushed. `DRY_RUN=true` pushes nothing either, and logs
+the samples it would have pushed instead.
 
 A Pushgateway that is down, slow or refusing costs the run one logged line.
 The run still succeeds: `reviewed` is a required check, and a pull request
@@ -51,6 +52,7 @@ series (`count by (state) (swarm_pulls)`).
 | `swarm_verified_behind` | gauge | | How many merges the base branch's head is past the verified commit: the newest one with no unwalked or failed work in it. Only where a role runs `ui-review`. |
 | `swarm_verified_held_by` | gauge | `why` | Merged work items that hold the verified commit: `not walked`, `failed`, `fix not walked`. |
 | `swarm_sweep_fixed` | gauge | `action` | What the last run fixed: `lock_lapsed`, `lock_doubled`, `label_migrated`, and, once the settings' `merge.keptBy` is `tools`, `auto_merge_on` and `auto_merge_off`. |
+| `swarm_eslint_suppressions` | gauge | `rule` | The lint suppressions on the base branch, summed per rule over every file, from the settings' `suppressions.file` (`app/eslint-suppressions.json`). A repository without the file has none. |
 | `swarm_needs_human_total` | counter | `type`, `agent` | Times a work item went to Needs Human or `swarm/needs-human` went onto a pull request. |
 | `swarm_hold_total` | counter | `agent` | Times `swarm/hold` went onto a pull request. |
 | `swarm_reviewed_pulls` | gauge | `number`, `state` | 1 for each open pull request, by the `reviewed` status of its head: `success`, `failure` or `pending`. |
@@ -116,6 +118,22 @@ Every agent a run sees on a pull request, a work item or a lock has both counter
 out at 0 from then on, because `increase()` reads nothing from a series that
 first appears at 1. An agent the sweep first sees in the same run that counts
 it loses that one from `increase()`; the total is still right.
+
+## Lint suppressions
+
+Each run reads the suppressions file (ESLint's bulk suppressions, `{ "<file>":
+{ "<rule>": { "count": N } } }`) from the base branch, unless the branch's head
+is where the last run read it, and sums `count` per rule. A request that fails
+costs the run one logged line, and that run pushes no `swarm_eslint_suppressions`.
+
+The desk keeps, in a `swarm-suppressions` marker beside its state, each rule's
+total and the time it last changed. A rule whose total has been above 0 and
+the same for the settings' `suppressions.stallDays` (21) gets a line on the
+desk, "`<rule>`: N suppressions, flat since <date>", under "Lint suppressions
+that stall", but only when at least one pull request merged in those days with
+the settings' `suppressions.escapeLabel` (`suppressions/keep`): one search
+request, made only when some rule is flat that long. A flat count with no such
+merge means nobody touched those files. The line goes once the count falls.
 
 ## The desk's comments
 

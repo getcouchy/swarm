@@ -31,6 +31,7 @@ import { snapshot } from './lib/snapshot.mjs';
 import { age, board, lastLabeled } from './lib/work.mjs';
 import { keepAutoMerge, toolsKeepAutoMerge } from './lib/automerge.mjs';
 import { trackVerified, verifiedLine, verifiedMarkers } from './lib/verified.mjs';
+import { stallSection, suppressionsMarkers, trackSuppressions } from './lib/suppressions.mjs';
 import {
   AGENT_PREFIX, BLOCKED, DESK, HANDS_OFF, HOLD, REVIEW_ONLY, SWARM_PR, NEEDS_HUMAN, agentOf, canonical, claimWinner, closingIssues, handsOff,
   heartbeatId, isReady, isReviewOnly, isReviewable, isSwarmPull, pullState, lockLapsed, hoursSince, labelNames, linkedPulls, blockGraph, downstream,
@@ -332,7 +333,9 @@ export async function sweep(gh, { now = Date.now(), limits, functions = function
   // The verified commit, where some role's function walks merged work: without one, nothing ever gives a verdict.
   const walked = functions.some((f) => f.holds?.includes('qa'));
   const { waiting, verified, lines: verifiedLines } = walked && gh.findIssue ? await trackVerified(gh, { stored, merges: merged, now }) : { waiting: {}, verified: null, lines: [] };
-  return { fixed, overdue, desk, stateComment, pulls: pullStates, issues: issueStates, locks, heartbeats, fixedCounts, labelled, followed, linked: linkedPairs, merges, waiting, verified, verifiedLines };
+  // The lint suppressions per rule, and the rules that stall (suppressions.mjs).
+  const suppressions = await trackSuppressions(gh, { stored, now });
+  return { fixed, overdue, desk, stateComment, pulls: pullStates, issues: issueStates, locks, heartbeats, fixedCounts, labelled, followed, linked: linkedPairs, merges, waiting, verified, verifiedLines, suppressions };
 }
 
 const LINKED = /<!-- swarm-linked: (.*?) -->/s;
@@ -523,7 +526,7 @@ export function countLabelled(prev, labelled) {
   return next;
 }
 
-export function deskBody(overdue, now, counters, { comments = true, linked = [], recent = {}, waiting = null, verified = null } = {}) {
+export function deskBody(overdue, now, counters, { comments = true, linked = [], recent = {}, waiting = null, verified = null, suppressions = null } = {}) {
   const sections = [...new Set(overdue.map((o) => o.section))];
   return [
     'What the agents (Claude, Codex, Grok…) are behind on, rewritten by every run of the Agent sweep (see `PROTOCOL.md` in ' + (config.toolsRepo ?? 'the swarm\'s tools') + '). ' +
@@ -533,6 +536,7 @@ export function deskBody(overdue, now, counters, { comments = true, linked = [],
     ...(overdue.length
       ? sections.flatMap((s) => [`### ${s}`, '', ...overdue.filter((o) => o.section === s).map((o) => `- ${o.line}`), ''])
       : ['Nothing is overdue.', '']),
+    ...stallSection(suppressions?.stalls),
     ...(verified ? [verifiedLine(verified), ''] : []),
     `As of ${new Date(now).toISOString().slice(0, 16).replace('T', ' ')} UTC.`,
     '',
@@ -541,6 +545,7 @@ export function deskBody(overdue, now, counters, { comments = true, linked = [],
     ...(linked.length ? [`<!-- swarm-linked: ${JSON.stringify(linked)} -->`] : []),
     ...(Object.keys(recent).length ? [`<!-- swarm-recent: ${JSON.stringify(recent)} -->`] : []),
     ...verifiedMarkers({ waiting, verified }),
+    ...suppressionsMarkers(suppressions?.record),
   ].join('\n');
 }
 
@@ -549,7 +554,7 @@ export function deskBody(overdue, now, counters, { comments = true, linked = [],
  * once with what is newly overdue and what the sweep fixed. Returns the
  * counters it wrote into the body.
  */
-export async function writeDesk(gh, { desk, stateComment = null, overdue, fixed, labelled = { needsHuman: [], hold: [] }, linked = [], waiting = null, verified = null, now = Date.now(), comments = true }) {
+export async function writeDesk(gh, { desk, stateComment = null, overdue, fixed, labelled = { needsHuman: [], hold: [] }, linked = [], waiting = null, verified = null, suppressions = null, now = Date.now(), comments = true }) {
   const stored = deskState(desk, stateComment);
   const counters = countLabelled(readCounters(stored), labelled);
   const read = (re, empty) => {
@@ -564,7 +569,7 @@ export async function writeDesk(gh, { desk, stateComment = null, overdue, fixed,
   const recent = Object.fromEntries(Object.entries(read(RECENT, '{}')).filter(([, at]) => hoursSince(at, now) < REMEMBER_HOURS));
   const fresh = overdue.filter((o) => ANNOUNCED.has(o.key.split(':')[0]) && !seen.includes(o.key) && !(o.key in recent));
   for (const o of overdue) recent[o.key] = new Date(now).toISOString();
-  const body = deskBody(overdue, now, counters, { comments, linked, recent, waiting, verified });
+  const body = deskBody(overdue, now, counters, { comments, linked, recent, waiting, verified, suppressions });
   // On a work item the markers go in a comment of their own; a GitHub issue keeps them in its body.
   const workItem = Boolean(gh.findIssue);
   const lines = body.split('\n');
@@ -612,6 +617,8 @@ export function sweepMetrics(reg, { result, counters, migrated = 0, limits, now 
     reg.set('swarm_verified_behind', {}, result.verified.behind);
     for (const why of ['not walked', 'failed', 'fix not walked']) reg.set('swarm_verified_held_by', { why }, result.verified.counts?.[why] ?? 0);
   }
+  // Each rule's lint suppressions; nothing where the repository has no file, or it couldn't be read.
+  for (const [rule, total] of Object.entries(result.suppressions?.totals ?? {})) reg.set('swarm_eslint_suppressions', { rule }, total);
   // increase() reads nothing from a series that first appears at 1, so each
   // agent this run saw (and '', an item with nobody on it) has its counters
   // out at 0 before anything is counted under it. Only an agent first seen in
@@ -655,6 +662,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   for (const m of result.merges) console.log(`auto-merge: ${m}`);
   for (const f of result.followed) console.log(`followed: ${f}`);
   for (const v of result.verifiedLines) console.log(`verified: ${v}`);
+  for (const l of result.suppressions.lines) console.log(`suppressions: ${l}`);
   for (const o of result.overdue) console.log(`overdue: ${o.line}`);
   // DESK_COMMENTS=false: the desk's body is still rewritten, but nothing is commented.
   const counters = await writeDesk(gh, { ...result, comments: process.env.DESK_COMMENTS !== 'false' });
