@@ -27,7 +27,9 @@ import { FunctionUsage } from './usage.ts';
 import { bodyText } from './verdicts.ts';
 import { completion, inputs } from '../args.ts';
 import type { UiReviewOffer } from './jobs.ts';
-import type { SwarmFunction } from './types.ts';
+import type { ReadView } from '../client.ts';
+import type { WorkItem } from '../trackers/types.ts';
+import type { Candidate, Skipped, Takeable, SwarmFunction } from './types.ts';
 
 const NAME = 'ui-review';
 const SECTION = 'Merged work waiting for a UI review';
@@ -54,15 +56,18 @@ export const DONE = inputs({
  * merged since the last run) comes after those, the one longest in Review
  * first (workitems.ts, inQA).
  */
-async function waiting(view) {
+async function waiting(view: ReadView): Promise<WorkItem[]> {
   const items = ((await view.inQA?.()) ?? []).filter(waitsForUiReview);
   const since = await waitingSince(view);
-  const recorded = items.filter((i) => since(i)).sort((a, b) => since(a).localeCompare(since(b)));
+  const recorded = items.flatMap((item) => {
+    const at = since(item);
+    return at ? [{ item, at }] : [];
+  }).sort((a, b) => a.at.localeCompare(b.at)).map((r) => r.item);
   return [...recorded, ...items.filter((i) => !since(i))];
 }
 
 /** The job for one item that waits: what shipped it, and how to walk it. */
-async function offerFor(view, item): Promise<UiReviewOffer> {
+async function offerFor(view: ReadView, item: WorkItem): Promise<UiReviewOffer> {
   const shipped = await shippedBy(view, item);
   const last = shipped.at(-1);
   const on = last?.sha ? `${BASE_BRANCH} at or after ${last.sha.slice(0, 7)} (#${last.pull}, its last merge)` : BASE_BRANCH;
@@ -92,9 +97,9 @@ export default {
    */
   async candidates(view, ctx) {
     const passed = passedOver(view, ctx.skip);
-    const mine = [];
-    const free = [];
-    const skipped = [];
+    const mine: Takeable<UiReviewOffer>[] = [];
+    const free: Takeable<UiReviewOffer>[] = [];
+    const skipped: Skipped[] = [];
     for (const item of await waiting(view)) {
       const held = providers(item);
       if (held.length && !held.includes(ctx.me)) continue;
@@ -110,7 +115,7 @@ export default {
       const isMine = held.includes(ctx.me);
       (isMine ? mine : free).push({ ref: item.number, why: null, focus: null, weight: 0, lock: item.number, ...(isMine ? { mine: true } : {}), offer: () => offerFor(view, item) });
     }
-    return [...mine, ...free, ...skipped];
+    return [...mine, ...free, ...skipped] satisfies Candidate<UiReviewOffer>[];
   },
 
 
@@ -134,11 +139,11 @@ export default {
     if (others.length) throw new FunctionUsage(`${ref} is held by ${others.join(', ')}: its walk is theirs.`);
     const last = (await shippedBy(client, item)).at(-1);
     if (last?.sha && client.contains) {
-      let has;
+      let has: boolean;
       try {
         has = await client.contains(at, last.sha);
       } catch (e) {
-        if (e.status !== 404) throw e;
+        if ((e as { status?: number }).status !== 404) throw e;
         throw new FunctionUsage(`--at=${at}: ${client.repo} has no such commit.`);
       }
       if (!has) throw new FunctionUsage(`--at=${at} doesn't contain #${last.pull}, the last pull request merged for ${ref} (${last.sha.slice(0, 7)}): walk it on ${BASE_BRANCH} at or after that commit.`);
@@ -147,7 +152,7 @@ export default {
     // The group takes one label, so the earlier verdict comes off first.
     for (const name of uiVerdictLabels(item).filter((n) => n !== uiVerdictLabel(verdict))) await client.removeLabel(ref, name);
     await client.addLabel(ref, uiVerdictLabel(verdict));
-    const stage = verdict === 'fail' ? await client.setStage(ref, 'unstarted') : item.stage;
+    const stage = verdict === 'fail' ? await client.setStage!(ref, 'unstarted') : item.stage;
     await release(client, ref, me);
     return { issue: ref, verdict, at, stage, released: [ref] };
   }),

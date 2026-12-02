@@ -245,6 +245,8 @@ test('render: the steps, their numbers and the Roles table come from the roles',
   assert.equal(out('{{step-range:fix:start}}, {{step-range:fix:review}}, {{step-range:start:start}}'), 'steps 1 to 3, steps 1 and 2, step 3');
   // A role the settings don't have lists no steps, and its section goes with it.
   assert.equal(out('{{brief:architect}}'), '');
+  // A name every object inherits is no role either: a template's typo renders nothing, and throws nothing.
+  assert.equal(out('{{steps:constructor}}{{brief:toString}}'), '');
   assert.equal(out('{{#if role.builder}}has a builder{{/if}}{{#if role.architect}}, and an architect{{/if}}'), 'has a builder');
   assert.throws(() => render('{{roles}}', vars(cfg)), /needs the roles/);
 });

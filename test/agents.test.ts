@@ -10,7 +10,7 @@ import {
 import { client as githubClient } from '../lib/github.ts';
 import { LABELS, countLabelled, deskBody, migrateLabels, readCounters, sweep, sweepMetrics, writeDesk } from '../sweep.ts';
 import { registry } from '../lib/metrics.ts';
-import { claim, firstJob, focusOf, mayContinue, next, nextAcross, queueOf, releaseAll, returnedFrom } from '../lib/tick.ts';
+import { claim, firstJob as firstJobOf, focusOf, mayContinue, next as nextOf, nextAcross as nextAcrossOf, queueOf, releaseAll, returnedFrom } from '../lib/tick.ts';
 import { run, UsageError, writeEvent } from '../lib/commands.ts';
 import { timeCommand } from '../lib/timing.ts';
 import type { EventLine } from '../lib/events.ts';
@@ -18,8 +18,14 @@ import { report, reportAll, status } from '../reviewed.ts';
 import { likelyWork, sync, toolsCommit, toolsStale } from '../lib/preflight.ts';
 import { snapshot } from '../lib/snapshot.ts';
 import { config } from '../lib/config.ts';
-import { FUNCTIONS } from '../lib/functions/index.ts';
+import { FUNCTIONS as REGISTRY } from '../lib/functions/index.ts';
 import type { Untyped } from '../lib/untyped.ts';
+// The tests hand the engine fakes and read whichever job comes back, so its entry points are loose here.
+const firstJob = firstJobOf as (...args: Untyped[]) => Promise<Untyped>;
+const next = nextOf as (...args: Untyped[]) => Promise<Untyped>;
+const nextAcross = nextAcrossOf as (...args: Untyped[]) => Promise<Untyped>;
+// The tests hand the functions fakes: a view with only the reads one makes, a ctx with only what it reads.
+const FUNCTIONS: Record<string, Untyped> = REGISTRY;
 
 // The tests' fetch fakes answer with only what each test needs: client() takes them as they are.
 const client = (options: Untyped) => githubClient(options);
@@ -1541,7 +1547,7 @@ test('sweep: each function in use says what of its work is overdue, in the order
   assert.match(overdue.find((o) => o.key === 'unapproved:8').line, /held by claude-pm-1 but is not ready \(it is in needs-human\)/);
 
   // A function no role runs flags nothing; one that is new flags its own, with nothing asked of the sweep.
-  const nudge = { name: 'nudge', overdue: async (view) => (await view.openPulls()).map((p) => ({ section: 'Pull requests to nudge', key: `nudge:${p.number}`, line: `${refText(p.number)} wants a nudge.`, number: p.number })) };
+  const nudge: Untyped = { name: 'nudge', overdue: async (view) => (await view.openPulls()).map((p) => ({ section: 'Pull requests to nudge', key: `nudge:${p.number}`, line: `${refText(p.number)} wants a nudge.`, number: p.number })) };
   const only = await sweep(gh(), { now: NOW, limits: LIMITS, functions: [FUNCTIONS.review, nudge] });
   assert.deepEqual(only.overdue.map((o) => o.key), ['unapproved:8', 'review:30', 'nudge:30', 'nudge:31', 'human:7']);
 });

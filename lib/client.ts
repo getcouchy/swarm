@@ -6,6 +6,7 @@
 
 import type { CheckRun, CodeHost, Commit, CommitStatus, HostComment, HostEvent, HostIssue, MergeMethod, PullRequest, Review } from './hosts/types.ts';
 import type { Key, Ref, RepoName } from './refs.ts';
+import type { WorkItems } from './workitems.ts';
 import type { Comment, LabelEvent, Stage, WorkItem } from './trackers/types.ts';
 
 /** An item the rules read: a work item, or the host's issue or pull request. */
@@ -32,7 +33,7 @@ export interface ClientReads {
   openIssues(labels?: string[]): Promise<WorkItem[]>;
   inQA?(): Promise<WorkItem[]>;
   labelledItems?(name: string): Promise<WorkItem[]>;
-  subIssues(ref: Ref, depth?: number): Promise<Ref[]>;
+  subIssues(ref: Ref, depth?: number): Promise<Key[]>;
   blockers(item: Pick<WorkItem, 'key'> & Partial<Pick<WorkItem, 'id' | 'body'>>): Promise<string[]>;           // keys, or `#12` and `owner/name#12` from the host
   blocking(item: Pick<WorkItem, 'key'>): Promise<string[]>;
   links(ref: Ref): Promise<{ url: string; title: string }[]>;
@@ -44,7 +45,16 @@ export interface ClientReads {
 
 /** What the commands, the sweep and the functions' writing methods may also do. */
 export interface Client extends ClientReads {
-  readonly items?: unknown;                           // workItems(): the tracker's own view, typed in step 3
+  readonly items: WorkItems;                          // workItems(): the tracker's own view
+  // The tracker's, for the commands that file and edit work items (breakdown.ts)
+  createIssue: WorkItems['createIssue'];
+  editIssue(ref: Ref, patch: { title?: string; body?: string }): Promise<unknown>;
+  relate: WorkItems['relate'];
+  addLink: WorkItems['addLink'];
+  attachments: WorkItems['attachments'];
+  attach: WorkItems['attach'];
+  attachmentUrl: WorkItems['attachmentUrl'];
+  download: WorkItems['download'];
   readonly dryRun?: boolean;                          // writes are logged, not made
   addLabel(ref: Ref, name: string): Promise<unknown>;
   removeLabel(ref: Ref, name: string): Promise<unknown>;

@@ -3,19 +3,25 @@
 // does with a role's functions, whatever they are.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FUNCTIONS, assertFunction, functionCommands } from '../lib/functions/index.ts';
+import { FUNCTIONS as REGISTRY, assertFunction, functionCommands as commandsOf } from '../lib/functions/index.ts';
 import { ITEM_COMMANDS } from '../lib/breakdown.ts';
 import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkRoles, functionsInUse, nextAcross, nextIn, roleFunctions, tickTimes } from '../lib/engine.ts';
+import { checkRoles, functionsInUse, nextAcross as nextAcrossOf, nextIn as nextInOf, roleFunctions, tickTimes } from '../lib/engine.ts';
 import { config, loadConfig } from '../lib/config.ts';
 import { snapshot } from '../lib/snapshot.ts';
 import { USAGE, run } from '../lib/commands.ts';
 import { STAGES } from '../lib/workitems.ts';
 import type { Untyped } from '../lib/untyped.ts';
+// The tests hand the engine fakes and read whichever job comes back, so its entry points are loose here.
+const nextIn = nextInOf as (...args: Untyped[]) => Promise<Untyped>;
+const nextAcross = nextAcrossOf as (...args: Untyped[]) => Promise<Untyped>;
+// The tests hand the functions fakes: a view with only the reads one makes, a ctx with only what it reads.
+const FUNCTIONS: Record<string, Untyped> = REGISTRY;
+const functionCommands = (fns?: Untyped[]) => commandsOf(fns);
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 

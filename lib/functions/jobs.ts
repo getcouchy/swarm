@@ -3,6 +3,7 @@
 // Every offer is one case of Offer, told apart by `job`, so code that reads a job reads
 // only the fields that kind has. These follow every offer() as it is.
 
+import type { RequestKind } from '../rules.ts';
 import type { Key, Ref, RepoName } from '../refs.ts';
 import type { FunctionName } from './types.ts';
 
@@ -10,7 +11,7 @@ interface OnPull { pull: number; title: string }
 interface OnItem { issue: Key; title: string; url?: string }
 
 /** The item in focus that put this job first, for every job that can be in focus. */
-interface Focused { focus?: Ref }
+interface Focused { focus?: Ref | null }   // start's job says null when nothing in focus put it first
 
 /** For one part of a split item (work.ts, partOf()). */
 interface PartOf { partOf?: { issue: Ref | string; title: string; url?: string; how: string } }
@@ -56,7 +57,7 @@ export type ImplementOffer = ImplementItemOffer | ImplementPullOffer;
 /** Work the owner asked to have broken down, or designed (requests.ts). */
 export interface BreakdownOffer extends OnItem, Focused {
   job: 'task-breakdown';
-  kind: string;               // requestKind(): task-breakdown, design or tech-design
+  kind: RequestKind;          // requestKind(): task-breakdown, design or tech-design
   labels: string[];
   resumed?: true;
 }

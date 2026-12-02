@@ -100,7 +100,9 @@ export function inputs<const F extends Flags>(flags: F): Inputs<F> {
 }
 
 export type CommandOutput = { released?: Ref[] } & Record<string, unknown>;
-export interface CommandCtx { client: Client; me: string; readFile?: (path: string, encoding: 'utf8') => string }
+/** How the commands read a file: as text, or as bytes for an attachment. readFileSync is one. */
+export interface ReadFile { (path: string, encoding: 'utf8'): string; (path: string): Uint8Array }
+export interface CommandCtx { client: Client; me: string; readFile?: ReadFile }
 
 /** `done` for a function's job: what it takes, as a job's `done` prints it, and what it writes once the inputs are parsed. */
 export interface Completion {
