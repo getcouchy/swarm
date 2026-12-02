@@ -949,10 +949,11 @@ A lint rule in step 4 requires the annotation on every `offer`.
 
 **What the types can't close, the contract test keeps.** `jobs: []` on a
 function that hands out `fix` jobs compiles, since an empty list is a list of
-any kind. `assertFunction()` keeps checking that every job a function offers
-is one of its `jobs`. It also keeps what types can't say: a name matches its
-pattern, `templates/functions/<name>.md` exists, and a command's usage starts
-with its name.
+any kind. The contract test (`test/functions.test.ts`) keeps checking that
+every job a function offers is one of its `jobs`. It also keeps what types
+can't say: a name matches its pattern, `templates/functions/<name>.md` exists,
+and a command's usage starts with its name. `assertFunction()`, the runtime
+check of the fields, is gone: the type checks those now.
 
 ### Jobs: `lib/functions/jobs.ts`
 

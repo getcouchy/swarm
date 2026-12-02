@@ -43,8 +43,8 @@ export async function heartbeat(gh: Pick<Client, 'openIssues' | 'comments' | 'ed
  * finished. `left` (whole minutes to the ceiling) is for the agent to judge
  * the next job against: it starts one only if it will be done by then.
  */
-export function mayContinue({ startedAt, now = Date.now(), minutes = 20, ceiling = 45 }: { startedAt: string; now?: number; minutes?: number; ceiling?: number }): { ok: boolean; left?: number; why?: string } {
-  const started = Date.parse(startedAt);
+export function mayContinue({ startedAt, now = Date.now(), minutes = 20, ceiling = 45 }: { startedAt?: string; now?: number; minutes?: number; ceiling?: number }): { ok: boolean; left?: number; why?: string } {
+  const started = Date.parse(startedAt ?? '');
   if (Number.isNaN(started)) return { ok: false, why: 'no start time: pass --started with the time this tick began' };
   const spent = (now - started) / 60_000;
   const left = Math.max(0, Math.floor(ceiling - spent));

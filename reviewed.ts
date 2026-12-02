@@ -23,8 +23,12 @@ import { pushRun } from './lib/metrics.ts';
 import { REVIEWED, checkToWaitFor, isReviewable, isSwarmPull, reviewedStatus } from './lib/rules.ts';
 import { autoMergeWanted, keepAutoMerge, toolsKeepAutoMerge } from './lib/automerge.ts';
 import { checkRoles, gatesInUse } from './lib/engine.ts';
-import type { Untyped } from './lib/untyped.ts';
+import type { CodeHost, PullRequest, Review } from './lib/hosts/types.ts';
+import type { Registry } from './lib/metrics.ts';
 import { isEntry } from './lib/entry.ts';
+
+/** What status() may be told instead of reading the environment and the settings. */
+export interface StatusOptions { creator?: string; keepMerge?: boolean; gates?: ReturnType<typeof gatesInUse> }
 
 /**
  * Posts the status for one PR unless its head already carries the same one. Returns { line, state }:
@@ -33,7 +37,11 @@ import { isEntry } from './lib/entry.ts';
  * already there: a ruleset that requires `reviewed` from one app ignores the same status from another,
  * so one GitHub Actions left behind must not stop this app writing its own.
  */
-export async function status(gh, pr, { creator = process.env.REVIEWED_CREATOR || '', keepMerge = toolsKeepAutoMerge(), gates = gatesInUse() }: Untyped = {}) {
+export async function status(
+  gh: CodeHost,
+  pr: PullRequest,
+  { creator = process.env.REVIEWED_CREATOR || '', keepMerge = toolsKeepAutoMerge(), gates = gatesInUse() }: StatusOptions = {},
+): Promise<{ line: string; state: string }> {
   const reviews = await gh.reviews(pr.number);
   // Every function some role runs that gates a merge has its part: today the review's verdict.
   let want = reviewedStatus(pr, reviews, gates);
@@ -59,7 +67,7 @@ export async function status(gh, pr, { creator = process.env.REVIEWED_CREATOR ||
  * where `reviewed` is required, GitHub waits for them itself. Nothing here
  * fails the PR's status, which is posted already: an error is said on its line.
  */
-async function mergeLine(gh, pr, reviews) {
+async function mergeLine(gh: CodeHost, pr: PullRequest, reviews: Review[]): Promise<string> {
   if (!isSwarmPull(pr) || (pr.draft && !pr.auto_merge)) return '';
   try {
     const gated = (await gh.requiredChecks(pr.base?.ref)).includes(REVIEWED);
@@ -69,7 +77,7 @@ async function mergeLine(gh, pr, reviews) {
     if (!kept) return '';
     return kept.did ? `; auto-merge ${kept.did}` : `; auto-merge not turned ${kept.failed}: ${kept.error}`;
   } catch (e) {
-    return `; auto-merge not looked at: ${e.message.split('\n')[0]}`;
+    return `; auto-merge not looked at: ${(e as Error).message.split('\n')[0]}`;
   }
 }
 
@@ -78,16 +86,20 @@ async function mergeLine(gh, pr, reviews) {
  * status and is named in `failed`; the rest get theirs, so one unreadable
  * author never holds up every merge.
  */
-export async function reportAll(gh, pulls, { log = console.log, error = console.error, ...opts }: Untyped = {}) {
-  const posted = [];
-  const failed = [];
+export async function reportAll(
+  gh: CodeHost,
+  pulls: PullRequest[],
+  { log = console.log, error = console.error, ...opts }: StatusOptions & { log?: (line: string) => void; error?: (line: string) => void } = {},
+): Promise<{ posted: { number: number; state: string }[]; failed: number[] }> {
+  const posted: { number: number; state: string }[] = [];
+  const failed: number[] = [];
   for (const pr of pulls.filter((p) => p.state === 'open')) {
     try {
       const { line, state } = await status(gh, pr, opts);
       log(line);
       posted.push({ number: pr.number, state });
     } catch (e) {
-      error(`#${pr.number}: ${e.message}`);
+      error(`#${pr.number}: ${(e as Error).message}`);
       failed.push(pr.number);
     }
   }
@@ -95,7 +107,7 @@ export async function reportAll(gh, pulls, { log = console.log, error = console.
 }
 
 /** status(), for callers that want only the line to log. */
-export const report = async (gh, pr, opts?) => (await status(gh, pr, opts)).line;
+export const report = async (gh: CodeHost, pr: PullRequest, opts?: StatusOptions) => (await status(gh, pr, opts)).line;
 
 /** The command line: what the .mjs shim and a direct run call. `self` is the file the caller ran. */
 export async function main(argv: string[], { self }: { self: URL } = { self: new URL(import.meta.url) }) {
@@ -105,7 +117,7 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
   try {
     checkRoles();
   } catch (e) {
-    console.error(e.message);
+    console.error((e as Error).message);
     process.exit(2);
   }
   const gh = fromEnv();
@@ -117,11 +129,12 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
   // metrics may keep a pull request from its status. A push replaces everything
   // this job pushed before, so a run for one pull request doesn't push: it
   // would drop every other one's series.
-  const fill = (reg) => {
+  const fill = (reg: Registry) => {
     for (const p of posted) reg.set('swarm_reviewed_pulls', { number: String(p.number), state: p.state }, 1);
     reg.set('swarm_job_last_success_timestamp_seconds', {}, Date.now() / 1000);
     reg.set('swarm_job_duration_seconds', {}, (Date.now() - startedAt) / 1000);
-    if (gh.rateLimitRemaining() !== null) reg.set('swarm_github_rate_limit_remaining', {}, gh.rateLimitRemaining());
+    const left = gh.rateLimitRemaining();
+    if (left !== null) reg.set('swarm_github_rate_limit_remaining', {}, left);
   };
   // Nor does a run with a failure: the last success it pushed before stays, and ages.
   if (!number && !failed.length && await pushRun({ fill, job: 'swarm_reviewed', repository: gh.repo })) console.log('Pushed metrics.');

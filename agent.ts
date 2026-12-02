@@ -74,7 +74,6 @@ import { config } from './lib/config.ts';
 import { ROLES, isValidProvider, roleOf } from './lib/rules.ts';
 import { checkRoles, tickTimes } from './lib/engine.ts';
 import { timeCommand } from './lib/timing.ts';
-import type { Untyped } from './lib/untyped.ts';
 import { isEntry } from './lib/entry.ts';
 
 /**
@@ -82,7 +81,7 @@ import { isEntry } from './lib/entry.ts';
  * ran (the .mjs shim while there is one), from where it ran it. A copy run from
  * origin/main is handed the original's path in SWARM_ENTRY.
  */
-export const entryOf = (self: URL, { cwd = process.cwd(), env = process.env }: Untyped = {}) =>
+export const entryOf = (self: URL, { cwd = process.cwd(), env = process.env }: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) =>
   env.SWARM_ENTRY || relative(cwd, fileURLToPath(self));
 
 /** The command line: what the .mjs shim and a direct run call. `self` is the file the caller ran. */
@@ -91,7 +90,7 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
   try {
     checkRoles(); // a role that runs a function there isn't stops every command
   } catch (e) {
-    console.error(e.message);
+    console.error((e as Error).message);
     process.exit(2);
   }
   if (cmd === 'roles') {
@@ -106,7 +105,7 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
     process.exit(2);
   }
   // Before anything that reaches the network: the fetch below can hang too.
-  timeCommand(process.env.TICK_EVENTS_FILE, cmd);
+  timeCommand(process.env.TICK_EVENTS_FILE, cmd ?? ''); // with no command, the line says so, as the runner reads it
   const can = new Set((process.env.AGENT_CAN ?? '').split(',').map((s) => s.trim()).filter(Boolean));
   const role = roleOf(process.env.AGENT_ROLE);
   if (!role) {
@@ -127,7 +126,7 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
     try {
       current = toolsFromMain();
     } catch (e) {
-      console.error(`tools: ${e.message.split('\n')[0]}`); // not a git checkout, or no network: carry on with these
+      console.error(`tools: ${(e as Error).message.split('\n')[0]}`); // not a git checkout, or no network: carry on with these
     }
     if (current) {
       console.error("tools: this clone of the swarm's tools differs from origin/main's; running origin/main's. To run local edits to the tools, set AGENT_NO_SYNC=1.");
@@ -143,7 +142,7 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
     try {
       checkout = syncHere();
     } catch (e) {
-      console.error(`preflight: ${e.message.split('\n')[0]}`); // not a git checkout, or no network: carry on
+      console.error(`preflight: ${(e as Error).message.split('\n')[0]}`); // not a git checkout, or no network: carry on
     }
     if (checkout?.state === 'updated') {
       // The rules and this tool just changed under us: run the new copy.
@@ -154,7 +153,8 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
   }
   let result;
   try {
-    result = await run(cmd, args, { clients, me, can, role, ceiling, minutes: Number(process.env.AGENT_TICK_MINUTES) || times.minutes, entry, checkout, swarm: toolsCommit() });
+    // Only `verified` runs without a name, and it reads none.
+    result = await run(cmd ?? '', args, { clients, me: me ?? '', can, role, ceiling, minutes: Number(process.env.AGENT_TICK_MINUTES) || times.minutes, entry, checkout, swarm: toolsCommit() });
   } catch (e) {
     if (!(e instanceof UsageError)) throw e;
     console.error(e.message);

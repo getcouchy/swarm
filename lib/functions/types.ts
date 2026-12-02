@@ -4,7 +4,7 @@
 // reach another's offer. The read-only methods get a ReadView.
 
 import type { Scope } from '../settings.ts';
-import type { PullRequest, Review } from '../hosts/types.ts';
+import type { Pull, ReviewLike } from '../rules.ts';
 import type { Issue, ReadView, View } from '../client.ts';
 import type { Ref, RepoName } from '../refs.ts';
 import type { Stage } from '../trackers/types.ts';
@@ -77,7 +77,8 @@ export interface SwarmFunction<TOffer extends Offer = Offer> {
   /** Everything it could act on in one repository: those it can take first, best first, then those it can't and why. */
   candidates(view: ReadView, ctx: Ctx): Promise<Candidate<TOffer>[]>;
   idle?(ctx: Ctx): string;
-  gate?(pr: PullRequest, reviews: Review[]): Gate | null;
+  /** Its part of the `reviewed` status, or null where it has none. It reads only what the rules read (rules.ts). */
+  gate?(pr: Pull, reviews: ReviewLike[]): Gate | null;
   /** `agent.mjs done <ref>`: what the tools write when its job is done (args.ts). */
   complete?: Completion;
   commands?: Record<string, FunctionCommand>;

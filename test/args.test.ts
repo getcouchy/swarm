@@ -9,7 +9,7 @@ import { MORE } from '../lib/commands.ts';
 import { verdictInputs } from '../lib/functions/verdicts.ts';
 import { DONE as UI_REVIEW } from '../lib/functions/ui-review.ts';
 import { FunctionUsage } from '../lib/functions/usage.ts';
-import type { Untyped } from '../lib/untyped.ts';
+import type { Untyped } from './untyped.ts';
 
 const DECLARED: [string, Inputs<Record<string, Flag>>][] = [
   ['more', MORE], ['submit', SUBMIT], ['review done', verdictInputs('review')], ['ui-review done', UI_REVIEW],

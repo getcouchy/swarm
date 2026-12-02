@@ -9,6 +9,7 @@
 import { config } from './config.ts';
 import { MERGE_METHOD, isReviewOnly, isSwarmPull, mergeHeld, mergeReady } from './rules.ts';
 import type { Pull, PullFacts } from './rules.ts';
+import type { MergeMethod } from './hosts/types.ts';
 
 /**
  * Whether the sweep and reviewed.mjs keep auto-merge right: the settings'
@@ -39,9 +40,9 @@ export function autoMergeWanted(pr: Pull, ctx?: PullFacts): { want: 'on' | 'off'
 /** What keepAutoMerge did: `did` when it changed, `failed` and `error` when the host refused. */
 export interface AutoMergeChange { did?: 'on' | 'off'; failed?: 'on' | 'off'; why: string; error?: string }
 
-export async function keepAutoMerge(
-  gh: { enableAutoMerge(pr: Pull, method: string): Promise<unknown>; disableAutoMerge(pr: Pull): Promise<unknown> },
-  pr: Pull,
+export async function keepAutoMerge<P extends Pull>(
+  gh: { enableAutoMerge(pr: P, method: MergeMethod): Promise<unknown>; disableAutoMerge(pr: P): Promise<unknown> },
+  pr: P,
   ctx?: PullFacts,
 ): Promise<AutoMergeChange | null> {
   const change = autoMergeWanted(pr, ctx);

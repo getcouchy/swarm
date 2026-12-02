@@ -11,10 +11,10 @@ import {
   appJwt, botEmail, credentialAnswer, envExports, exportBlock, identityFromEnv, installationToken, loadIdentity,
   manifest, saveIdentity, tokenCache,
 } from '../bots.ts';
-import type { Untyped } from '../lib/untyped.ts';
+import type { Untyped } from './untyped.ts';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-const pem = privateKey.export({ type: 'pkcs1', format: 'pem' });
+const pem = privateKey.export({ type: 'pkcs1', format: 'pem' }) as string; // a PEM export is text
 const NOW = Date.parse('2026-11-10T12:00:00Z');
 const id = { agent: 'codex', appId: 42, slug: 'couchy-codex', userId: 9001, pem };
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'bots-'));
@@ -41,7 +41,7 @@ test('the app JWT is RS256, signed by the key, issued by the app, ten minutes lo
 
 test('an installation token is minted once and reused while it has time left', async () => {
   const calls = [];
-  const fetchImpl = async (url, init) => {
+  const fetchImpl: Untyped = async (url, init) => {
     calls.push(`${init.method} ${url}`);
     assert.match(init.headers.Authorization, /^Bearer ey/);
     const body = url.endsWith('/orgs/getcouchy/installation') ? { id: 7 } : { token: 'ghs_x', expires_at: new Date(NOW + 3_600_000).toISOString() };
@@ -58,7 +58,7 @@ test('an installation token is minted once and reused while it has time left', a
 });
 
 test('an app not installed yet says where to install it', async () => {
-  const fetchImpl = async () => ({ ok: false, status: 404, text: async () => 'Not Found' });
+  const fetchImpl: Untyped = async () => ({ ok: false, status: 404, text: async () => 'Not Found' });
   await assert.rejects(installationToken(id, { org: 'getcouchy', fetchImpl, now: NOW }), /installations\/new/);
 });
 

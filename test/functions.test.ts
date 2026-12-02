@@ -3,9 +3,9 @@
 // does with a role's functions, whatever they are.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FUNCTIONS as REGISTRY, assertFunction, functionCommands as commandsOf } from '../lib/functions/index.ts';
+import { FUNCTIONS as REGISTRY, functionCommands as commandsOf } from '../lib/functions/index.ts';
 import { ITEM_COMMANDS } from '../lib/breakdown.ts';
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -13,9 +13,11 @@ import { fileURLToPath } from 'node:url';
 import { checkRoles, functionsInUse, nextAcross as nextAcrossOf, nextIn as nextInOf, roleFunctions, tickTimes } from '../lib/engine.ts';
 import { config, loadConfig } from '../lib/config.ts';
 import { snapshot } from '../lib/snapshot.ts';
-import { USAGE, run } from '../lib/commands.ts';
+import { USAGE, run as runOf } from '../lib/commands.ts';
 import { STAGES } from '../lib/workitems.ts';
-import type { Untyped } from '../lib/untyped.ts';
+import type { Untyped } from './untyped.ts';
+// The tests hand run() fakes and partial contexts, and read whatever it prints, so it is loose here.
+const run = runOf as (...args: Untyped[]) => Promise<Untyped>;
 // The tests hand the engine fakes and read whichever job comes back, so its entry points are loose here.
 const nextIn = nextInOf as (...args: Untyped[]) => Promise<Untyped>;
 const nextAcross = nextAcrossOf as (...args: Untyped[]) => Promise<Untyped>;
@@ -85,7 +87,9 @@ const ctx = (over = {}) => ({ me: 'codex', can: new Set(), wrote: new Set(), ski
 
 test('every function keeps the contract: it reads, offers what it found, and writes nothing', async () => {
   for (const fn of Object.values(FUNCTIONS)) {
-    assertFunction(fn);
+    // What the SwarmFunction type can't say: how a name is spelt, and that a command's usage starts with its name.
+    for (const name of [fn.name, ...fn.jobs, ...Object.keys(fn.commands ?? {})]) assert.match(name, /^[a-z][a-z0-9-]*$/, `${fn.name}: ${name} is lower-case letters, digits and hyphens`);
+    for (const [name, c] of Object.entries<Untyped>(fn.commands ?? {})) assert.ok(c.usage.startsWith(`${name} `), `${fn.name}: the usage of ${name} starts with "${name} "`);
     assert.ok(existsSync(join(root, 'templates', 'functions', `${fn.name}.md`)), `${fn.name}: its section of the protocol, templates/functions/${fn.name}.md`);
     if (fn.holds) assert.ok(fn.holds.every((s) => STAGES.includes(s)), fn.name);
     const view = snapshot(board());
@@ -110,19 +114,28 @@ test('every function keeps the contract: it reads, offers what it found, and wri
   }
 });
 
-test('the contract refuses a function that would break the engine', () => {
+// `satisfies` checks a candidate's offer() against its job type only for the fields that type lists: an
+// offer whose return type is inferred compiles with a misspelt field (`reviewOnyl: true`). So each offer
+// says the job it returns, or calls a function of the same file that does (docs/specs/2026-11-30-typescript.md,
+// "Functions"). A test, not a lint rule: npm test needs nothing installed.
+test('every offer names the job type it returns, so a misspelt field fails to compile', () => {
+  const dir = fileURLToPath(new URL('../lib/functions/', import.meta.url));
+  let offers = 0;
+  for (const file of readdirSync(dir).filter((f) => f.endsWith('.ts'))) {
+    const src = readFileSync(join(dir, file), 'utf8');
+    for (const m of src.matchAll(/\boffer: (?:async )?\(\)(: Promise<\w+>)? => (\w+)?/g)) {
+      offers += 1;
+      if (m[1]) continue;
+      const callee = m[2];
+      const typed = callee && new RegExp(String.raw`(?:function ${callee}|const ${callee} = async )\([^)]*\): Promise<\w+>`).test(src);
+      assert.ok(typed, `${file}: "${m[0]}…" returns a job of no named type: write offer: async (): Promise<TheOffer> => …`);
+    }
+  }
+  assert.ok(offers >= 8, `found only ${offers} offers: the pattern no longer matches how they are written`);
+});
+
+test("two functions can't both have a command", () => {
   const good = { name: 'ping', summary: 'pings', jobs: ['ping'], on: 'pull', locks: false, passable: true, candidates: async () => [] };
-  assert.equal(assertFunction(good), good);
-  assert.throws(() => assertFunction({ ...good, name: 'Ping' }), /a name of lower-case/);
-  assert.throws(() => assertFunction({ ...good, summary: '' }), /summary: what it does/);
-  assert.throws(() => assertFunction({ ...good, on: 'issue' }), /on: 'pull' or 'item'/);
-  assert.throws(() => assertFunction({ ...good, locks: 'yes' }), /locks: true or false/);
-  assert.throws(() => assertFunction({ ...good, holds: ['todo'] }), /holds: stages/);
-  assert.throws(() => assertFunction({ ...good, candidates: undefined }), /candidates\(\)/);
-  // The old contract: offer() on the function. Each candidate carries its own now.
-  assert.throws(() => assertFunction({ ...good, offer: async () => ({}) }), /offer\(\) belongs on each candidate/);
-  assert.throws(() => assertFunction({ ...good, complete: async () => ({}) }), /complete: a Completion/);
-  assert.throws(() => assertFunction({ ...good, commands: { ping: { usage: 'pong <key>', run: async () => ({}) } } }), /commands\.ping: \{ usage: "ping …", run\(\) \}/);
   assert.throws(() => functionCommands([{ ...good, commands: { x: {} } }, { ...good, name: 'pong', commands: { x: {} } }]), /agent\.mjs x: both ping and pong have it/);
 });
 
@@ -165,11 +178,11 @@ test('a role runs its functions in order, and a builder only what is in focus', 
 });
 
 test('a new function and role need nothing of the engine', async () => {
-  const ping = assertFunction({
+  const ping = {
     name: 'ping', summary: 'pings', jobs: ['ping'], on: 'pull', locks: true, passable: true,
     candidates: async (view) => (await view.openPulls()).map((p) => ({ ref: p.number, why: p.draft ? 'a draft' : null, focus: null, lock: p.number, offer: async () => ({ job: 'ping', pull: p.number }) })),
     idle: () => 'nothing to ping',
-  });
+  };
   FUNCTIONS.ping = ping;
   config.roles.pinger = { functions: ['ping'], scope: 'all', heartbeat: true, aliases: [] };
   try {

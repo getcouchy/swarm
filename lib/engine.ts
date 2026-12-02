@@ -12,7 +12,7 @@ import { FUNCTIONS } from './functions/index.ts';
 import { claim } from './locks.ts';
 import { roleOf } from './rules.ts';
 import { snapshot } from './snapshot.ts';
-import type { Candidate, Ctx, SwarmFunction, Takeable } from './functions/types.ts';
+import type { Candidate, Ctx, FunctionName, SwarmFunction, Takeable } from './functions/types.ts';
 import type { Job } from './functions/jobs.ts';
 import type { Client, Issue } from './client.ts';
 import type { Ref, RepoName } from './refs.ts';
@@ -152,10 +152,10 @@ export async function nextIn(client: Client, { role = 'general', doClaim = true,
 export async function readyCounts(
   given: Client[],
   { role = 'general', wrote = new Map(), except = null, ...opts }: Omit<Asking, 'wrote'> & { role?: string; wrote?: Map<RepoName, ReadonlySet<number>>; except?: { repo: RepoName; refs: Ref[] } | null },
-): Promise<Record<string, number>> {
+): Promise<Partial<Record<FunctionName, number>>> {
   const { functions, scope } = roleFunctions(role);
   const views = given.map((c) => snapshot(c));
-  const ready: Record<string, number> = {};
+  const ready: Partial<Record<FunctionName, number>> = {};
   for (const fn of functions) {
     let count = 0;
     for (const view of views) {

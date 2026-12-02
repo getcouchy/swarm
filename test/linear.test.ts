@@ -5,9 +5,13 @@ import { DEFAULT_TEAMS, appToken, linearClient, linearFromEnv, linearPlace, prot
 import { LabelGroupTaken, PROVIDER_METHODS, assertProvider, currentKey, isKey, parsePairs, tracker } from '../lib/workitems.ts';
 import { bodyBlockers, closingIssues, linkedPulls, linkedTo, needsQA, partOfIssues, whyNotClaimable } from '../lib/rules.ts';
 import { claim, focusOf, next as nextOf, queueOf } from '../lib/tick.ts';
-import { findDesk, moveHandedOff, followPulls, readLinked, writeDesk } from '../sweep.ts';
-import { run } from '../lib/commands.ts';
-import type { Untyped } from '../lib/untyped.ts';
+import { findDesk, moveHandedOff, followPulls as followPullsOf, readLinked, writeDesk } from '../sweep.ts';
+import { run as runOf } from '../lib/commands.ts';
+import type { Untyped } from './untyped.ts';
+// The tests hand the sweep fakes and partial results, so these are loose here.
+const followPulls = followPullsOf as (...args: Untyped[]) => Untyped;
+// The tests hand run() fakes and partial contexts, and read whatever it prints, so it is loose here.
+const run = runOf as (...args: Untyped[]) => Promise<Untyped>;
 // The tests hand the engine fakes and read whichever job comes back, so its entry points are loose here.
 const next = nextOf as (...args: Untyped[]) => Promise<Untyped>;
 

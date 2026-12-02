@@ -7,6 +7,7 @@
 // text, a submit's summary). Each input may say what to tell the agent when it is missing or
 // wrong (`message`); the commands' own words are kept that way.
 
+import type { FunctionName } from './functions/types.ts';
 import type { Client } from './client.ts';
 import type { Ref } from './refs.ts';
 import { FunctionUsage } from './functions/usage.ts';
@@ -130,5 +131,5 @@ export function completion<const F extends Flags>(
 export interface FunctionCommand {
   usage: string;                              // starts with its name
   run(args: string[], ctx: CommandCtx): Promise<CommandOutput>;
-  handsTo?: string;
+  handsTo?: FunctionName;                     // the function it hands the work on to
 }

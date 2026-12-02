@@ -152,7 +152,7 @@ export default {
     // The group takes one label, so the earlier verdict comes off first.
     for (const name of uiVerdictLabels(item).filter((n) => n !== uiVerdictLabel(verdict))) await client.removeLabel(ref, name);
     await client.addLabel(ref, uiVerdictLabel(verdict));
-    const stage = verdict === 'fail' ? await client.setStage!(ref, 'unstarted') : item.stage;
+    const stage = verdict === 'fail' ? await client.setStage(ref, 'unstarted') : item.stage;
     await release(client, ref, me);
     return { issue: ref, verdict, at, stage, released: [ref] };
   }),
