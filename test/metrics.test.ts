@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { METRICS, push, pushRun, registry } from '../lib/metrics.ts';
+import type { Untyped } from '../lib/untyped.ts';
 
 test('docs/metrics.md lists exactly the defined metrics', () => {
   const doc = readFileSync(new URL('../docs/metrics.md', import.meta.url), 'utf8');
@@ -36,7 +37,7 @@ test('dashboard: the agent filter lists every agent a series names; datasources 
 test('pushRun: a registry that can not be filled costs a logged line, not the run', async () => {
   const lines = [];
   const calls = [];
-  const opts = { job: 'j', repository: 'a/b', url: 'http://pg', dryRun: false, log: (l) => lines.push(l), fetchImpl: async (u) => { calls.push(u); return { ok: true, status: 200 }; } };
+  const opts: Untyped = { job: 'j', repository: 'a/b', url: 'http://pg', dryRun: false, log: (l) => lines.push(l), fetchImpl: async (u) => { calls.push(u); return { ok: true, status: 200 }; } };
   assert.equal(await pushRun({ ...opts, fill: (reg) => reg.set('swarm_nope', {}, 1) }), false);
   assert.deepEqual([lines.length, calls.length], [1, 0]);
   assert.equal(await pushRun({ ...opts, fill: (reg) => reg.set('swarm_job_duration_seconds', {}, 2) }), true);
@@ -66,7 +67,7 @@ test('set: refuses an undefined metric or label; a repeat replaces', () => {
 
 test('push: PUT to the repository group; off without a url or on a dry run', async () => {
   const calls = [];
-  const fetchImpl = async (url, init) => { calls.push([url, init.method]); return { ok: true, status: 200 }; };
+  const fetchImpl: Untyped = async (url, init) => { calls.push([url, init.method]); return { ok: true, status: 200 }; };
   const r = registry();
   assert.equal(await push(r, { job: 'swarm_sweep', repository: 'acme/app', url: 'http://pg:9091', dryRun: false, fetchImpl }), true);
   assert.deepEqual(calls, [['http://pg:9091/metrics/job/swarm_sweep/repository@base64/YWNtZS9hcHA', 'PUT']]);
@@ -77,7 +78,7 @@ test('push: PUT to the repository group; off without a url or on a dry run', asy
 
 test('push: a refusal, a throw and a hang are logged, not thrown', async () => {
   const lines = [];
-  const opts = { job: 'j', repository: 'a/b', url: 'http://pg', dryRun: false, log: (l) => lines.push(l), timeoutMs: 20 };
+  const opts: Untyped = { job: 'j', repository: 'a/b', url: 'http://pg', dryRun: false, log: (l) => lines.push(l), timeoutMs: 20 };
   assert.equal(await push(registry(), { ...opts, fetchImpl: async () => ({ ok: false, status: 400, text: async () => 'bad' }) }), false);
   assert.equal(await push(registry(), { ...opts, fetchImpl: async () => { throw new Error('ECONNREFUSED'); } }), false);
   assert.equal(await push(registry(), { ...opts, fetchImpl: (u, { signal }) => new Promise((_, rej) => signal.addEventListener('abort', () => rej(new Error('aborted')))) }), false);

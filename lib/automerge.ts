@@ -8,6 +8,7 @@
 
 import { config } from './config.ts';
 import { MERGE_METHOD, isReviewOnly, isSwarmPull, mergeHeld, mergeReady } from './rules.ts';
+import type { Pull, PullFacts } from './rules.ts';
 
 /**
  * Whether the sweep and reviewed.mjs keep auto-merge right: the settings'
@@ -20,7 +21,7 @@ export const toolsKeepAutoMerge = (keptBy = config.merge.keptBy) => keptBy === '
  * for one held but set to merge, 'on' for one that should be and isn't, else
  * null. ctx: { reviews, checks, gated }. A person's PR is never touched.
  */
-export function autoMergeWanted(pr, ctx) {
+export function autoMergeWanted(pr: Pull, ctx?: PullFacts): { want: 'on' | 'off'; why: string } | null {
   if (!isSwarmPull(pr)) return null;
   const held = !isReviewOnly(pr) && mergeHeld(pr, ctx);
   if (held) return { want: 'off', why: held };
@@ -35,14 +36,21 @@ export function autoMergeWanted(pr, ctx) {
  * (an App without permission to merge is refused): never thrown, since one
  * PR must not cost the rest.
  */
-export async function keepAutoMerge(gh, pr, ctx) {
+/** What keepAutoMerge did: `did` when it changed, `failed` and `error` when the host refused. */
+export interface AutoMergeChange { did?: 'on' | 'off'; failed?: 'on' | 'off'; why: string; error?: string }
+
+export async function keepAutoMerge(
+  gh: { enableAutoMerge(pr: Pull, method: string): Promise<unknown>; disableAutoMerge(pr: Pull): Promise<unknown> },
+  pr: Pull,
+  ctx?: PullFacts,
+): Promise<AutoMergeChange | null> {
   const change = autoMergeWanted(pr, ctx);
   if (!change) return null;
   try {
     if (change.want === 'on') await gh.enableAutoMerge(pr, MERGE_METHOD);
     else await gh.disableAutoMerge(pr);
   } catch (e) {
-    return { failed: change.want, why: change.why, error: e.message.split('\n')[0] };
+    return { failed: change.want, why: change.why, error: (e as Error).message.split('\n')[0]! };
   }
   pr.auto_merge = change.want === 'on' ? { merge_method: MERGE_METHOD } : null;
   return { did: change.want, why: change.why };

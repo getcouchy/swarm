@@ -561,7 +561,7 @@ export async function writeDesk(gh, { desk, stateComment = null, overdue, fixed,
   };
   const seen = read(STATE, '[]');
   // When each item was last overdue, kept a day: one that drops off for a run or two isn't announced again.
-  const recent = Object.fromEntries(Object.entries(read(RECENT, '{}')).filter(([, at]) => hoursSince(at, now) < REMEMBER_HOURS));
+  const recent = Object.fromEntries(Object.entries<string>(read(RECENT, '{}')).filter(([, at]) => hoursSince(at, now) < REMEMBER_HOURS));
   const fresh = overdue.filter((o) => ANNOUNCED.has(o.key.split(':')[0]) && !seen.includes(o.key) && !(o.key in recent));
   for (const o of overdue) recent[o.key] = new Date(now).toISOString();
   const body = deskBody(overdue, now, counters, { comments, linked, recent, waiting, verified });

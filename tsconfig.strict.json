@@ -5,6 +5,8 @@
   "compilerOptions": { "strict": true, "noUncheckedIndexedAccess": true },
   "include": [
     "lib/refs.ts", "lib/settings.ts", "lib/client.ts", "lib/args.ts",
-    "lib/trackers/types.ts", "lib/hosts/types.ts", "lib/functions/types.ts", "lib/functions/jobs.ts"
+    "lib/trackers/types.ts", "lib/hosts/types.ts", "lib/functions/types.ts", "lib/functions/jobs.ts",
+    "lib/config.ts", "lib/rules.ts", "lib/titles.ts", "lib/metrics.ts", "lib/snapshot.ts", "lib/timing.ts",
+    "lib/design.ts", "lib/automerge.ts", "lib/preflight.ts"
   ]
 }
