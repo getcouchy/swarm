@@ -128,7 +128,9 @@ export function roleParts(cfg: SwarmConfig, root = toolsRoot, protocol = '') {
     return readFileSync(file, 'utf8').trim();
   };
   // A role the settings don't have lists no steps: its section goes with an {{#if role.<name>}} around it.
-  const role = (name: string): Pick<RoleConfig, 'functions' | 'aliases'> & { scope?: RoleConfig['scope'] } => cfg.roles[name] ?? { functions: [], aliases: [] };
+  // Only a name the settings hold themselves is a role, never one every object inherits (`constructor`).
+  const role = (name: string): Pick<RoleConfig, 'functions' | 'aliases'> & { scope?: RoleConfig['scope'] } =>
+    (Object.hasOwn(cfg.roles, name) ? cfg.roles[name] : undefined) ?? { functions: [], aliases: [] };
   const step = (name: string) => {
     if (name === 'end') return general.length + 1;
     const at = general.indexOf(name);
