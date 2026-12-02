@@ -146,3 +146,40 @@ test('origin/main\'s copy brings the old clone it was handed off from forward, a
     dirty.done();
   }
 });
+
+test('a clone the copy has to leave alone is asked once: no second fetch and no second line while it stands the same', () => {
+  const stale = staleClone();
+  // The copy's own directory, where it notes how the clone stood.
+  const marks = mkdtempSync(join(tmpdir(), 'mend-marks-'));
+  const ran: string[] = [];
+  const git = (...args: string[]) => {
+    ran.push(args[0]!);
+    return execFileSync('git', args, { cwd: stale.clone, encoding: 'utf8', stdio: 'pipe' }).trim();
+  };
+  const mend = () => {
+    ran.length = 0;
+    return mendClone(join(stale.clone, 'agent.mjs'), git, { marks });
+  };
+  try {
+    writeFileSync(join(stale.clone, 'agent.mjs'), 'edited\n');
+    assert.match(mend() ?? '', /left .*swarm as it is \(uncommitted changes\)/);
+    assert.ok(ran.includes('fetch'), 'the first command asks origin');
+    assert.equal(mend(), null, 'the next command of the tick says nothing');
+    assert.ok(!ran.includes('fetch'), 'and fetches nothing');
+    // The edit goes: the clone stands another way, so the copy asks again, and now it can move it.
+    git('checkout', '--', 'agent.mjs');
+    assert.match(mend() ?? '', /brought .*swarm forward to origin\/main/);
+    assert.equal(stale.head(), 'new');
+    // With nowhere to keep a note, every command asks, as before.
+    const again = staleClone();
+    try {
+      writeFileSync(join(again.clone, 'agent.mjs'), 'edited\n');
+      for (let i = 0; i < 2; i += 1) assert.match(mendClone(join(again.clone, 'agent.mjs')) ?? '', /left .*swarm as it is/);
+    } finally {
+      again.done();
+    }
+  } finally {
+    stale.done();
+    rmSync(marks, { recursive: true, force: true });
+  }
+});

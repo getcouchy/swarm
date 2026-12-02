@@ -5,7 +5,8 @@
 // with the pull request or held issue it most likely belongs to, and left alone.
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -136,8 +137,9 @@ export function toolsCommit(dir: string = toolsDir): string | null {
 
 /**
  * A copy of origin/main's tools in a temporary directory, when this
- * copy is stale; null when it is current. The clone itself is not touched.
- * Returns the path of the copy's agent.ts.
+ * copy is stale; null when it is current. Making the copy leaves the clone as
+ * it is; the copy, once run, brings the clone forward where that is safe
+ * (mendClone()). Returns the path of the copy's agent.ts.
  */
 export function toolsFromMain(cwd: string = toolsDir, { main = 'main', remote = 'origin' }: { main?: string; remote?: string } = {}): string | null {
   if (!toolsStale(run(cwd), { main, remote })) return null;
@@ -172,14 +174,37 @@ export function toolsFromMain(cwd: string = toolsDir, { main = 'main', remote = 
  * by the copy's agent.ts; this ends that once, from the new side
  * (docs/specs/2026-11-30-typescript.md, "Taking the shims out"). It moves the
  * clone only as sync() moves a checkout: a clean main or detached head, and only
- * forward. Returns the line to print on stderr.
+ * forward.
+ *
+ * A clone it leaves alone (dirty, on a branch, or ahead) is asked once, not by
+ * every command: `marks` is a directory, the copy's own, where it notes how the
+ * clone stood. While the clone stands the same way there is no second fetch and
+ * no second line. A new commit on origin/main is a new copy, so that asks again.
+ *
+ * Returns the line to print on stderr, or null when it has already said it.
  */
-export function mendClone(file: string, git: Git = run(dirname(file))): string {
+export function mendClone(file: string, git: Git = run(dirname(file)), { marks }: { marks?: string } = {}): string | null {
   const clone = dirname(file);
+  let mark: string | null = null;
+  if (marks) {
+    try {
+      // What sync() decides by, read without a fetch: the branch, the commit and the uncommitted changes.
+      const stood = [clone, git('rev-parse', '--abbrev-ref', 'HEAD'), git('rev-parse', 'HEAD'), git('status', '--porcelain', '--untracked-files=no')].join('\n');
+      mark = join(marks, `.left-${createHash('sha256').update(stood).digest('hex').slice(0, 16)}`);
+      if (existsSync(mark)) return null;
+    } catch {
+      mark = null; // not a checkout git can read: sync() says why below
+    }
+  }
   try {
     const moved = sync(git, { main: 'main' });
     if (moved.state === 'updated') return `tools: brought ${clone} forward to origin/main (${moved.from} -> ${moved.to}); its next command runs its own tools.`;
     if (moved.state === 'current') return `tools: ${clone} is at origin/main; its next command runs its own tools.`;
+    if (mark) {
+      try {
+        writeFileSync(mark, '');
+      } catch { /* it asks again next time */ }
+    }
     return `tools: left ${clone} as it is (${moved.why}); each command goes on running origin/main's copy. To stop that: git -C ${clone} pull`;
   } catch (e) {
     return `tools: couldn't bring ${clone} forward (${(e as Error).message.split('\n')[0]}); each command goes on running origin/main's copy.`;

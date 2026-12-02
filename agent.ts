@@ -64,13 +64,13 @@
 // GitHub requests left (commands.ts).
 
 import { spawnSync } from 'node:child_process';
-import { basename, relative, resolve } from 'node:path';
+import { basename, dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { run, UsageError, writeEvent } from './lib/commands.ts';
 import { reposFromEnv } from './lib/hosts/index.ts';
 import { providerFromEnv } from './lib/trackers/index.ts';
 import { joinClient } from './lib/client.ts';
-import { mendClone, syncHere, toolsCommit, toolsFromMain } from './lib/preflight.ts';
+import { mendClone, syncHere, toolsCommit, toolsDir, toolsFromMain } from './lib/preflight.ts';
 import { config } from './lib/config.ts';
 import { isValidProvider } from './lib/rules.ts';
 import { rolesFrom } from './lib/roles/index.ts';
@@ -129,7 +129,11 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
   // The shim a command came through, for its event line, until the shims go: what shows they've no callers left.
   const via = viaOf(entry);
   // A copy run from origin/main for an old clone: it brings that clone forward, so the handing off stops.
-  if (process.env.AGENT_TOOLS_FROM_MAIN && process.env.SWARM_ENTRY) console.error(mendClone(resolve(process.env.SWARM_ENTRY)));
+  // A clone it has to leave alone hears so once, by a note the copy keeps in its own directory.
+  if (process.env.AGENT_TOOLS_FROM_MAIN && process.env.SWARM_ENTRY) {
+    const mended = mendClone(resolve(process.env.SWARM_ENTRY), undefined, { marks: dirname(toolsDir) });
+    if (mended) console.error(mended);
+  }
   // Every command runs origin/main's tools, whatever branch this checkout is on:
   // a PR branch carries the tools from when it was cut, and those may read the
   // labels by rules that have since changed. AGENT_NO_SYNC=1 turns this off.
