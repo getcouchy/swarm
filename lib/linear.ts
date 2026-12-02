@@ -28,6 +28,8 @@ import { config } from './config.ts';
 import { AGENT_PREFIX, BLOCKED, DESIGN, DESK, FOCUS, TASK_BREAKDOWN, HANDS_OFF, HOLD, NEEDS_HUMAN, NEEDS_PREFIX, NS, QA, TECH_DESIGN } from './rules.ts';
 import { LabelGroupTaken, aliasesFor, closedStage, isKey, moved, parsePairs } from './workitems.ts';
 import type { Untyped } from './untyped.ts';
+import type { Key } from './refs.ts';
+import type { WorkItem } from './trackers/types.ts';
 
 export const API = 'https://api.linear.app/graphql';
 export const TOKEN_URL = 'https://api.linear.app/oauth/token';
@@ -36,7 +38,7 @@ export const DEFAULT_TEAMS = Object.entries(config.linear.teams).map(([repo, key
 const SCOPES = 'read,write';
 
 // Linear's priorities, by its numbers; 0 is none.
-const PRIORITY = ['none', 'urgent', 'high', 'medium', 'low'];
+const PRIORITY = ['none', 'urgent', 'high', 'medium', 'low'] as const;
 const STAGE_OF = { triage: 'backlog', backlog: 'backlog', unstarted: 'unstarted', started: 'started', completed: 'completed', canceled: 'cancelled', duplicate: 'cancelled' };
 const TYPE_OF = { backlog: 'backlog', unstarted: 'unstarted', started: 'started', completed: 'completed', cancelled: 'canceled' };
 
@@ -82,6 +84,32 @@ const groupTaken = (e) => e.errors?.find((x) => /not exclusive/i.test(x.message 
 const ITEM = `id identifier title description priority url createdAt updatedAt
   state { id name type } labels(first: 20) { nodes { id name retiredAt parent { name } } } parent { id } cycle { id isActive } project { id }`;
 const COMMENT = 'id body createdAt updatedAt';
+
+/** What `ITEM` asks Linear for, field for field: if the two disagree, the mistake is here. */
+interface IssueNode {
+  id: string;
+  identifier: Key;
+  title: string;
+  description: string | null;
+  priority: 0 | 1 | 2 | 3 | 4;
+  url: string;
+  createdAt: string;
+  updatedAt: string;
+  state: { id: string; name: string; type: 'triage' | 'backlog' | 'unstarted' | 'started' | 'completed' | 'canceled' } | null;
+  labels: { nodes: { id: string; name: string; retiredAt: string | null; parent: { name: string } | null }[] };
+  parent: { id: string } | null;
+  cycle: { id: string; isActive: boolean } | null;
+  project: { id: string } | null;
+}
+
+/** A GraphQL answer: the data, or what went wrong. */
+interface GraphQLResult<T> {
+  data?: T;
+  errors?: { message: string; extensions?: { code?: string; type?: string } }[];
+}
+
+/** A Linear work item: a WorkItem with the label ids removeLabel needs. Only this adapter knows them. */
+export interface LinearItem extends WorkItem { labelIds: string[] }
 
 /**
  * A client-credentials token for an OAuth app, cached in `file` (0600, in a
@@ -151,7 +179,7 @@ export function linearClient({
   const left = () => `${shared.complexity ?? 'an unknown part'} of its complexity budget and ${shared.requests ?? 'an unknown number of'} requests are left`;
   const spent = () => Object.assign(new Error(`Linear's budget is spent (${left()}): run this again in a few minutes. Nothing is wrong with what you asked.`), { status: 429, errors: [] });
 
-  async function gql(query, variables = {}, { write = false }: Untyped = {}) {
+  async function gql(query: string, variables: Record<string, unknown> = {}, { write = false }: Untyped = {}): Promise<Untyped> {
     if (dryRun && write) {
       log(`[dry run] Linear ${query.trim().split(/[({\s]/).filter(Boolean).slice(0, 2).join(' ')} ${JSON.stringify(variables)}`);
       return null;
@@ -182,7 +210,7 @@ export function linearClient({
         await auth.renew();
         continue;
       }
-      const body = res.status === 204 ? {} : await res.json().catch(() => ({}));
+      const body: GraphQLResult<Untyped> = res.status === 204 ? {} : await res.json().catch(() => ({}));
       const limited = res.status === 429 || body.errors?.some((e) => e.extensions?.code === 'RATELIMITED');
       if (limited) {
         await wait(Number(res.headers?.get?.('retry-after')) * 1000 || ASK_AGAIN, 'Linear refused a request');
@@ -257,7 +285,7 @@ export function linearClient({
   const closed = (stage, names) => closedStage(stage) && !(stage === 'qa' && names.includes(TECH_DESIGN));
 
   /** A Linear issue as the rules read a work item. */
-  const shape = (raw) => {
+  const shape = (raw: IssueNode): LinearItem => {
     const names = raw.labels.nodes.map(protocolName);
     const stage = stageOf(raw.state);
     const itemRepo = repoOf(names);
