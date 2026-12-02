@@ -3,7 +3,7 @@
 // Moved here from tick.ts, unchanged in what they decide. No function here
 // writes.
 
-import { isKey } from './workitems.ts';
+import { isKey } from './trackers/index.ts';
 import { snapshot } from './snapshot.ts';
 import {
   BASE_BRANCH, FOCUS, REVIEWED, blockGraph, canonical, closingIssues, downstream, handsOff, isReviewable, linkedPulls,

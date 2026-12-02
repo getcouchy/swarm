@@ -12,7 +12,7 @@ import { likelyWork } from '../preflight.ts';
 import { snapshot } from '../snapshot.ts';
 import { claim, release, releaseAll } from '../locks.ts';
 import { BASE_BRANCH, DESK, heartbeatId, heartbeatMarker, linkedPulls } from '../rules.ts';
-import { isKey } from '../workitems.ts';
+import { isKey } from '../trackers/index.ts';
 import { inputs } from '../args.ts';
 import { FUNCTIONS } from '../functions/index.ts';
 import { FunctionUsage } from '../functions/usage.ts';

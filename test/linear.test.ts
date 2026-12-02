@@ -1,8 +1,9 @@
 // node --test
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DEFAULT_TEAMS, appToken, linearClient, linearFromEnv, linearPlace, protocolName, sharedReads } from '../lib/linear.ts';
-import { LabelGroupTaken, PROVIDER_METHODS, assertProvider, currentKey, isKey, parsePairs, tracker } from '../lib/workitems.ts';
+import { DEFAULT_TEAMS, appToken, linearClient, linearFromEnv, linearPlace, protocolName, sharedReads } from '../lib/trackers/linear/client.ts';
+import { LabelGroupTaken, PROVIDER_METHODS, assertProvider, currentKey, isKey, parsePairs } from '../lib/trackers/index.ts';
+import { joinClient as tracker } from '../lib/client.ts';
 import { bodyBlockers, closingIssues, linkedPulls, linkedTo, needsQA, partOfIssues, whyNotClaimable } from '../lib/rules.ts';
 import { claim } from '../lib/locks.ts';
 import { focusOf } from '../lib/work.ts';
@@ -28,7 +29,7 @@ const QA_STATE = { id: 's-qa', name: 'Review', type: 'started', position: 3.5 };
 /**
  * An in-memory Linear behind fetch: one team, its states, the workspace's
  * labels, and issues with their comments, attachments, relations and label
- * history. It answers the queries linear.ts sends, matched by what they ask.
+ * history. It answers the queries the Linear adapter sends, matched by what they ask.
  */
 function fakeLinear({ issues = [], labels = [], states = STATES, relations = [], history = {}, limit = null }: Untyped = {}): Untyped {
   const calls = [];

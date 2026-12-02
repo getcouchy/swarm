@@ -41,15 +41,15 @@ export function autoMergeWanted(pr: Pull, ctx?: PullFacts): { want: 'on' | 'off'
 export interface AutoMergeChange { did?: 'on' | 'off'; failed?: 'on' | 'off'; why: string; error?: string }
 
 export async function keepAutoMerge<P extends Pull>(
-  gh: { enableAutoMerge(pr: P, method: MergeMethod): Promise<unknown>; disableAutoMerge(pr: P): Promise<unknown> },
+  gh: { enableAutoMerge(n: number, method: MergeMethod): Promise<unknown>; disableAutoMerge(n: number): Promise<unknown> },
   pr: P,
   ctx?: PullFacts,
 ): Promise<AutoMergeChange | null> {
   const change = autoMergeWanted(pr, ctx);
   if (!change) return null;
   try {
-    if (change.want === 'on') await gh.enableAutoMerge(pr, MERGE_METHOD);
-    else await gh.disableAutoMerge(pr);
+    if (change.want === 'on') await gh.enableAutoMerge(pr.number, MERGE_METHOD);
+    else await gh.disableAutoMerge(pr.number);
   } catch (e) {
     return { failed: change.want, why: change.why, error: (e as Error).message.split('\n')[0]! };
   }

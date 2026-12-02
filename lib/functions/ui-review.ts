@@ -22,7 +22,7 @@ import {
 } from '../rules.ts';
 import { PASSED, age, passedOver, shippedBy, url } from '../work.ts';
 import { waitingSince } from '../verified.ts';
-import { isKey } from '../workitems.ts';
+import { isKey } from '../trackers/index.ts';
 import { FunctionUsage } from './usage.ts';
 import { bodyText } from './verdicts.ts';
 import { completion, inputs } from '../args.ts';
@@ -54,7 +54,7 @@ export const DONE = inputs({
  * The work items in Review that wait for a ui-review: the one whose merge is
  * oldest first, by the sweep's records. One the sweep has no record of yet (it
  * merged since the last run) comes after those, the one longest in Review
- * first (workitems.ts, inQA).
+ * first (trackers/index.ts, inQA).
  */
 async function waiting(view: ReadView): Promise<WorkItem[]> {
   const items = ((await view.inQA?.()) ?? []).filter(waitsForUiReview);

@@ -1,26 +1,26 @@
 // Work items behind one interface. The work lives in a tracker (Linear today,
-// linear.ts); the pull requests on GitHub (github.ts). A provider speaks one
+// trackers/linear/); the pull requests on a code host (hosts/). A provider speaks one
 // tracker's API and hands back plain work items. Everything the protocol
 // decides on top of that (which items are open, in focus, blocked, what a
-// moved item used to be called) is here, once, for every provider. tracker()
-// joins a provider with GitHub behind the issue-shaped client the rules read.
+// moved item used to be called) is here, once, for every provider. joinClient()
+// (client.ts) joins a provider with the code host behind the client the rules read.
 //
 // A new tracker is a module exporting a function that returns an object with
 // every method of PROVIDER_METHODS, registered in PROVIDERS below; the shared
-// contract test (workitems.test.mjs, providerContract) holds it to this file.
+// contract test (test/linear.test.ts, providerContract) holds it to this file.
 
 import { readFileSync } from 'node:fs';
-import { config, configPath } from './config.ts';
-import { FOCUS, bodyBlockers, labelNames, oldName } from './rules.ts';
-import type { Client } from './client.ts';
-import type { Blocker } from './rules.ts';
-import type { Key } from './refs.ts';
-import type { CodeHost, HostIssue } from './hosts/types.ts';
-import type { Priority, Stage, WorkItem, WorkItemProvider } from './trackers/types.ts';
+import { config, configPath } from '../config.ts';
+import { FOCUS, bodyBlockers, labelNames, oldName } from '../rules.ts';
+import type { Client } from '../client.ts';
+import type { Blocker } from '../rules.ts';
+import type { Key } from '../refs.ts';
+import type { CodeHost, HostIssue } from '../hosts/types.ts';
+import type { Priority, Stage, WorkItem, WorkItemProvider } from './types.ts';
 
 type AnyRef = number | string;
-import { isKey } from './refs.ts';
-import { STAGES } from './trackers/types.ts';
+import { isKey } from '../refs.ts';
+import { STAGES } from './types.ts';
 
 // A work item, its comments and the provider's interface are types in trackers/types.ts.
 
@@ -53,7 +53,7 @@ export function parsePairs(text: string | null | undefined): Map<string, string>
   return map;
 }
 
-export { PRIORITIES } from './trackers/types.ts';
+export { PRIORITIES } from './types.ts';
 /** An issue already carries another label from a group that takes one: another agent's lock, or a second `area`. A
  * tracker without such groups never throws it. */
 export class LabelGroupTaken extends Error {
@@ -219,53 +219,6 @@ export function workItems(provider: WorkItemProvider, { map = moved() }: { map?:
 /** What the protocol decides over a tracker's items, for one repository (workItems()). */
 export type WorkItems = ReturnType<typeof workItems>;
 
-/** The join tracker() makes: a Client, and the host's own label and issue methods besides (the sweep's). */
-export type Tracker = ReturnType<typeof tracker>;
-
-export function tracker(gh: CodeHost, provider: WorkItemProvider, { map = moved() }: { map?: MovedMap } = {}) {
-  const items = workItems(provider, { map });
-  // A key is the tracker's; a number is the host's. Each method below asks the one its ref names.
-  return {
-    ...gh,
-    items,
-    openIssues: items.openIssues,
-    subIssues: items.subIssues,
-    blockers: items.blockers,
-    blocking: items.blocking,
-    inQA: items.inQA,
-    labelledItems: items.labelledItems,
-    createIssue: items.createIssue,
-    relate: items.relate,
-    attachments: items.attachments,
-    attach: items.attach,
-    download: items.download,
-    attachmentUrl: items.attachmentUrl,
-    setStage: items.setStage,
-    addLink: items.addLink,
-    links: items.links,
-    findIssue: items.find,
-    seen: items.seen,
-    // A key reaches a work item (or null); a number, the host's issue or PR.
-    issue: ((ref: AnyRef) => (isKey(ref) ? items.issue(ref) : gh.issue(ref as number))) as {
-      (ref: string): Promise<WorkItem | null>;
-      (ref: number): Promise<HostIssue>;
-      (ref: AnyRef): Promise<WorkItem | HostIssue | null>;
-    },
-    addLabel: (ref: AnyRef, name: string) => (isKey(ref) ? items.addLabel(ref, name) : gh.addLabel(ref as number, name)),
-    removeLabel: (ref: AnyRef, name: string) => (isKey(ref) ? items.removeLabel(ref, name) : gh.removeLabel(ref as number, name)),
-    comments: (ref: AnyRef) => (isKey(ref) ? items.comments(ref) : gh.comments(ref as number)),
-    comment: (ref: AnyRef, body: string) => (isKey(ref) ? items.comment(ref, body) : gh.comment(ref as number, body)),
-    editComment: (id: string | number, body: string) => (items.ownsComment(id as string) ? items.editComment(id as string, body) : gh.editComment(id as number, body)),
-    events: (ref: AnyRef) => (isKey(ref) ? items.events(ref) : gh.events(ref as number)),
-    editIssue: (ref: AnyRef, patch: { title?: string; body?: string }) => (isKey(ref) ? items.editIssue(ref, patch) : gh.editIssue(ref as number, patch)),
-    // GitHub's issues are not the swarm's; only its pull requests' labels are.
-    labelled: async (label: string) => (await gh.labelled(label)).filter((i) => i.pull_request),
-    workItemsRateLimitRemaining: items.rateLimitRemaining,
-    workItemsComplexityRemaining: items.complexityRemaining,
-  };
-}
-// The join is the client every function reads: this stops compiling when the two drift apart.
-tracker satisfies (...args: Parameters<typeof tracker>) => Client;
 
 /**
  * The trackers a provider can be, by the name WORK_ITEMS picks (else the
@@ -273,7 +226,7 @@ tracker satisfies (...args: Parameters<typeof tracker>) => Client;
  * what is missing.
  */
 export const PROVIDERS: Record<string, (repo: string, env: NodeJS.ProcessEnv) => Promise<WorkItemProvider>> = {
-  linear: async (repo, env) => (await import('./linear.ts')).linearFromEnv(repo, env),
+  linear: async (repo, env) => (await import('./linear/client.ts')).linearFromEnv(repo, env),
 };
 
 /** The work item provider for a repository, from the environment. */

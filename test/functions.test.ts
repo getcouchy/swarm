@@ -16,7 +16,7 @@ import { run as tick } from '../lib/roles/tick.ts';
 import { config, loadConfig } from '../lib/config.ts';
 import { snapshot } from '../lib/snapshot.ts';
 import { USAGE } from '../lib/commands.ts';
-import { STAGES } from '../lib/workitems.ts';
+import { STAGES } from '../lib/trackers/index.ts';
 import type { Untyped } from './untyped.ts';
 // The tests hand the functions fakes: a view with only the reads one makes, a ctx with only what it reads.
 const FUNCTIONS: Record<string, Untyped> = REGISTRY;

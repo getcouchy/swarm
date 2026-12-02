@@ -1,10 +1,10 @@
-// A small GitHub REST client for the agent tools. Reads GITHUB_TOKEN (or
-// GH_TOKEN) and GITHUB_REPOSITORY; DRY_RUN=true logs writes without making them.
+// The CodeHost for GitHub (hosts/types.ts): a small REST and GraphQL client for
+// the agent tools. fromEnv() reads GITHUB_TOKEN (or GH_TOKEN); DRY_RUN=true logs
+// writes without making them. hosts/index.ts picks it by the `host` setting.
 
-import { config } from './config.ts';
-import { BASE_BRANCH, MERGE_METHOD, bodyBlockers, oldName, verdictIn } from './rules.ts';
-import type { CodeHost } from './hosts/types.ts';
-import type { GitHubPull } from './hosts/github/types.ts';
+import { BASE_BRANCH, MERGE_METHOD, bodyBlockers, oldName, verdictIn } from '../../rules.ts';
+import type { CodeHost } from '../types.ts';
+import type { GitHubPull } from './types.ts';
 
 /**
  * A REST or GraphQL answer from GitHub, as the method that asked for it reads it. The types
@@ -118,6 +118,15 @@ export function client({ token, repo, dryRun = false, log = console.error, fetch
     }
   }
   const states = new Map<string, Data>(); // issue path -> state, for one run
+  // The GraphQL id of every pull request this client has returned: auto-merge takes a number, and its
+  // mutations take the id. A number it has never returned is read once to find it.
+  const ids = new Map<number, string>();
+  const remember = <T extends Data>(pulls: T): T => {
+    for (const p of Array.isArray(pulls) ? pulls : [pulls]) if (p?.node_id) ids.set(p.number, p.node_id);
+    return pulls;
+  };
+  const pull = async (n: number): Promise<GitHubPull> => remember(await api('GET', `/pulls/${n}`));
+  const idOf = async (n: number) => ids.get(n) ?? (await pull(n)).node_id;
   const compare = (base: string, head: string) => api('GET', `/compare/${base}...${head}?per_page=1`);
   return {
     repo,
@@ -130,9 +139,9 @@ export function client({ token, repo, dryRun = false, log = console.error, fetch
     labelled: (label) => withLabels([label]),
     labels: () => all('/labels'),
     renameLabel: (name, to) => api('PATCH', `/labels/${enc(name)}`, { new_name: to }),
-    openPulls: () => all('/pulls?state=open&sort=created&direction=asc'),
+    openPulls: async () => remember(await all('/pulls?state=open&sort=created&direction=asc')),
     /** The 50 most recently updated closed pull requests, merged or not. */
-    closedPulls: () => api('GET', '/pulls?state=closed&sort=updated&direction=desc&per_page=50'),
+    closedPulls: async () => remember(await api('GET', '/pulls?state=closed&sort=updated&direction=desc&per_page=50')),
     issue: (n) => api('GET', `/issues/${n}`),
     addLabel: (n, name) => api('POST', `/issues/${n}/labels`, { labels: [name] }),
     removeLabel: async (n, name) => {
@@ -165,16 +174,16 @@ export function client({ token, repo, dryRun = false, log = console.error, fetch
     contains: async (head, base) => ['ahead', 'identical'].includes((await compare(base, head)).status),
     statuses: (sha) => all(`/commits/${sha}/statuses`),
     setStatus: (sha, status) => api('POST', `/statuses/${sha}`, status),
-    pull: (n) => api('GET', `/pulls/${n}`),
+    pull,
     /** A review that comments (agents that share an account can't approve), with the verdict's marker in its body. */
     createReview: (n, body) => api('POST', `/pulls/${n}/reviews`, { body, event: 'COMMENT' }),
-    /** Auto-merge on for a pull request (as the REST API shapes it: its `node_id`), merging by `method`. Needs permission to merge. */
-    enableAutoMerge: (pr, method = MERGE_METHOD) => graphql(
+    /** Auto-merge on for pull request `n`, merging by `method`. Needs permission to merge. */
+    enableAutoMerge: async (n, method = MERGE_METHOD) => graphql(
       'mutation($id: ID!, $method: PullRequestMergeMethod!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: $method }) { clientMutationId } }',
-      { id: (pr as GitHubPull).node_id, method: method.toUpperCase() },
+      { id: await idOf(n), method: method.toUpperCase() },
     ),
-    /** Auto-merge off for a pull request. */
-    disableAutoMerge: (pr) => graphql('mutation($id: ID!) { disablePullRequestAutoMerge(input: { pullRequestId: $id }) { clientMutationId } }', { id: (pr as GitHubPull).node_id }),
+    /** Auto-merge off for pull request `n`. */
+    disableAutoMerge: async (n) => graphql('mutation($id: ID!) { disablePullRequestAutoMerge(input: { pullRequestId: $id }) { clientMutationId } }', { id: await idOf(n) }),
     /** Names of the status checks a branch's rules require; [] when they can't be read. */
     requiredChecks: (branch = BASE_BRANCH) => {
       if (!required.has(branch)) required.set(branch, readRequired(branch));
@@ -245,32 +254,9 @@ export function client({ token, repo, dryRun = false, log = console.error, fetch
   };
 }
 
-/** The home repository: GITHUB_REPOSITORY, else the first the settings name. Exits 2 when neither does. */
-function homeRepo(env: NodeJS.ProcessEnv): string {
-  const repo = env.GITHUB_REPOSITORY || config.repos[0];
-  if (!repo) {
-    console.error('GITHUB_REPOSITORY is not set and the settings name no repository: set it to owner/name, or list `repos` in swarm.config.json.');
-    process.exit(2);
-  }
-  return repo;
-}
-
-export function fromEnv(env: NodeJS.ProcessEnv = process.env): CodeHost {
+/** The client for one repository, from the environment: its token, and DRY_RUN. Exits 2 without a token. */
+export function fromEnv(repo: string, env: NodeJS.ProcessEnv = process.env): CodeHost {
   const token = env.GITHUB_TOKEN || env.GH_TOKEN;
-  return forRepo(homeRepo(env), env, token);
-}
-
-/**
- * The repositories one tick covers, the home repository first: AGENT_REPOS,
- * else the home repository and whatever else the settings list.
- */
-export function reposFromEnv(env: NodeJS.ProcessEnv = process.env): CodeHost[] {
-  const first = homeRepo(env);
-  const names = (env.AGENT_REPOS ?? [first, ...config.repos].join(',')).split(',').map((s) => s.trim()).filter(Boolean);
-  return [...new Set(names)].map((repo) => forRepo(repo, env));
-}
-
-function forRepo(repo: string, env: NodeJS.ProcessEnv, token = env.GITHUB_TOKEN || env.GH_TOKEN): CodeHost {
   if (!token) {
     console.error('GITHUB_TOKEN (or GH_TOKEN) is required. Without a token, follow "By hand" in PROTOCOL.md.');
     process.exit(2);

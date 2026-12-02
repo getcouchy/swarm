@@ -75,6 +75,7 @@ export interface Settings {
   tick: TickTimes;
   sweep: SweepSettings;
   bots: { prefix: string | null; org: string | null; env: string };
+  host: string;
   tracker: string;
   linear: {
     teams: Record<RepoName, string>;

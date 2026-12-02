@@ -75,7 +75,7 @@ export interface HostEvent { event: string; label?: { name: string }; created_at
 
 /**
  * One repository on a code host: the interface a host's adapter implements. GitHub's is
- * client() in lib/github.ts (lib/hosts/github/ from step 6). It speaks GitHub's REST nouns
+ * client() in lib/hosts/github/client.ts, picked by HOSTS (hosts/index.ts). It speaks GitHub's REST nouns
  * where the code already does; another host maps into them.
  */
 export interface CodeHost {
@@ -97,8 +97,8 @@ export interface CodeHost {
   statuses(sha: string): Promise<PostedStatus[]>;
   setStatus(sha: string, status: CommitStatus): Promise<unknown>;
   requiredChecks(branch?: string): Promise<string[]>;
-  enableAutoMerge(pr: PullRequest, method?: MergeMethod): Promise<unknown>;   // by number once the adapter keeps ids (step 6)
-  disableAutoMerge(pr: PullRequest): Promise<unknown>;
+  enableAutoMerge(n: number, method?: MergeMethod): Promise<unknown>;   // by number: the adapter finds its own id
+  disableAutoMerge(n: number): Promise<unknown>;
   // Issues and their labels, comments and events: a PR is an issue here too
   openIssues(labels?: string[]): Promise<HostIssue[]>;
   labelled(label: string): Promise<HostIssue[]>;

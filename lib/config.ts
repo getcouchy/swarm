@@ -70,7 +70,9 @@ export const DEFAULTS: Defaults = {
   // A GitHub App per agent (bots.mjs): apps are named <prefix><agent>, in `org`, and a sandbox's
   // variables start with `env` (SWARM_BOT_KEY). With no prefix no bot's review counts as an agent's.
   bots: { prefix: null, org: null, env: 'SWARM' },
-  // The work item provider (workitems.ts). WORK_ITEMS wins.
+  // The code host, where the pull requests are (lib/hosts/). CODE_HOST wins.
+  host: 'github',
+  // The work item provider (lib/trackers/). WORK_ITEMS wins.
   tracker: 'linear',
   linear: {
     // Which team holds each repository's work: { "owner/name": "KEY" }. LINEAR_TEAMS wins.
@@ -189,6 +191,7 @@ function check(cfg: Raw): void {
   if (cfg.bots.prefix !== null && !/^[a-z0-9][a-z0-9-]*-$/.test(cfg.bots.prefix)) fail('bots.prefix must be lower-case letters, digits and hyphens, ending with a hyphen ("acme-")');
   string(cfg.bots.org, 'bots.org', { nullable: true });
   if (!/^[A-Z][A-Z0-9_]*$/.test(cfg.bots.env ?? '')) fail('bots.env must be upper-case letters, digits and underscores ("SWARM")');
+  string(cfg.host, 'host');
   string(cfg.tracker, 'tracker');
   for (const [name, key] of Object.entries(cfg.linear.teams)) {
     repo(name, `linear.teams["${name}"]: its name`);

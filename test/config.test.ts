@@ -91,7 +91,7 @@ test('config: the tools read another deployment\'s settings', () => {
   writeFileSync(file, JSON.stringify(acme));
   const script = `
     const r = await import(${JSON.stringify(join(root, 'lib/rules.ts'))});
-    const l = await import(${JSON.stringify(join(root, 'lib/linear.ts'))});
+    const l = await import(${JSON.stringify(join(root, 'lib/trackers/linear/client.ts'))});
     const p = await import(${JSON.stringify(join(root, 'lib/preflight.ts'))});
     const pr = (labels) => ({ labels: labels.map((name) => ({ name })) });
     // What a checkout that was left alone is told, for each thing it can be.

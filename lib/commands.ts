@@ -1,12 +1,12 @@
 // What each agent.mjs command does, given who is running (a Runner: the role,
-// the agent, and one workitems.ts tracker() per repository; tests pass fakes),
+// the agent, and one joinClient() (client.ts) per repository; tests pass fakes),
 // and the line it adds to TICK_EVENTS_FILE. agent.mjs reads the environment
 // and the checkout, then runs one of these. The tick's own commands (next,
 // more, claim, done, finish) are steps of the loop every role runs
 // (roles/tick.ts), one call each; the rest are here.
 
 import { appendFileSync } from 'node:fs';
-import { isKey } from './workitems.ts';
+import { isKey } from './trackers/index.ts';
 import { DESK, HOLD, NEEDS_HUMAN } from './rules.ts';
 import { readVerified } from './verified.ts';
 import { ITEM_COMMANDS, USAGES, BreakdownUsage, breakdownCommand } from './breakdown.ts';
