@@ -11,8 +11,9 @@
 
 import { READY_STAGES, agentOf, closingIssues, freeFor, hoursSince, isReviewOnly, isSwarmPull, linkedTo, partOfIssues, providers, refText } from '../rules.ts';
 import { age, board, partOf, passedOver, returnedFrom, url } from '../work.ts';
+import type { ImplementItemOffer, ImplementOffer, ImplementPullOffer } from './jobs.ts';
+import type { SwarmFunction } from './types.ts';
 
-/** @type {import('./index.ts').SwarmFunction} */
 export default {
   name: 'resume',
   summary: 'carries on unfinished work',
@@ -35,17 +36,22 @@ export default {
       // Outside focus a draft waits, unless the role has gone beyond focus and the draft's work item is open to agents.
       if (focus == null && !(beyond && ref !== null && byRef.has(ref))) continue;
       if (passed(pr) || (ref !== null && passed(byRef.get(ref) ?? { number: ref }))) continue;
-      out.push({ ref: pr.number, why: null, focus, lock: pr.number, read: { pr, item: byRef.get(ref), ref, open } });
+      const item = byRef.get(ref);
+      out.push({
+        ref: pr.number, why: null, focus, lock: pr.number,
+        offer: async (): Promise<ImplementPullOffer> => ({ job: 'implement', pull: pr.number, issue: item?.number ?? ref, title: pr.title, branch: pr.head.ref, ...partOf(item, open), resumed: true }),
+      });
     }
     const mine = open.find((i) => providers(i).includes(ctx.me) && !linkedTo(linked, i).length && (beyond || focused.of(i)) && !passed(i));
-    if (mine) out.push({ ref: mine.number, why: null, focus: focused.of(mine), mine: true, read: { mine, open } });
+    if (mine) {
+      out.push({
+        ref: mine.number, why: null, focus: focused.of(mine), mine: true, lock: mine.number,
+        offer: async (): Promise<ImplementItemOffer> => ({ job: 'implement', issue: mine.number, title: mine.title, ...url(mine), ...partOf(mine, open), resumed: true, ...await returnedFrom(view, mine) }),
+      });
+    }
     return out;
   },
 
-  async offer({ read: { pr, item, ref, mine, open } }, view) {
-    if (mine) return { job: 'implement', issue: mine.number, title: mine.title, ...url(mine), ...partOf(mine, open), resumed: true, lock: mine.number, claimed: true, ...await returnedFrom(view, mine) };
-    return { job: 'implement', pull: pr.number, issue: item?.number ?? ref, title: pr.title, branch: pr.head.ref, ...partOf(item, open), resumed: true, lock: pr.number };
-  },
 
   /** Unfinished work nobody is on: a draft PR, in focus or not, with no push for longer than `limits.fix`. */
   async overdue(view, { now, limits }) {
@@ -57,4 +63,4 @@ export default {
     }
     return out;
   },
-};
+} satisfies SwarmFunction<ImplementOffer>;

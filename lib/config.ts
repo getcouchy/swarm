@@ -20,34 +20,18 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Untyped } from './untyped.ts';
+import { LABEL_NAMES } from './settings.ts';
+import type { Defaults, SwarmConfig } from './settings.ts';
 
 /** The directory the tools are in: the parent of lib/. */
 export const toolsRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
-/**
- * The protocol's labels by the name the code knows each under, and what each
- * is called after the namespace unless `labels.names` says otherwise. `agent`
- * and `needs` are prefixes: a lock is `<namespace>agent/<name>`.
- */
-export const LABEL_NAMES = {
-  needsHuman: 'needs-human',
-  hold: 'hold',
-  focus: 'focus',
-  qa: 'qa',
-  blocked: 'blocked',
-  taskBreakdown: 'task-breakdown',
-  design: 'design',
-  techDesign: 'tech-design',
-  desk: 'desk',
-  agent: 'agent/',
-  needs: 'needs/',
-  pr: 'pr',
-  handsOff: 'hands-off',
-  reviewOnly: 'review-only',
-};
+export { LABEL_NAMES };
 const PREFIXES = ['agent', 'needs'];
 
-export const DEFAULTS = {
+export type { Defaults, LabelKey, RoleConfig, RoleSettings, Scope, Settings, SwarmConfig, SweepSettings, TickTimes } from './settings.ts';
+
+export const DEFAULTS: Defaults = {
   // What a page calls this swarm ("<name> needs you").
   name: 'Swarm',
   // The person the agents answer to, as the documents name them.
@@ -237,7 +221,7 @@ function check(cfg) {
  * `dir`: the file they came from and its directory, which relative paths
  * (`moved`, `notes`) are read from.
  */
-export function resolveConfig(given: Untyped = {}, { file = null }: Untyped = {}): Untyped {
+export function resolveConfig(given: Untyped = {}, { file = null }: Untyped = {}): SwarmConfig {
   let cfg: Untyped;
   try {
     cfg = merge(DEFAULTS, given, '', OPEN);
@@ -263,7 +247,7 @@ export function configFile(env = process.env, root = toolsRoot) {
 }
 
 /** The settings in `file`, or the defaults for null. A file that is named and can't be read is an error, not the defaults. */
-export function loadConfig(file): Untyped {
+export function loadConfig(file): SwarmConfig {
   if (!file) return resolveConfig();
   let given;
   try {

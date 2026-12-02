@@ -10,6 +10,7 @@ import { config } from './config.ts';
 import { designPaths, entryWorkItem, parseDesign, reportDesign } from './design.ts';
 import { titleWarnings } from './titles.ts';
 import { AGENT_PREFIX, DESIGN, FOCUS, TASK_BREAKDOWN, TECH_DESIGN, NEEDS_PREFIX, NS, blockGraph, isReady, labelNames, providers, requestKind } from './rules.ts';
+import { inputs } from './args.ts';
 
 /** How each command here is run, for its usage line. */
 export const USAGES = {
@@ -30,6 +31,19 @@ export const USAGES = {
  * submit it. The rest here are a function's own, and reach agent.mjs through
  * it (lib/functions/): file-design and return-design are breakdown's.
  */
+/**
+ * What submit takes, declared once (args.ts): the summary, and the ending its work takes.
+ * Breakdown's and tech-design's done are submit, and their usage comes from here.
+ * "At most one ending" and "holding it" stay submit's own checks, below.
+ */
+export const SUBMIT = inputs({
+  summary: { kind: 'text' },
+  'replaced-by': { kind: 'refs', hint: 'slice keys' },
+  filed: { kind: 'refs', hint: 'work item keys' },
+  split: { kind: 'refs', hint: 'sub-issue keys' },
+  design: { kind: 'file', hint: 'tech-design.md' },
+});
+
 export const ITEM_COMMANDS = ['show', 'images', 'describe', 'create', 'blocked-by', 'labels', 'attach', 'submit'];
 
 export const BREAKDOWN_COMMANDS = Object.keys(USAGES);
