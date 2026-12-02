@@ -1,0 +1,1880 @@
+// node --test
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import {
+  agentFromLogin, agentOf, refText, markerIn, verdictMarker, lastVerdict, needsReview, whyNotMerge, verdictGate, labelNames, checkToWaitFor, bodyBlockers, claimWinner, closingIssues, fixReasons, independentReviews, canonical, lockLapsed, openParents, pullState, isReviewOnly, isSwarmPull, oldName, providers, linkedPulls, reviewedStatus, requestKind, whyNotClaimable, whyNotBreakdown,
+} from '../lib/rules.ts';
+import { client } from '../lib/github.ts';
+import { LABELS, countLabelled, deskBody, migrateLabels, readCounters, sweep, sweepMetrics, writeDesk } from '../sweep.ts';
+import { registry } from '../lib/metrics.ts';
+import { claim, firstJob, focusOf, mayContinue, next, nextAcross, queueOf, releaseAll, returnedFrom } from '../lib/tick.ts';
+import { run, UsageError, writeEvent } from '../lib/commands.ts';
+import { report, reportAll, status } from '../reviewed.ts';
+import { likelyWork, sync, toolsCommit, toolsStale } from '../lib/preflight.ts';
+import { snapshot } from '../lib/snapshot.ts';
+import { config } from '../lib/config.ts';
+import { FUNCTIONS } from '../lib/functions/index.ts';
+import type { Untyped } from '../lib/untyped.ts';
+
+const NOW = Date.parse('2026-11-10T12:00:00Z');
+const ago = (h) => new Date(NOW - h * 3_600_000).toISOString();
+const L = (...names) => names.map((name) => ({ name }));
+// A work item, shaped as plane.mjs shapes one; in Todo unless `stage` says
+// otherwise, and in focus (agents start nothing else) unless `labels` says otherwise.
+const issue = (number, labels = ['couchy-ux/approved', 'swarm/focus'], extra = {}) =>
+  ({ number, title: `Issue ${number}`, state: 'open', stage: 'unstarted', labels: L(...labels), created_at: ago(100), updated_at: ago(100), ...extra });
+const pull = (number, labels, extra = {}) => ({
+  number, title: `PR ${number}`, labels: L(...labels), draft: false, body: '', head: { sha: `sha${number}` },
+  user: { login: 'owner' }, created_at: ago(1), ...extra,
+});
+
+/** An in-memory GitHub: issues and pulls by number, with the calls the tools make. */
+function fake({ issues = [], pulls = [], subIssues = {}, reviews = {}, checks = {}, events = {}, comments = {}, blockers = {}, blocking = {}, qa = [], closed = [], closedPulls = [], pushed = {}, required = [], statuses = {}, links = {}, merged = {}, contains = () => true, repo = 'getcouchy/couchy', onAdd }: Untyped = {}): Untyped {
+  const log = [];
+  const find = (n) => [...issues, ...closed, ...qa, ...pulls, ...closedPulls].find((i) => i.number === n);
+  const has = (i, names) => names.every((n) => i.labels.some((l) => l.name === n));
+  return {
+    log,
+    repo,
+    requiredChecks: async () => required,
+    statuses: async (sha) => statuses[sha] ?? [],
+    setStatus: async (sha, st) => { log.push(`status ${sha} ${st.state}`); (statuses[sha] ??= []).unshift(st); },
+    openIssues: async (labels = []) => issues.filter((i) => i.state === 'open' && has(i, labels)),
+    subIssues: async (n) => subIssues[n] ?? [],
+    openPulls: async () => pulls,
+    closedPulls: async () => closedPulls,
+    issue: async (n) => structuredClone(find(n)),
+    addLabel: async (n, name) => {
+      log.push(`add ${n} ${name}`);
+      const i = find(n);
+      if (!has(i, [name])) i.labels.push({ name });
+      onAdd?.(i);
+    },
+    removeLabel: async (n, name) => {
+      log.push(`remove ${n} ${name}`);
+      const i = find(n);
+      i.labels = i.labels.filter((l) => l.name !== name);
+    },
+    comments: async (n) => comments[n] ?? [],
+    comment: async (n, body) => { log.push(`comment ${n}`); (comments[n] ??= []).push({ id: Math.random(), body, created_at: ago(0), updated_at: ago(0) }); },
+    editComment: async (id) => { log.push(`edit comment ${id}`); },
+    events: async (n) => events[n] ?? [],
+    reviews: async (n) => (reviews[n] ?? []).map(by),
+    checks: async (sha) => checks[sha] ?? [],
+    allChecks: async (sha) => { log.push(`all checks ${sha}`); return checks[sha] ?? []; },
+    commit: async (sha) => ({ commit: { committer: { date: pushed[sha] ?? ago(1) } } }),
+    blockers: async (i) => blockers[i.number] ?? [],
+    blocking: async (i) => blocking[i.number] ?? [],
+    inQA: async () => qa,
+    // What shipped a work item: the PRs linked to it, as GitHub has them once merged.
+    links: async (n) => links[n] ?? [],
+    pull: async (n) => merged[n] ?? find(n),
+    contains: async (head, base) => { log.push(`contains ${head} ${base}`); return contains(head, base); },
+    setStage: async (n, stage) => { log.push(`stage ${n} ${stage}`); find(n).stage = stage; return stage; },
+    labelledItems: async (name) => [...issues, ...closed].filter((i) => i.labels.some((l) => l.name === name)),
+    createIssue: async (title, body, labels) => { log.push(`create ${title}`); const i = issue(999, labels, { title, body }); issues.push(i); return i; },
+    editIssue: async (n, patch) => { log.push(`edit ${n}`); Object.assign(find(n), patch); },
+  };
+}
+// A review by someone who may push, unless it says otherwise.
+const by = (r) => ({ trusted: true, ...r });
+const LIMITS = { claim: 90, ready: 4, review: 4, uiReview: 12, fix: 2, hold: 24, heartbeat: 8 };
+
+test('closing keywords', () => {
+  assert.deepEqual(closingIssues('Closes #12.\n\nAlso fixes #3, #4 and resolves: #5. See #99.'), [12, 3, 4, 5]);
+  assert.deepEqual(closingIssues('Discloses #7'), []);
+  // As agents often write it, the key inside a link.
+  const link = (key) => `[${key}](https://linear.app/couchy/issue/${key}/a-title)`;
+  assert.deepEqual(closingIssues(`Closes ${link('COU-480')} and ${link('COU-481')} (part of ${link('COU-447')}).`), ['COU-480', 'COU-481']);
+  assert.deepEqual([...linkedPulls([{ number: 1, body: `Part of ${link('COU-447')}: the first slice.` }]).keys()], ['COU-447']);
+  assert.deepEqual(closingIssues(null), []);
+});
+
+test('blockers are read from the issue body', () => {
+  const refs = (body) => bodyBlockers(body).map((b) => `${b.repo ?? ''}#${b.number}`);
+  assert.deepEqual(refs('Part of #639.\nBlocked by: #640, #641\nBlocks: the Promote to prod sub-issue'), ['#640', '#641']);
+  assert.deepEqual(refs('Part of #901 (step 3 of 7). Blocked by #902. Blocks #906.'), ['#902']);
+  assert.deepEqual(refs('Blocked by #902 and #904, blocks #906'), ['#902', '#904']);
+  assert.deepEqual(refs('Blocked by getcouchy/couchy-agent#5, #966 (connections) and #883.'), ['getcouchy/couchy-agent#5', '#966', '#883']);
+  assert.deepEqual(refs('Blocked by: none. The slices are independent. See #12.'), []);
+  assert.deepEqual(refs('Blocked by nothing beyond the shell. It follows #1054.'), []);
+  assert.deepEqual(refs(null), []);
+});
+
+test('a blocker counts while it is open or unreadable', async () => {
+  const state = { '/repos/o/r/issues/1': 'closed', '/repos/o/r/issues/2': 'open' };
+  const calls = [];
+  const fetchImpl = async (url) => {
+    const path = new URL(url).pathname;
+    calls.push(path);
+    if (path.endsWith('/dependencies/blocked_by')) return { ok: true, status: 200, json: async () => [{ number: 9, state: 'open' }] };
+    if (!state[path]) return { ok: false, status: 404, text: async () => 'Not Found' };
+    return { ok: true, status: 200, json: async () => ({ state: state[path] }) };
+  };
+  const gh = client({ token: 't', repo: 'o/r', fetchImpl });
+  const issue = { number: 5, body: 'Blocked by #1, #2 and o/other#3.' };
+  assert.deepEqual(await gh.blockers(issue), ['#2', "o/other#3 (can't read it)", '#9']);
+  await gh.blockers(issue);
+  assert.equal(calls.filter((p) => p === '/repos/o/r/issues/2').length, 1, 'states are fetched once per run');
+});
+
+test('two providers on one issue: the alphabetically first keeps it', () => {
+  assert.equal(claimWinner(issue(1, ['swarm/agent/grok', 'swarm/agent/codex'])), 'codex');
+  assert.equal(claimWinner(issue(1)), null);
+});
+
+test('what makes an issue unclaimable', () => {
+  const ctx = { can: new Set(['ios-sim']), linked: linkedPulls([pull(50, [], { body: 'Closes #6' })]) };
+  assert.equal(whyNotClaimable(issue(1), ctx), null);
+  assert.equal(whyNotClaimable(issue(1, ['couchy-ux/approved', 'swarm/needs/ios-sim']), ctx), null);
+  assert.match(whyNotClaimable(issue(2, ['couchy-ux/needs-review'], { stage: 'backlog' }), ctx), /not ready: in backlog/);
+  assert.equal(whyNotClaimable(issue(2, [], { stage: 'started' }), ctx), null, 'In Progress with nobody on it and no PR is work let go of');
+  assert.match(whyNotClaimable(issue(9, ['swarm/desk'], { stage: 'backlog' }), ctx), /Agent desk/);
+  assert.match(whyNotClaimable(issue(3, ['couchy-ux/approved', 'swarm/agent/grok']), ctx), /held by grok/);
+  assert.match(whyNotClaimable(issue(4, ['couchy-ux/approved', 'swarm/needs/design']), ctx), /needs design/);
+  assert.equal(whyNotClaimable(issue(5, ['couchy-ux/approved', 'area/app']), ctx), null, 'an area label does not queue the work');
+  assert.match(whyNotClaimable(issue(6), ctx), /PR #50/);
+  assert.match(whyNotClaimable(issue(7, [], { id: 'i7' }), { ...ctx, parents: openParents([issue(70, [], { parent: 'i7' })]) }), /sub-issues/);
+  assert.equal(openParents([issue(70, [], { parent: 'i7', state: 'closed' })]).size, 0, 'a closed child leaves its parent to be built');
+  assert.match(whyNotClaimable(issue(8, ['couchy-ux/approved', 'swarm/needs-human']), ctx), /needs-human/);
+  assert.match(whyNotClaimable(issue(10, [], { stage: 'needs-human' }), ctx), /Needs Human/);
+});
+
+test('a verdict in a comment counts as a review; a bare marker does not', async () => {
+  const by = { user: { login: 'couchybot', type: 'User' }, author_association: 'MEMBER' };
+  const fetchImpl = async (url) => ({ ok: true, status: 200, json: async () => (url.includes('/collaborators/') ? { permission: 'write' } : new URL(url).pathname.endsWith('/reviews') ? [] : [
+    { id: 1, body: 'Claimed. <!-- agent: claude-1 -->', created_at: ago(3), ...by },
+    { id: 2, body: 'Looks right. <!-- agent: claude-3 verdict: ok -->', created_at: ago(2), ...by },
+  ]) });
+  const reviews = await client({ token: 't', repo: 'o/r', fetchImpl }).reviews(9);
+  assert.deepEqual(reviews.map((r) => [r.id, r.state, r.submitted_at]), [[2, 'COMMENTED', ago(2)]]);
+  assert.equal(reviewedStatus(pull(9, ['swarm/pr']), reviews).state, 'success');
+});
+
+test("an outsider's marker is not a review", () => {
+  const r = (trusted, user = { login: 'x', type: 'User' }) => ({ body: '<!-- agent: codex verdict: ok -->', state: 'COMMENTED', submitted_at: ago(1), user, author_association: 'MEMBER', trusted });
+  const counts = (x) => independentReviews(pull(9, ['swarm/pr']), [x]).length;
+  assert.deepEqual([undefined, false, true].map((t) => counts(r(t))), [0, 0, 1], 'what the association says changes nothing');
+  assert.equal(counts(r(undefined, { login: 'couchy-codex[bot]', type: 'Bot' })), 1, "an agent's own App");
+});
+
+test('one pull request whose verdict cannot be read costs its status, not the others', async () => {
+  const gh = fake({ pulls: [pull(1, ['swarm/pr']), pull(2, ['swarm/pr']), pull(3, ['swarm/pr'])], reviews: { 1: [verdict('ok')], 3: [verdict('changes')] } });
+  const readable = gh.reviews;
+  gh.reviews = async (n) => { if (n === 2) throw new Error('403 Resource not accessible'); return readable(n); };
+  const said = [];
+  const { posted, failed } = await reportAll(gh, (await gh.openPulls()).map((p) => ({ ...p, state: 'open' })), { log: (l) => said.push(l), error: (l) => said.push(`ERROR ${l}`) });
+  assert.deepEqual(posted, [{ number: 1, state: 'success' }, { number: 3, state: 'failure' }]);
+  assert.deepEqual(failed, [2]);
+  assert.deepEqual(gh.log, ['status sha1 success', 'status sha3 failure'], 'the one that failed gets no status at all');
+  assert.match(said[1], /^ERROR #2: 403/);
+});
+
+test("whether a reviewer counts is the repository's answer, whoever asks", async () => {
+  // GitHub shows a private member as CONTRIBUTOR to a token that can't see the membership.
+  const permission = { couchybot: 'admin', writer: 'write', reader: 'read' };
+  const asked = [];
+  const said = (id, login, type = 'User', body = '<!-- agent: codex verdict: ok -->') => ({ id, body, state: 'COMMENTED', submitted_at: ago(1), user: { login, type }, author_association: 'CONTRIBUTOR' });
+  const fetchImpl = async (url) => {
+    const path = new URL(url).pathname;
+    const login = /\/collaborators\/([^/]+)\/permission$/.exec(path)?.[1];
+    if (login) asked.push(login);
+    if (login && !permission[login]) return { ok: false, status: login === 'gone' ? 404 : 403, text: async () => 'no' };
+    if (login) return { ok: true, status: 200, json: async () => ({ permission: permission[login] }) };
+    return { ok: true, status: 200, json: async () => (path.endsWith('/reviews')
+      ? [said(1, 'couchybot'), { ...said(2, 'reader'), author_association: 'COLLABORATOR' }, said(3, 'writer'), said(4, 'gone'), said(5, 'couchy-codex[bot]', 'Bot'), said(6, 'couchybot'), { ...said(7, 'x'), user: null }]
+      : []) };
+  };
+  const gh = client({ token: 't', repo: 'o/r', fetchImpl });
+  const reviews = await gh.reviews(9);
+  assert.deepEqual(independentReviews(pull(9, ['swarm/pr']), reviews).map((r) => r.id), [1, 3, 5, 6]);
+  await gh.reviews(10);
+  assert.deepEqual(asked.sort(), ['couchybot', 'gone', 'reader', 'writer'], 'each is asked about once, and a bot never');
+
+  // An answer it may not read must not turn every verdict off: the command fails instead.
+  const blind = client({ token: 't', repo: 'o/r', fetchImpl: async (url) => (new URL(url).pathname.includes('/collaborators/')
+    ? { ok: false, status: 403, text: async () => 'Resource not accessible' }
+    : { ok: true, status: 200, json: async () => (new URL(url).pathname.endsWith('/reviews') ? [said(1, 'couchybot')] : []) }) });
+  await assert.rejects(() => blind.reviews(9), /403/);
+});
+
+test('a review counts when an agent marked it or another account wrote it, never a bot', () => {
+  const pr = pull(9, ['swarm/pr']);
+  const r = (body, login = 'owner', type = 'User') => ({ body, state: 'COMMENTED', user: { login, type }, submitted_at: ago(1), trusted: type === 'User' });
+  assert.equal(independentReviews(pr, [r('Looks fine <!-- agent: codex -->')]).length, 1, 'an agent with the author\'s name: a fresh session');
+  assert.equal(independentReviews(pr, [r('replying in a thread')]).length, 0, 'unmarked, same account');
+  assert.equal(independentReviews(pr, [r('nit', 'cubic-dev-ai[bot]', 'Bot')]).length, 0, 'a bot');
+  assert.equal(independentReviews(pr, [r('Checked. <!-- agent: grok -->')]).length, 1, 'another agent');
+  assert.equal(independentReviews(pr, [r('ok', 'someone-else')]).length, 1, 'a person');
+  const byBot = pull(10, ['swarm/pr'], { user: { login: 'couchy-codex[bot]', type: 'Bot' } });
+  assert.equal(independentReviews(byBot, [r('Checked.', 'couchy-grok[bot]', 'Bot')]).length, 1, 'another agent\'s bot');
+  assert.equal(independentReviews(byBot, [r('replying', 'couchy-codex[bot]', 'Bot')]).length, 0, 'the author\'s bot, unmarked');
+  assert.equal(independentReviews(byBot, [r('Fresh look <!-- agent: codex -->', 'couchy-codex[bot]', 'Bot')]).length, 1, 'the author\'s bot, marked');
+  assert.equal(independentReviews(byBot, [r('nit', 'cubic-dev-ai[bot]', 'Bot')]).length, 0, 'a review bot');
+});
+
+test('a bot login names its agent', () => {
+  assert.equal(agentFromLogin('couchy-claude-2[bot]'), 'claude-2');
+  assert.equal(agentFromLogin('couchy-claude-2'), null);
+  assert.equal(agentFromLogin('cubic-dev-ai[bot]'), null);
+});
+
+test('changes requested stop counting once the author pushes', () => {
+  const pr = pull(9, ['swarm/pr']);
+  const reviews = [{ body: '<!-- agent: grok -->', state: 'CHANGES_REQUESTED', user: { login: 'owner', type: 'User' }, submitted_at: ago(3) }].map(by);
+  assert.deepEqual(fixReasons(pr, { reviews, pushedAt: ago(5) }), ['changes requested']);
+  assert.deepEqual(fixReasons(pr, { reviews, pushedAt: ago(1) }), []);
+  assert.deepEqual(
+    fixReasons(pull(9, ['swarm/pr', 'conflicts-with-main']), { checks: [{ name: 'check', conclusion: 'failure' }, { name: 'lint', conclusion: 'success' }] }),
+    ['conflicts with main', 'failed checks: check'],
+  );
+});
+
+test('a held PR is not fix work, except for a changes verdict on one held with swarm/hold', () => {
+  const checks = [{ name: 'smoke', conclusion: 'failure' }];
+  const reviews = [{ body: '<!-- agent: grok verdict: changes -->', state: 'COMMENTED', user: { login: 'owner', type: 'User' }, submitted_at: ago(1) }].map(by);
+  const held = (label) => pull(9, ['swarm/pr', 'conflicts-with-main', label]);
+  // Waiting on a person: nothing moves until the label comes off.
+  assert.deepEqual(fixReasons(held('swarm/needs-human'), { checks, reviews, pushedAt: ago(2) }), []);
+  // Waiting on something else to land: a red check or a conflict is expected
+  // until it does, but a reviewer's changes are about this PR's own code.
+  assert.deepEqual(fixReasons(held('swarm/hold'), { checks }), []);
+  assert.deepEqual(fixReasons(held('swarm/hold'), { checks, reviews, pushedAt: ago(2) }), ['changes requested']);
+});
+
+test('claim: taken, won, and lost to a simultaneous claim', async () => {
+  let gh = fake({ issues: [issue(1, ['couchy-ux/approved', 'swarm/agent/codex'])] });
+  assert.equal(await claim(gh, 1, 'grok'), false);
+  assert.deepEqual(gh.log, [], 'a held issue is not touched');
+
+  gh = fake({ issues: [issue(1)] });
+  assert.equal(await claim(gh, 1, 'grok'), true);
+
+  // Codex labels it between Grok's look and Grok's label.
+  gh = fake({ issues: [issue(1)], onAdd: (i) => i.labels.some((l) => l.name === 'swarm/agent/codex') || i.labels.push({ name: 'swarm/agent/codex' }) });
+  assert.equal(await claim(gh, 1, 'grok'), false);
+  assert.deepEqual(gh.log, ['add 1 swarm/agent/grok', 'remove 1 swarm/agent/grok']);
+  gh = fake({ issues: [issue(1)], onAdd: (i) => i.labels.some((l) => l.name === 'swarm/agent/grok') || i.labels.push({ name: 'swarm/agent/grok' }) });
+  assert.equal(await claim(gh, 1, 'codex'), true, 'the winner of the same race keeps its label');
+});
+
+test('next: a label is a lock on work in progress, and any agent carries the swarm\'s work on', async () => {
+  const a = pull(20, ['swarm/pr'], { body: 'Closes #1' });
+  const b = pull(21, ['swarm/pr'], { body: 'Closes #2' });
+  const issues = () => [issue(1), issue(2), issue(3), issue(4)];
+  const failing = { sha20: [{ name: 'check', conclusion: 'failure' }] };
+  const rev = (v, h = 0) => [{ body: `<!-- agent: grok${v ? ` verdict: ${v}` : ''} -->`, state: 'COMMENTED', user: { login: 'owner', type: 'User' }, submitted_at: ago(h) }].map(by);
+
+  // A red PR nobody is on is anyone's to fix, and the fixer locks it.
+  let gh = fake({ issues: issues(), pulls: structuredClone([a, b]), checks: failing });
+  let job = await next(gh, { me: 'grok' });
+  assert.deepEqual([job.job, job.pull, job.lock, job.claimed], ['fix', 20, 20, true]);
+  assert.deepEqual(gh.log, ['add 20 swarm/agent/grok']);
+  // While grok is on it, codex leaves it alone, reviews included, and takes the next thing.
+  job = await next(gh, { me: 'codex' });
+  assert.deepEqual([job.job, job.pull], ['review', 21]);
+  // Grok's tick died: its next tick picks the same PR back up.
+  job = await next(gh, { me: 'grok' });
+  assert.deepEqual([job.job, job.pull], ['fix', 20]);
+
+  // A changes verdict is work for whoever ticks; once pushed, it is a review again.
+  job = await next(fake({ issues: issues(), pulls: [a], reviews: { 20: rev('changes', 0.5) } }), { me: 'claude-2' });
+  assert.deepEqual([job.job, job.reasons], ['fix', ['changes requested']]);
+  job = await next(fake({ issues: issues(), pulls: [a], reviews: { 20: rev('changes', 3) } }), { me: 'claude-2' });
+  assert.deepEqual([job.job, job.pull], ['review', 20], 'pushed since the changes verdict');
+  // Never the PR this session pushed to.
+  job = await next(fake({ issues: [], pulls: [a] }), { me: 'codex', wrote: new Set([20]) });
+  assert.equal(job.job, 'none');
+
+  // A review that says ok: turn on auto-merge, unless it is on, held, or red.
+  const ok = { 20: rev(null), 21: rev('ok') };
+  job = await next(fake({ issues: [], pulls: [a, b], reviews: ok }), { me: 'codex' });
+  assert.deepEqual([job.job, job.pull], ['merge', 21]);
+  for (const label of ['swarm/needs-human', 'swarm/hold']) {
+    job = await next(fake({ issues: [], pulls: [a, pull(21, ['swarm/pr', label], { body: 'Closes #2' })], reviews: ok }), { me: 'codex' });
+    assert.equal(job.job, 'none', `${label} holds the merge`);
+  }
+  // A held PR's red check is not a fix job. It still gets its review.
+  for (const label of ['swarm/needs-human', 'swarm/hold']) {
+    job = await next(fake({ issues: [], pulls: [pull(20, ['swarm/pr', label], { body: 'Closes #1' })], checks: failing }), { me: 'codex' });
+    assert.deepEqual([job.job, job.pull], ['review', 20], `${label} is not offered as a fix`);
+    job = await next(fake({ issues: [], pulls: [pull(20, ['swarm/pr', label], { body: 'Closes #1' })], checks: failing, reviews: { 20: rev('ok') } }), { me: 'codex' });
+    assert.equal(job.job, 'none', `${label}, once reviewed, is no job at all`);
+  }
+  // A failed check is work, not a merge.
+  job = await next(fake({ issues: [], pulls: [b], reviews: ok, checks: { sha21: [{ name: 'check', conclusion: 'failure' }] } }), { me: 'codex', doClaim: false });
+  assert.deepEqual([job.job, job.claimed], ['fix', undefined]);
+
+  const merging = { ...b, auto_merge: { merge_method: 'squash' } };
+  // Auto-merge already on, and then something holds the PR: take it off.
+  for (const [label, why] of [['swarm/needs-human', /needs-human/], ['swarm/hold', /swarm\/hold/]]) {
+    job = await next(fake({ issues: [], pulls: [a, { ...merging, labels: [...merging.labels, { name: label }] }], reviews: ok }), { me: 'codex' });
+    assert.deepEqual([job.job, job.pull], ['hold', 21]);
+    assert.match(job.why, why as RegExp);
+  }
+
+  // A draft nobody is on is carried on before a new issue is started, whoever opened it.
+  const draft = pull(22, ['swarm/pr'], { body: 'Part of #3', draft: true, head: { sha: 'sha22', ref: 'codex/3-part-1' } });
+  gh = fake({ issues: issues(), pulls: [draft] });
+  job = await next(gh, { me: 'grok' });
+  assert.deepEqual([job.job, job.pull, job.issue, job.branch, job.resumed], ['implement', 22, 3, 'codex/3-part-1', true]);
+  assert.deepEqual(gh.log, ['add 22 swarm/agent/grok']);
+  // With grok on the draft, the next agent starts something new; #3 is in progress there, so not that.
+  job = await next(gh, { me: 'codex' });
+  assert.deepEqual([job.job, job.issue], ['implement', 1]);
+
+  // New issues: the blocked one is skipped, a locked one is somebody's, --look claims nothing.
+  gh = fake({ issues: [issue(1, ['couchy-ux/approved', 'swarm/agent/grok']), issue(3), issue(4)], blockers: { 3: ['#77'] } });
+  job = await next(gh, { me: 'codex', doClaim: false });
+  assert.deepEqual([job.job, job.issue, job.lock, job.claimed], ['implement', 4, 4, undefined]);
+  assert.deepEqual(gh.log, []);
+  job = await next(gh, { me: 'codex' });
+  assert.deepEqual(gh.log, ['add 4 swarm/agent/codex']);
+  job = await next(gh, { me: 'codex' });
+  assert.deepEqual([job.issue, job.resumed], [4, true], 'my lock with no PR yet is picked back up');
+  // Nothing limits how many issues one name has open PRs for.
+  const many = [pull(30, ['swarm/pr'], { body: 'Closes #1' }), pull(31, ['swarm/pr'], { body: 'Closes #2' }), pull(32, ['swarm/pr'], { body: 'Closes #3' })];
+  const seen = Object.fromEntries([30, 31, 32].map((n) => [n, rev(null)]));
+  job = await next(fake({ issues: issues(), pulls: many, reviews: seen }), { me: 'codex' });
+  assert.deepEqual([job.job, job.issue], ['implement', 4]);
+
+  // A person's PR is nobody's job.
+  job = await next(fake({ issues: [], pulls: [pull(40, [], {}), pull(41, ['swarm/pr'])] }), { me: 'codex' });
+  assert.deepEqual([job.job, job.pull], ['review', 41]);
+  assert.equal(isSwarmPull(pull(40, [])), false);
+
+  // The end of a job or a tick: my lock comes off everything.
+  gh = fake({ issues: [issue(1, ['couchy-ux/approved', 'swarm/agent/codex']), issue(2, ['couchy-ux/approved', 'swarm/agent/grok'])], pulls: [pull(50, ['swarm/pr', 'swarm/agent/codex'])] });
+  assert.deepEqual(await releaseAll(gh, 'codex'), [{ number: 1, type: 'issue', title: 'Issue 1' }, { number: 50, type: 'pull', title: 'PR 50' }]);
+  assert.deepEqual(gh.log, ['remove 1 swarm/agent/codex', 'remove 50 swarm/agent/codex']);
+});
+
+test('a lock on a pull request that has merged comes off: at the end of the tick, else by the sweep', async () => {
+  const merged = (n, agent) => pull(n, ['swarm/pr', `swarm/agent/${agent}`], { state: 'closed', merged_at: ago(200) });
+  const gh = fake({ pulls: [pull(50, ['swarm/pr', 'swarm/agent/codex'])], closedPulls: [merged(48, 'codex'), merged(49, 'grok')] });
+  assert.deepEqual((await releaseAll(gh, 'codex')).map((i) => i.number), [50, 48]);
+  assert.deepEqual(gh.log, ['remove 50 swarm/agent/codex', 'remove 48 swarm/agent/codex'], "another agent's lock is its own to take off");
+
+  // Its run died before that: no event says when the lock went on, and none is needed.
+  const { fixed, locks } = await sweep(gh, { now: NOW, limits: LIMITS });
+  assert.ok(gh.log.includes('remove 49 swarm/agent/grok'), gh.log.join());
+  assert.ok(fixed.includes("#49: closed with grok's lock on; removed."), fixed.join());
+  assert.equal(locks.some((l) => l.number === 49), false);
+});
+
+test('sweep: a lock with no event saying when it went on counts from when its item was made', async () => {
+  // Linear folds a label added in an item's first moments into its creation: a sub-issue an agent
+  // creates and claims at once has a lock and no "labeled" event. That is not a lock older than any tick.
+  const gh = fake({
+    issues: [
+      issue(1, ['couchy-ux/approved', 'swarm/agent/claude-1'], { created_at: ago(1 / 60) }), // made and claimed a minute ago
+      issue(2, ['couchy-ux/approved', 'swarm/agent/builder-1'], { created_at: ago(1.4) }), // 84 minutes ago: within a tick
+      issue(3, ['couchy-ux/approved', 'swarm/agent/grok'], { created_at: ago(3) }), // older than a lock may be
+      issue(4, ['couchy-ux/approved', 'swarm/agent/codex'], { created_at: ago(100) }), // an old item, locked 10 minutes ago
+    ],
+    pulls: [pull(50, ['swarm/pr', 'swarm/agent/claude-2'], { created_at: ago(0.1), draft: true })], // opened and locked just now
+    events: { 4: [{ event: 'labeled', label: { name: 'swarm/agent/codex' }, created_at: ago(1 / 6) }] },
+  });
+  const result = await sweep(gh, { now: NOW, limits: LIMITS });
+  assert.deepEqual(gh.log, ['remove 3 swarm/agent/grok'], gh.log.join());
+  assert.deepEqual(result.fixed, ["#3: grok's lock had been on for over 90 minutes; removed."]);
+  assert.deepEqual(result.fixedCounts, { lock_lapsed: 1, lock_doubled: 0 });
+  assert.deepEqual(Object.fromEntries(result.locks.map((l) => [`${l.type}:${l.number}:${l.agent}`, l.since])), {
+    'issue:1:claude-1': ago(1 / 60), 'issue:2:builder-1': ago(1.4), 'issue:4:codex': ago(1 / 6), 'pull:50:claude-2': ago(0.1),
+  }, 'an event wins over the item\'s age; with none, the lock is as old as the item');
+});
+
+test('sweep: takes off locks that outlived a tick, settles doubled ones, reports the rest', async () => {
+  const labeled = (name, h) => ({ event: 'labeled', label: { name }, created_at: ago(h) });
+  const gh = fake({
+    issues: [
+      issue(1, ['couchy-ux/approved', 'swarm/agent/grok']), // lapsed
+      issue(2, ['couchy-ux/approved', 'swarm/agent/grok', 'swarm/agent/codex']), // doubled, has a PR
+      issue(3, ['couchy-ux/approved', 'swarm/agent/claude']), // fresh
+      issue(4, undefined, { updated_at: ago(5) }), // ready too long
+      issue(5, undefined, { updated_at: ago(1) }), // ready, but only just
+      issue(7, ['swarm/needs-human']),
+      issue(90, ['swarm/desk'], { title: 'Agent desk', body: '<!-- agent-desk-state: ["ready:4"] -->' }),
+    ],
+    pulls: [
+      pull(30, ['swarm/pr'], { body: 'Closes #2', created_at: ago(9) }), // unreviewed
+      pull(31, ['swarm/pr'], { created_at: ago(9) }), // red and stale
+      pull(32, ['swarm/pr'], { created_at: ago(1) }), // new
+      pull(33, ['swarm/pr', 'swarm/hold'], { created_at: ago(1), auto_merge: {} }), // held, yet set to merge
+      pull(34, ['swarm/pr', 'swarm/hold'], { created_at: ago(30) }), // held for too long
+      pull(35, ['swarm/agent/grok'], { created_at: ago(1), draft: true }), // an old lock, and not yet marked the swarm's
+      pull(36, ['swarm/pr'], { created_at: ago(9), draft: true }), // a draft nobody is on
+    ],
+    events: {
+      1: [labeled('swarm/agent/grok', 8)], 2: [labeled('swarm/agent/grok', 0.5), labeled('swarm/agent/codex', 0.5)], 3: [labeled('swarm/agent/claude', 1)],
+      35: [labeled('swarm/agent/grok', 3)],
+      33: [labeled('swarm/hold', 1)], 34: [labeled('swarm/hold', 30)],
+    },
+    checks: { sha31: [{ name: 'check', conclusion: 'failure', completed_at: ago(3) }] },
+    pushed: { sha31: ago(4), sha36: ago(8) },
+    comments: { 90: [
+      { id: 1, body: '<!-- agent-heartbeat: grok/1 -->', updated_at: ago(20) },
+      { id: 2, body: '<!-- agent-heartbeat: codex/1 -->', updated_at: ago(1) },
+    ] },
+  });
+  const result = await sweep(gh, { now: NOW, limits: LIMITS });
+  // #35 is marked the swarm's before its lock comes off; lapsed locks go without a comment.
+  assert.deepEqual(gh.log, ['add 35 swarm/pr', 'remove 1 swarm/agent/grok', 'remove 35 swarm/agent/grok', 'remove 2 swarm/agent/grok']);
+  assert.equal(result.fixed.length, 3);
+  assert.deepEqual((await gh.issue(35)).labels.map((l) => l.name), ['swarm/pr']);
+  // #1 was only just released, so it is not yet "waiting".
+  assert.deepEqual(result.overdue.map((o) => o.key).sort(), ['draft:36', 'fix:31', 'held:33', 'hold:34', 'human:7', 'quiet:grok/1', 'ready:4', 'review:30', 'review:34']);
+
+  await writeDesk(gh, { ...result, now: NOW });
+  const posted = gh.log.slice(4);
+  assert.deepEqual(posted, ['edit 90', 'comment 90']);
+  const desk = await gh.issue(90);
+  assert.match(desk.body, /### Needs you\n\n- #7 Issue 7/);
+  assert.match(desk.body, /agent-desk-state: \["draft:36","fix:31","held:33","hold:34","human:7","quiet:grok\/1","ready:4","review:30","review:34"\]/);
+
+  const by = (rows) => Object.fromEntries(rows.map((r) => [r.number, r]));
+  assert.equal(by(result.pulls)[36].state, 'draft');
+  assert.equal(by(result.pulls)[33].state, 'hold');
+  assert.equal(by(result.pulls)[31].state, 'needs_work');
+  assert.equal(by(result.pulls)[30].state, 'needs_review');
+  assert.equal(by(result.pulls)[30].agent, '');
+  assert.deepEqual(by(result.issues)[3], { number: 3, state: 'locked', agent: 'claude' });
+  assert.equal(by(result.issues)[4].state, 'claimable');
+  assert.deepEqual(result.locks.map((l) => `${l.type}:${l.number}:${l.agent}`).sort(), ['issue:2:codex', 'issue:3:claude']);
+  assert.deepEqual(result.heartbeats.map((h) => h.agent).sort(), ['codex/1', 'grok/1']);
+  assert.deepEqual(result.fixedCounts, { lock_lapsed: 2, lock_doubled: 1 });
+  assert.deepEqual(result.labelled.needsHuman, [{ number: 7, type: 'issue', agent: '' }]);
+  assert.deepEqual(result.labelled.hold.map((h) => h.number).sort(), [33, 34]);
+  const fix = result.overdue.find((o) => o.key === 'fix:31');
+  assert.deepEqual([fix.kind, fix.number, fix.since], ['fix', 31, ago(3)]);
+  const quiet = result.overdue.find((o) => o.key === 'quiet:grok/1');
+  assert.deepEqual([quiet.number, quiet.agent], [null, 'grok/1']);
+});
+
+test('sweep: only work in focus is waiting for an agent; Needs you says what each item holds up', async () => {
+  const issues = [
+    issue(1, ['couchy-ux/approved']), // ready for days, but outside focus
+    issue(2), // ready for days, in focus
+    issue(5, ['swarm/needs-human'], { body: 'Which one?' }),
+    issue(6, undefined, { body: 'Blocked by #5.' }),
+    issue(7, ['couchy-ux/approved'], { body: 'Blocked by #6.' }),
+    issue(8, ['swarm/needs-human']),
+  ];
+  const { overdue } = await sweep(fake({ issues, blockers: { 6: [5], 7: [6] }, blocking: { 8: [1] } }), { now: NOW, limits: LIMITS });
+  const lines = (section) => overdue.filter((o) => o.section === section).map((o) => o.line);
+  assert.deepEqual(lines('Waiting for an agent').map((l) => l.split(' ')[0]), ['#2'], '#1 is ready too, but outside focus');
+  assert.deepEqual(lines('Needs you'), [
+    '#5 Issue 5. Holds up #6 (in focus), and 1 more further down.',
+    '#8 Issue 8. Holds up #1.',
+  ]);
+  // swarm/blocked follows the blockers: on while one is open, off once none is or the item closes.
+  const tagged = [issue(30), issue(31, ['couchy-ux/approved', 'swarm/blocked']), issue(32, ['couchy-ux/approved', 'swarm/blocked'])];
+  const done = issue(33, ['area/app', 'swarm/blocked'], { state: 'closed', stage: 'completed' });
+  const gh = fake({ issues: tagged, closed: [done], blockers: { 30: ['#9'], 31: ['#9'] } });
+  await sweep(gh, { now: NOW, limits: LIMITS });
+  assert.deepEqual(gh.log.filter((l) => l.includes('swarm/blocked')), ['add 30 swarm/blocked', 'remove 32 swarm/blocked', 'remove 33 swarm/blocked']);
+  // Merged work waiting for the owner's QA is on the desk too.
+  const withQA = await sweep(fake({ qa: [issue(9, ['area/app'], { stage: 'qa', state: 'closed', updated_at: ago(3) })] }), { now: NOW, limits: LIMITS });
+  assert.deepEqual(withQA.overdue.filter((o) => o.section === 'Waiting for your review').map((o) => [o.line, o.since]), [['#9 Issue 9', ago(3)]]);
+});
+
+test('sweep: an agent with several heartbeat comments is listed once, by its newest', async () => {
+  const comments = (...hours) => ({ 90: hours.map(([agent, h], i) => ({ id: i + 1, body: `<!-- agent-heartbeat: ${agent} -->`, updated_at: ago(h) })) });
+  const desk = issue(90, ['swarm/desk']);
+  const stale = await sweep(fake({ issues: [desk], comments: comments(['grok', 30], ['grok', 12], ['grok', 20]) }), { now: NOW, limits: LIMITS });
+  const quiet = stale.overdue.filter((o) => o.kind === 'quiet');
+  assert.deepEqual(quiet.map((o) => [o.key, o.since]), [['quiet:grok', ago(12)]]);
+  assert.match(quiet[0].line, /last ticked 12 hours ago/);
+  // A fresh comment beside stale ones means the agent is ticking.
+  const ticking = await sweep(fake({ issues: [desk], comments: comments(['grok', 30], ['grok', 1]) }), { now: NOW, limits: LIMITS });
+  assert.deepEqual(ticking.overdue.filter((o) => o.kind === 'quiet'), []);
+});
+
+test('counters: a newly labelled item adds one; the first run only records', () => {
+  const now = { needsHuman: [{ number: 7, type: 'issue', agent: 'claude' }], hold: [{ number: 34, agent: '' }] };
+  const first = countLabelled(readCounters('no marker here'), now);
+  assert.deepEqual(first, { needsHuman: {}, hold: {}, labelled: { needsHuman: [7], hold: [34] } });
+  const second = countLabelled(readCounters(deskBody([], NOW, first)), {
+    needsHuman: [...now.needsHuman, { number: 9, type: 'pull', agent: 'codex' }], hold: [],
+  });
+  assert.deepEqual(second.needsHuman, { 'pull|codex': 1 });
+  assert.deepEqual(second.labelled, { needsHuman: [7, 9], hold: [] });
+  // #34 comes back on hold: counted again.
+  const third = countLabelled(readCounters(deskBody([], NOW, second)), { needsHuman: now.needsHuman, hold: now.hold });
+  assert.deepEqual(third.hold, { '': 1 });
+  assert.equal(readCounters('<!-- swarm-counters: {oops -->').fresh, true);
+});
+
+test('desk: comments can be turned off; the body still carries state and counters', async () => {
+  const gh = fake({ issues: [issue(90, ['swarm/desk'], { body: '' })] });
+  const overdue = [{ section: 'Needs you', key: 'human:7', line: '#7 x' }];
+  const counters = await writeDesk(gh, { desk: await gh.issue(90), overdue, fixed: ['f'], labelled: { needsHuman: [], hold: [] }, now: NOW, comments: false });
+  assert.deepEqual(gh.log, ['edit 90']);
+  assert.match((await gh.issue(90)).body, /agent-desk-state: \["human:7"\] -->\n<!-- swarm-counters: /);
+  assert.deepEqual(counters.labelled, { needsHuman: [], hold: [] });
+});
+
+test('desk: created on the first run with a counters marker', async () => {
+  const gh = fake();
+  await writeDesk(gh, { desk: null, overdue: [], fixed: [], labelled: { needsHuman: [], hold: [] }, now: NOW });
+  assert.match((await gh.issue(999)).body, /swarm-counters: /);
+});
+
+test('sweep metrics: one series per item, limits in seconds', () => {
+  const reg = registry();
+  sweepMetrics(reg, {
+    result: {
+      pulls: [{ number: 30, state: 'needs_review', agent: '' }], issues: [{ number: 3, state: 'locked', agent: 'claude' }],
+      locks: [{ number: 3, agent: 'claude', type: 'issue', since: ago(1) }], heartbeats: [{ agent: 'grok/1', at: ago(20) }],
+      overdue: [{ kind: 'quiet', number: null, agent: 'grok/1', since: ago(20) }, { kind: 'human', number: 6, agent: '', since: null }],
+      fixedCounts: { lock_lapsed: 2, lock_doubled: 1 },
+    },
+    counters: { needsHuman: { 'issue|claude': 3 }, hold: {} }, migrated: 0, limits: LIMITS, now: NOW, startedAt: NOW - 4000, rateLimit: 4321,
+  });
+  const out = reg.render();
+  assert.match(out, /swarm_pulls\{number="30",state="needs_review",agent=""\} 1\n/);
+  assert.match(out, /swarm_lock_age_seconds\{number="3",agent="claude",type="issue"\} 3600\n/);
+  assert.match(out, /swarm_overdue_age_seconds\{number="",kind="quiet",agent="grok\/1"\} 72000\n/);
+  assert.match(out, /swarm_overdue_age_seconds\{number="6",kind="human",agent=""\} 0\n/);
+  assert.match(out, /swarm_limit_seconds\{limit="claim"\} 5400\n/);
+  assert.match(out, /swarm_limit_seconds\{limit="heartbeat"\} 28800\n/);
+  assert.match(out, /swarm_sweep_fixed\{action="label_migrated"\} 0\n/);
+  assert.match(out, /swarm_needs_human_total\{type="issue",agent="claude"\} 3\n/);
+  assert.match(out, /swarm_hold_total\{agent=""\} 0\n/);
+  assert.match(out, /swarm_job_duration_seconds 4\n/);
+  assert.match(out, /swarm_github_rate_limit_remaining 4321\n/);
+});
+
+test('sweep metrics: an agent with several heartbeat comments reports its newest', () => {
+  const reg = registry();
+  sweepMetrics(reg, {
+    result: {
+      pulls: [], issues: [], locks: [], overdue: [], fixedCounts: { lock_lapsed: 0, lock_doubled: 0 },
+      heartbeats: [{ agent: 'grok', at: ago(16) }, { agent: 'grok', at: ago(8) }, { agent: 'grok', at: ago(14) }],
+    },
+    counters: { needsHuman: {}, hold: {} }, limits: LIMITS, now: NOW,
+  });
+  assert.match(reg.render(), new RegExp(`swarm_agent_last_tick_timestamp_seconds\\{agent="grok"\\} ${(NOW - 8 * 3_600_000) / 1000}\\n`));
+});
+
+test('sweep metrics: each agent seen in a run has its counters, at 0 until it is counted', () => {
+  // increase() reads nothing from a series that is born at 1, so the 0 has to be there first.
+  const reg = registry();
+  sweepMetrics(reg, {
+    result: {
+      pulls: [{ number: 30, state: 'needs_review', agent: 'codex' }], issues: [], locks: [{ number: 3, agent: 'claude', type: 'issue', since: ago(1) }],
+      heartbeats: [], overdue: [], fixedCounts: { lock_lapsed: 0, lock_doubled: 0 },
+    },
+    counters: { needsHuman: { 'issue|claude': 3 }, hold: {} }, limits: LIMITS, now: NOW,
+  });
+  const out = reg.render();
+  assert.match(out, /swarm_needs_human_total\{type="issue",agent="claude"\} 3\n/);
+  assert.match(out, /swarm_needs_human_total\{type="pull",agent="claude"\} 0\n/);
+  assert.match(out, /swarm_needs_human_total\{type="pull",agent="codex"\} 0\n/);
+  assert.match(out, /swarm_needs_human_total\{type="issue",agent=""\} 0\n/);
+  assert.match(out, /swarm_hold_total\{agent="codex"\} 0\n/);
+});
+
+test('counters: a marker of the wrong shape is a fresh start', () => {
+  const marker = (c) => `<!-- swarm-counters: ${JSON.stringify(c)} -->`;
+  const ok = { needsHuman: { 'issue|claude': 3 }, hold: {}, labelled: { needsHuman: [7], hold: [] } };
+  assert.equal(readCounters(marker(ok)).fresh, false);
+  assert.equal(readCounters(marker({ ...ok, hold: 'ab' })).fresh, true);
+  assert.equal(readCounters(marker({ ...ok, needsHuman: { 'issue|claude': '3' } })).fresh, true);
+  assert.equal(readCounters(marker({ ...ok, labelled: { needsHuman: 'x', hold: [] } })).fresh, true);
+});
+
+test('desk: with comments off, the body does not promise one', () => {
+  assert.match(deskBody([], NOW), /A comment is added once/);
+  const quiet = deskBody([], NOW, undefined, { comments: false });
+  assert.doesNotMatch(quiet, /A comment is added/);
+  assert.match(quiet, /heartbeats/);
+});
+
+test('client: remembers the rate limit left', async () => {
+  const gh = client({ token: 't', repo: 'a/b', fetchImpl: async () => ({ ok: true, status: 200, json: async () => [], headers: new Headers({ 'x-ratelimit-remaining': '4999' }) }) });
+  assert.equal(gh.rateLimitRemaining(), null);
+  await gh.labels();
+  assert.equal(gh.rateLimitRemaining(), 4999);
+});
+
+test('reviewed: status returns the state it posted', async () => {
+  const gh = fake({ pulls: [pull(40, ['swarm/pr'])] });
+  const { line, state } = await status(gh, (await gh.openPulls())[0]);
+  assert.equal(state, 'pending');
+  assert.match(line, /^#40: pending/);
+});
+
+test('pullState: first match wins', () => {
+  const ctx = { reviews: [], checks: [], pushedAt: ago(1), gated: false };
+  assert.equal(pullState(pull(1, ['swarm/pr', 'swarm/hold'], { draft: true }), ctx), 'draft');
+  assert.equal(pullState(pull(1, ['swarm/pr', 'swarm/hold', 'swarm/needs-human']), ctx), 'needs_human');
+  assert.equal(pullState(pull(1, ['swarm/pr', 'swarm/hold']), ctx), 'hold');
+  assert.equal(pullState(pull(1, ['swarm/pr', 'conflicts-with-main']), ctx), 'needs_work');
+  assert.equal(agentOf(pull(1, ['swarm/pr'], { user: { login: 'couchy-codex[bot]' } })), 'codex');
+  assert.equal(agentOf(pull(1, ['swarm/pr'])), '');
+});
+
+test('desk: nothing new means no comment; an empty desk says so', async () => {
+  const overdue = [{ section: 'Needs you', key: 'human:7', line: '#7 x' }];
+  const gh = fake({ issues: [issue(90, ['swarm/desk'], { body: deskBody(overdue, NOW) })] });
+  await writeDesk(gh, { desk: await gh.issue(90), overdue, fixed: [], now: NOW });
+  assert.deepEqual(gh.log, ['edit 90']);
+  assert.match(deskBody([], NOW), /Nothing is overdue\./);
+  const fresh = fake();
+  await writeDesk(fresh, { desk: null, overdue, fixed: [], now: NOW });
+  assert.deepEqual(fresh.log, ['create Agent desk', 'comment 999']);
+});
+
+test('desk: comments only for what waits on the owner, and not again for an item back within a day', async () => {
+  const human = { section: 'Needs you', key: 'human:7', line: '#7 x' };
+  const ready = { section: 'Waiting for an agent', key: 'ready:4', line: '#4 ready' };
+  const gh = fake({ issues: [issue(90, ['swarm/desk'], { body: '' })] });
+  const run = async (overdue, hours) => {
+    gh.log.length = 0;
+    await writeDesk(gh, { desk: await gh.issue(90), overdue, fixed: [], now: NOW + hours * 3600_000 });
+    return gh.log;
+  };
+  assert.deepEqual(await run([ready], 0), ['edit 90'], 'the ready queue is listed, not announced');
+  assert.deepEqual(await run([human, ready], 1), ['edit 90', 'comment 90']);
+  assert.doesNotMatch((await gh.comments(90)).at(-1).body, /#4/);
+  assert.deepEqual(await run([], 2), ['edit 90']);
+  assert.deepEqual(await run([human], 3), ['edit 90'], 'off the desk for a run: still remembered');
+  assert.deepEqual(await run([], 4), ['edit 90']);
+  assert.deepEqual(await run([human], 28), ['edit 90', 'comment 90'], 'gone for over a day: new again');
+});
+
+test('desk: merged work in Review is listed, not announced', async () => {
+  const qa = { section: 'Waiting for your review', key: 'qa:5', line: '#5 merged' };
+  const gh = fake({ issues: [issue(90, ['swarm/desk'], { body: '' })] });
+  await writeDesk(gh, { desk: await gh.issue(90), overdue: [qa], fixed: [], now: NOW });
+  assert.deepEqual(gh.log, ['edit 90'], 'every merge that needs QA would otherwise be a notification');
+  assert.match((await gh.issue(90)).body, /#5 merged/);
+});
+
+test('a tick goes on to the next job until its time is spent', async () => {
+  const at = (min) => ({ startedAt: new Date(NOW - min * 60_000).toISOString(), now: NOW });
+  assert.deepEqual(mayContinue(at(5)), { ok: true, left: 40 });
+  assert.equal(mayContinue({ ...at(18.5), ceiling: 30 }).left, 11);
+  assert.equal(mayContinue(at(50)).left, 0);
+  assert.equal(mayContinue(at(19.9)).ok, true);
+  assert.match(mayContinue(at(25)).why, /25 minutes/);
+  assert.equal(mayContinue({ ...at(5), minutes: 4 }).ok, false);
+  assert.match(mayContinue({ startedAt: undefined }).why, /no start time/);
+
+  // A PR this session wrote is not offered back to it for review.
+  const mine = pull(20, ['swarm/pr'], { body: 'Closes #1' });
+  const theirs = pull(21, ['swarm/pr'], { body: 'Closes #2' });
+  const issues = [issue(1, ['couchy-ux/approved', 'swarm/agent/codex']), issue(2, ['couchy-ux/approved', 'swarm/agent/grok'])];
+  let job = await next(fake({ issues, pulls: [mine, theirs] }), { me: 'codex' });
+  assert.deepEqual([job.job, job.pull], ['review', 20]);
+  job = await next(fake({ issues, pulls: [mine, theirs] }), { me: 'codex', wrote: new Set([20]) });
+  assert.deepEqual([job.job, job.pull], ['review', 21]);
+});
+
+const verdict = (v, h = 0) => by({ body: `<!-- agent: codex verdict: ${v} -->`, state: 'COMMENTED', user: { login: 'owner', type: 'User' }, submitted_at: ago(h) });
+
+test('reviewed status: the verdict and the hold labels, posted once', async () => {
+  const pr = pull(40, ['swarm/pr']);
+  const state = (p, reviews) => reviewedStatus(p, reviews).state;
+  assert.equal(state(pr, []), 'pending');
+  assert.equal(state(pr, [verdict('changes')]), 'failure');
+  assert.equal(state(pr, [verdict('changes', 2), verdict('ok')]), 'success');
+  assert.equal(state(pull(40, ['swarm/pr', 'swarm/needs-human']), [verdict('ok')]), 'pending');
+  assert.equal(state(pull(40, ['swarm/pr', 'swarm/hold']), [verdict('ok')]), 'pending');
+  assert.equal(state(pull(40, []), []), 'success', "a person's PR is not gated");
+
+  const gh = fake({ pulls: [pr], reviews: { 40: [verdict('ok')] } });
+  assert.match(await report(gh, pr), /#40: success/);
+  assert.match(await report(gh, pr), /unchanged/);
+  assert.deepEqual(gh.log, ['status sha40 success']);
+});
+
+test("`reviewed` gates only what merges into main: a held, stacked pull request is not offered for merging", async () => {
+  // The base is another pull request's branch, where nothing is required.
+  const stacked = (labels, extra = {}) => pull(50, ['swarm/pr', ...labels], { base: { ref: 'claude-3/parent' }, ...extra });
+  const job = async (pr, reviews = {}) => (await next(fake({ pulls: [pr], required: ['reviewed'], reviews }), { me: 'codex', doClaim: false })).job;
+  assert.notEqual(await job(stacked(['swarm/hold'])), 'merge');
+  assert.notEqual(await job(stacked(['swarm/hold']), { 50: [verdict('ok')] }), 'merge');
+  assert.equal(await job(stacked([])), 'review', 'with no verdict it is reviewed first, as where nothing gates it');
+  assert.equal(await job(stacked([]), { 50: [verdict('ok')] }), 'merge');
+  assert.equal(await job(stacked(['swarm/hold'], { auto_merge: {} })), 'hold', 'one already set to merge is taken off');
+  // On main nothing changes, and neither does a pull request whose base isn't given.
+  assert.equal(await job(pull(50, ['swarm/pr', 'swarm/hold'], { base: { ref: 'main' } })), 'merge');
+  assert.equal(await job(pull(50, ['swarm/pr', 'swarm/hold'])), 'merge');
+});
+
+test('swarm/review-only: agents review a person\'s PR and the gate holds it, but nobody fixes, continues or merges it', async () => {
+  const pr = pull(80, ['swarm/review-only']);
+  assert.equal(isReviewOnly(pr), true);
+  assert.equal(isSwarmPull(pr), false, 'not the swarm\'s');
+  assert.equal(isSwarmPull(pull(80, ['swarm/review-only', 'swarm/pr'])), false, 'review-only wins over swarm/pr');
+  assert.equal(isReviewOnly(pull(80, ['swarm/review-only', 'swarm/hands-off'])), false, 'hands-off wins over review-only');
+
+  // The gate applies.
+  const state = (p, reviews) => reviewedStatus(p, reviews).state;
+  assert.equal(state(pr, []), 'pending');
+  assert.equal(state(pr, [verdict('changes')]), 'failure');
+  assert.equal(state(pr, [verdict('ok')]), 'success');
+  assert.equal(state(pull(80, ['swarm/review-only', 'swarm/hold']), [verdict('ok')]), 'pending');
+
+  // It is reviewed, and the job says to leave merging to its author.
+  let job = await next(fake({ pulls: [pr] }), { me: 'codex' });
+  assert.deepEqual([job.job, job.pull, job.reviewOnly], ['review', 80, true]);
+  // Never a fix, even when red or asked for changes.
+  const red = { checks: { sha80: [{ name: 'check', conclusion: 'failure' }] } };
+  job = await next(fake({ pulls: [pull(80, ['swarm/review-only', 'conflicts-with-main'])], ...red }), { me: 'codex' });
+  assert.equal(job.job, 'review');
+  job = await next(fake({ pulls: [pr], reviews: { 80: [verdict('changes', 2)] }, pushed: { sha80: ago(3) } }), { me: 'codex' });
+  assert.equal(job.job, 'none', 'its author fixes it');
+  // Never set to merge or unset, gated or not.
+  for (const required of [[], ['reviewed']]) {
+    job = await next(fake({ pulls: [pr], reviews: { 80: [verdict('ok')] }, required }), { me: 'codex' });
+    assert.equal(job.job, 'none');
+    job = await next(fake({ pulls: [{ ...pr, auto_merge: {}, labels: L('swarm/review-only', 'swarm/hold') }], reviews: { 80: [verdict('ok')] }, required }), { me: 'codex' });
+    assert.equal(job.job, 'none', 'auto-merge its author set stays as it is');
+  }
+  // A draft is not carried on.
+  job = await next(fake({ pulls: [{ ...pr, draft: true }] }), { me: 'codex', doClaim: false });
+  assert.equal(job.job, 'none');
+});
+
+test("a required check's real run is waited for, whatever skipped run hides it", () => {
+  const at = (m) => `2026-11-10T08:${String(m).padStart(2, '0')}:00Z`;
+  const run = (name, m, conclusion, status = 'completed') => ({ id: m, name, status, conclusion, started_at: at(m) });
+  const wait = (...checks) => checkToWaitFor(['simulator', 'check', 'reviewed'], checks);
+  const passed = run('check', 1, 'success');
+  // A lock label's skipped run, newer than the real one still going.
+  assert.equal(wait(passed, run('simulator', 40, null, 'in_progress'), run('simulator', 43, 'skipped')), 'Waiting for simulator');
+  assert.equal(wait(passed, run('simulator', 40, 'failure'), run('simulator', 43, 'skipped')), 'simulator failed');
+  assert.equal(wait(passed, run('simulator', 40, 'success'), run('simulator', 43, 'skipped')), null);
+  assert.equal(wait(passed, run('simulator', 40, 'failure'), run('simulator', 50, 'success')), null, 'the newest real run counts');
+  assert.equal(wait(passed, run('simulator', 40, 'success'), run('simulator', 50, null, 'queued')), 'Waiting for simulator');
+  assert.equal(wait(passed, run('simulator', 40, 'success'), { ...run('simulator', 50, null, 'queued'), started_at: null }), 'Waiting for simulator');
+  assert.equal(wait(passed, run('simulator', 40, 'cancelled'), run('simulator', 41, 'success')), null);
+  assert.equal(wait(passed, run('simulator', 40, 'timed_out')), 'simulator failed');
+  // A docs-only PR's simulator only ever skips, and that is a pass.
+  assert.equal(wait(passed, run('simulator', 40, 'skipped')), null);
+  // Nothing has reported yet: GitHub itself waits for the check to exist.
+  assert.equal(wait(), null);
+  // What isn't required isn't waited for, and neither is `reviewed` itself.
+  assert.equal(wait(passed, run('smoke', 1, 'failure'), run('reviewed', 1, 'failure')), null);
+});
+
+test('reviewed status: an ok verdict is not posted while a required check has not really passed', async () => {
+  const pr = (extra: Untyped = {}) => ({ ...pull(1, ['swarm/pr']), base: { ref: 'main' }, ...extra });
+  const going = { sha1: [{ id: 1, name: 'simulator', status: 'in_progress', conclusion: null, started_at: ago(1) }, { id: 2, name: 'simulator', status: 'completed', conclusion: 'skipped', started_at: ago(0.5) }] };
+  const of = async (p, opts?): Promise<Untyped> => { const gh = fake({ required: ['simulator', 'reviewed'], checks: going, ...opts }); return [(await status(gh, p)).state, gh.log]; };
+  assert.equal((await of(pr(), { reviews: { 1: [verdict('ok')] } }))[0], 'pending');
+  assert.equal((await of(pr(), { reviews: { 1: [verdict('ok')] }, checks: {} }))[0], 'success');
+  assert.equal((await of(pr(), { reviews: { 1: [verdict('ok')] }, required: [] }))[0], 'success', 'nothing is required, or the rules cannot be read');
+  // Without an ok there is nothing to hold, and the checks aren't asked for.
+  for (const reviews of [{}, { 1: [verdict('changes')] }]) assert.ok(!(await of(pr(), { reviews }))[1].some((l) => l.startsWith('all checks')));
+  // A person's PR is theirs: its `reviewed` doesn't wait.
+  const [state, log] = await of({ ...pr(), labels: [] }, {});
+  assert.deepEqual([state, log.some((l) => l.startsWith('all checks'))], ['success', false]);
+});
+
+test("github: every run of a check is read, and a branch's required checks once", async () => {
+  const asked = [];
+  const gh = client({ token: 't', repo: 'o/r', fetchImpl: async (url) => {
+    asked.push(new URL(url).pathname + new URL(url).search);
+    return { ok: true, status: 200, json: async () => (url.includes('/rules/') ? [{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'check' }] } }] : { check_runs: [{ id: 1 }] }) };
+  } });
+  assert.deepEqual(await gh.allChecks('abc'), [{ id: 1 }]);
+  assert.match(asked[0], /\/commits\/abc\/check-runs\?filter=all&per_page=100&page=1$/);
+  assert.deepEqual([await gh.requiredChecks(), await gh.requiredChecks('main'), await gh.requiredChecks('next')], [['check'], ['check'], ['check']]);
+  assert.equal(asked.filter((a) => a.includes('/rules/branches/main')).length, 1);
+});
+
+test('reviewed status: with REVIEWED_CREATOR, another account\'s status does not count', async () => {
+  const pr = pull(41, ['swarm/pr']);
+  const reviews = [verdict('ok')];
+  const actions = { ...reviewedStatus(pr, reviews), context: 'reviewed', creator: { login: 'github-actions[bot]' } };
+  const gh = fake({ pulls: [pr], reviews: { 41: reviews }, statuses: { sha41: [actions] } });
+  assert.match(await report(gh, pr, { creator: '' }), /unchanged/);
+  assert.match(await report(gh, pr, { creator: 'getcouchy-swarm[bot]' }), /#41: success \(Reviewed ok\)$/);
+  assert.deepEqual(gh.log, ['status sha41 success']);
+});
+
+test('with reviewed required, auto-merge goes on when the PR opens and stays on', async () => {
+  const mine = pull(41, ['swarm/pr'], { body: 'Closes #1' });
+  const issues = [issue(1, ['couchy-ux/approved', 'swarm/focus', 'swarm/agent/codex'])];
+  let job = await next(fake({ issues, pulls: [mine], required: ['check', 'reviewed'] }), { me: 'codex', wrote: new Set([41]) });
+  assert.deepEqual([job.job, job.pull], ['merge', 41], 'even the PR this session just wrote');
+  job = await next(fake({ issues, pulls: [mine] }), { me: 'codex', wrote: new Set([41]) });
+  assert.equal(job.job, 'none', 'without the gate it waits for a verdict');
+  const held = { ...mine, auto_merge: {}, labels: [...mine.labels, { name: 'swarm/needs-human' }] };
+  job = await next(fake({ issues, pulls: [held], required: ['reviewed'], reviews: { 41: [verdict('ok')] } }), { me: 'codex' });
+  assert.equal(job.job, 'none', 'the check holds it; auto-merge stays on');
+  job = await next(fake({ issues, pulls: [{ ...mine, draft: true }], required: ['reviewed'] }), { me: 'codex', doClaim: false });
+  assert.deepEqual([job.job, job.pull, job.resumed], ['implement', 41, true], 'a draft is not set to merge; it is work to carry on');
+});
+
+test('a tick covers both repositories and takes the job that comes first', async () => {
+  const app = () => fake({ issues: [issue(3)] });
+  const agent = (extra: Untyped = {}) => fake({ repo: 'getcouchy/couchy-agent', issues: [issue(12)], ...extra });
+  // A review in the second repository comes before a new issue in the first.
+  let b = agent({ pulls: [pull(13, ['swarm/pr'])] });
+  let job = await nextAcross([app(), b], { me: 'codex' });
+  assert.deepEqual([job.repo, job.job, job.pull], ['getcouchy/couchy-agent', 'review', 13]);
+  // A PR this session wrote there is not its own to review; the first repository's issue is next.
+  const a = app();
+  job = await nextAcross([a, b], { me: 'codex', wrote: new Map([['getcouchy/couchy-agent', new Set([13])]]) });
+  assert.deepEqual([job.repo, job.job, job.issue, job.claimed], ['getcouchy/couchy', 'implement', 3, true]);
+  assert.deepEqual(a.log, ['add 3 swarm/agent/codex']);
+  // Nothing in the first: the second repository's queue, claimed there.
+  b = agent();
+  job = await nextAcross([fake(), b], { me: 'codex' });
+  assert.deepEqual([job.repo, job.issue], ['getcouchy/couchy-agent', 12]);
+  assert.deepEqual(b.log, ['add 12 swarm/agent/codex']);
+  // A repository the token can't read is named, not fatal.
+  const closed = { repo: 'getcouchy/secret', openPulls: async () => { throw Object.assign(new Error('nope'), { status: 404 }); } };
+  job = await nextAcross([fake(), closed], { me: 'codex' });
+  assert.equal(job.job, 'none');
+  assert.match(job.why, /getcouchy\/secret: can't read it/);
+});
+
+test('preflight: a clean main fast-forwards; anything else is left and explained', () => {
+  const repo = ({ branch = 'main', status = '', behind = 0, ahead = 0, ff = true }) => {
+    const calls = [];
+    let head = 'aaa';
+    const git = (...a) => {
+      calls.push(a.join(' '));
+      if (a[0] === 'rev-parse' && a[1] === '--abbrev-ref') return branch;
+      if (a[0] === 'status') return status.trim(); // as the real wrapper does, losing the first line's leading space
+      if (a[0] === 'rev-list') return String(a[2].startsWith('HEAD..') ? behind : ahead);
+      if (a[0] === 'rev-parse') return head;
+      if (a[0] === 'merge') { if (!ff) throw new Error('not ff'); head = 'bbb'; }
+      return '';
+    };
+    return { git, calls };
+  };
+  let r = repo({ behind: 3 });
+  assert.deepEqual(sync(r.git), { state: 'updated', branch: 'main', from: 'aaa', to: 'bbb' });
+  assert.ok(r.calls.includes('merge --ff-only origin/main'));
+  assert.equal(sync(repo({}).git).state, 'current');
+
+  for (const opts of [{ branch: 'codex/issue-12', behind: 3 }, { status: ' M api/x.go\n?? notes.txt', behind: 3 }]) {
+    r = repo(opts);
+    const left = sync(r.git);
+    assert.equal(left.state, 'left');
+    assert.ok(!r.calls.some((c) => c.startsWith('merge')), 'never pulls over work in progress');
+  }
+  assert.deepEqual(sync(repo({ status: ' M api/x.go\n?? notes.txt' }).git).dirty, ['api/x.go', 'notes.txt']);
+  assert.match(sync(repo({ behind: 1, ff: false }).git).why, /git refused/);
+
+  const left = { branch: 'codex/issue-12', dirty: ['api/x.go'] };
+  assert.equal(likelyWork(left, { me: 'codex', pulls: [pull(50, ['swarm/pr'], { head: { ref: 'codex/issue-12' } })] }).pull, 50);
+  const held = [issue(12, ['couchy-ux/approved', 'swarm/agent/codex']), issue(13, ['couchy-ux/approved', 'swarm/agent/grok'])];
+  assert.deepEqual(likelyWork(left, { me: 'codex', issues: held }).issues, [12]);
+  assert.match(likelyWork(left, { me: 'codex' }).advice, /Do not discard/);
+});
+
+test('preflight: a main ahead of origin is left alone, diverged or not', () => {
+  const git = (ahead, behind) => (...a) => {
+    if (a[0] === 'rev-parse' && a[1] === '--abbrev-ref') return 'main';
+    if (a[0] === 'rev-list') return String(a[2].startsWith('HEAD..') ? behind : ahead);
+    if (a[0] === 'merge') throw new Error('not ff');
+    return '';
+  };
+  const ahead = sync(git(2, 0));
+  assert.deepEqual([ahead.state, ahead.ahead], ['left', 2]);
+  assert.match(ahead.why, /2 commits that origin\/main lacks/);
+  assert.match(sync(git(1, 4)).why, /can't fast-forward/);
+});
+
+test('preflight: a detached checkout of origin/main is a place to tick from', () => {
+  const repo = ({ ahead = 0, behind = 0, status = '' }) => {
+    const calls = [];
+    const git = (...a) => {
+      calls.push(a.join(' '));
+      if (a[0] === 'rev-parse' && a[1] === '--abbrev-ref') return 'HEAD';
+      if (a[0] === 'status') return status;
+      if (a[0] === 'rev-list') return String(a[2].startsWith('HEAD..') ? behind : ahead);
+      return 'abc';
+    };
+    return { git, calls };
+  };
+  assert.equal(sync(repo({}).git).state, 'current');
+  const behind = repo({ behind: 2 });
+  assert.equal(sync(behind.git).state, 'updated');
+  assert.ok(behind.calls.includes('checkout --quiet --detach origin/main'));
+  assert.equal(sync(repo({ ahead: 1 }).git).state, 'left');
+  assert.equal(sync(repo({ status: 'M  api/x.go' }).git).state, 'left');
+  // Untracked files are not asked about, so a lock file can't hold a tick up.
+  assert.ok(behind.calls.includes('status --porcelain --untracked-files=no'));
+});
+
+test('a checkout that was left alone is the job: nothing is claimed or offered', async () => {
+  const left = { state: 'left', branch: 'main', dirty: ['api/x.go'], behind: 2, why: 'uncommitted changes' };
+  const gh = fake({ issues: [issue(3), issue(12, ['couchy-ux/approved', 'swarm/agent/codex'])], pulls: [pull(13, ['swarm/pr'])] });
+  const job = await firstJob([gh], left, { me: 'codex', doClaim: true });
+  assert.equal(job.job, 'checkout');
+  assert.deepEqual(job.issues, [12], 'names the held issue this is probably the start of');
+  assert.deepEqual(gh.log, [], 'no label added, no review offered');
+  // On the branch of a PR: the swarm's is mine to carry on unless another agent is on it now; a person's never.
+  const onBranch = { ...left, branch: 'grok/763' };
+  for (const [labels, owner, advice] of [
+    [['swarm/pr'], undefined, /no other agent is on it\. Lock it \(claim 50\), commit and push/],
+    [['swarm/pr', 'swarm/agent/codex'], undefined, /no other agent is on it/],
+    [['swarm/pr', 'swarm/agent/grok'], 'grok', /swarm\/agent\/grok is working on now\. Leave it exactly as it is/],
+    [[], null, /is a person's .*Leave it exactly/],
+  ]) {
+    const g = fake({ issues: [issue(3)], pulls: [pull(50, labels, { head: { ref: 'grok/763', sha: 'sha50' } })] });
+    const j = await firstJob([g], onBranch, { me: 'codex', doClaim: true });
+    assert.deepEqual([j.job, j.pull, j.owner], ['checkout', 50, owner]);
+    assert.match(j.advice, advice as RegExp);
+    assert.deepEqual(g.log, []);
+  }
+  // A current checkout goes on to the queue as before.
+  const fresh = fake({ issues: [issue(3)] });
+  assert.equal((await firstJob([fresh], { state: 'current', branch: 'main' }, { me: 'codex' })).issue, 3);
+  assert.deepEqual(fresh.log, ['add 3 swarm/agent/codex']);
+});
+
+test('focus: agents start only what is in focus, highest priority first, then what most work waits on', async () => {
+  // In focus: the sprint, its children, and what those wait on, down the chain. A description naming an item is not enough.
+  const seq = issue(1412, ['swarm/focus'], { body: 'Wave 1: #1300. Deferred: #1189.' });
+  const open = [seq, issue(1300, []), issue(1189, []), issue(30, []), issue(31, []), issue(32, []), issue(5, [], { body: 'Sequence: #1412 wave 2.' })];
+  const f = await focusOf(fake({ issues: open, subIssues: { 1412: [30] }, blockers: { 1412: ['#31'], 30: [32] } }), open);
+  assert.deepEqual([1412, 30, 31, 32].map((n) => f.of(issue(n))), [1412, 1412, 1412, 1412]);
+  assert.deepEqual([1300, 1189, 5].map((n) => f.of(open.find((i) => i.number === n))), [null, null, null], 'named in a description, or naming the sprint item');
+  // What a sprint item waits on may have been split: its sub-issues are what can be built.
+  const split = await focusOf(fake({ issues: open, subIssues: { 31: [32] }, blockers: { 1412: ['#31'] } }), open);
+  assert.equal(split.of(issue(32)), 1412);
+  const viaLink = await next(fake({ issues: [issue(3, ['couchy-ux/approved']), issue(1412, ['swarm/focus'], { stage: 'backlog' }), issue(30, ['couchy-ux/approved'])], subIssues: { 1412: [30] } }), { me: 'codex' });
+  assert.deepEqual([viaLink.issue, viaLink.focus], [30, 1412]);
+
+  const queue = () => [
+    issue(3, ['couchy-ux/approved']), // older, not in focus
+    issue(1412, ['swarm/focus'], { id: 'i1412' }),
+    issue(1402, ['couchy-ux/approved'], { parent: 'i1412' }),
+    issue(1403, ['couchy-ux/approved'], { parent: 'i1412' }),
+  ];
+  const subIssues = { 1412: [1402, 1403] };
+  let job = await next(fake({ issues: queue(), subIssues }), { me: 'codex' });
+  assert.deepEqual([job.issue, job.focus], [1402, 1412]);
+  // With nothing in focus claimable the tick starts nothing, though #3 is free.
+  const gh = fake({ issues: queue(), subIssues, blockers: { 1402: ['#9'], 1403: ['#9'] } });
+  job = await next(gh, { me: 'codex' });
+  assert.deepEqual([job.job, job.why], ['none', 'nothing in focus is claimable']);
+  assert.deepEqual(gh.log, []);
+  // A review still comes before a focused issue.
+  job = await next(fake({ issues: queue(), subIssues, pulls: [pull(60, ['swarm/pr'])] }), { me: 'codex' });
+  assert.equal(job.job, 'review');
+  // Across repositories, the focused issue wins; the home repository's unfocused one is not taken.
+  const a = fake({ issues: [issue(3, ['couchy-ux/approved'])] });
+  const b = fake({ repo: 'getcouchy/couchy-agent', issues: [issue(12)] });
+  job = await nextAcross([a, b], { me: 'codex' });
+  assert.deepEqual([job.repo, job.issue], ['getcouchy/couchy-agent', 12]);
+  assert.deepEqual(a.log, []);
+
+  // Priority first: urgent before high before none, whatever the order they come in.
+  const ranked = (issues, extra = {}) => next(fake({ issues, ...extra }), { me: 'codex', doClaim: false });
+  job = await ranked([issue(10, undefined, { priority: 'none' }), issue(11, undefined, { priority: 'high' }), issue(12, undefined, { priority: 'urgent' })]);
+  assert.equal(job.issue, 12);
+  // Between equals, the one more work waits on, down the whole chain of "Blocked by" lines.
+  const chain = () => [
+    issue(20, undefined, { priority: 'high' }),
+    issue(21, undefined, { priority: 'high' }),
+    issue(22, ['couchy-ux/approved'], { body: 'Blocked by #21.' }), // not in focus itself: still waits on #21
+    issue(23, ['couchy-ux/approved'], { body: 'Blocked by COUCHYUX-9 and #22.' }),
+    issue(24, undefined, { priority: 'urgent', body: 'Blocked by #20.' }), // urgent, but waits on #20: not a candidate
+  ];
+  job = await ranked(chain(), { blockers: { 24: ['#20'] } });
+  assert.equal(job.issue, 21, '#21 holds up #22 and #23; #20 holds up only #24');
+  // Plane's blocking relations count too.
+  job = await ranked(chain(), { blockers: { 24: ['#20'] }, blocking: { 20: [30, 31, 32] } });
+  assert.equal(job.issue, 20);
+  // Equal on both: the order they came in.
+  job = await ranked([issue(41), issue(40)]);
+  assert.equal(job.issue, 41);
+
+  // A part of an item being built takes its parent's place: what waits on the parent, then the parent's age.
+  const parts = (extra: Untyped = {}) => [
+    issue(50, undefined, { id: 'i50', stage: 'started', created_at: ago(300) }),
+    issue(51, undefined, { created_at: ago(200) }),
+    issue(52, undefined, { parent: 'i50', created_at: ago(1) }),
+    issue(53, ['couchy-ux/approved'], { body: 'Blocked by #50.', stage: 'backlog' }),
+    issue(54, ['couchy-ux/approved'], { body: 'Blocked by #51.', stage: 'backlog' }),
+    ...extra.more ?? [],
+  ];
+  job = await ranked(parts());
+  assert.equal(job.issue, 52, 'one item waits on each, and its parent is older than #51');
+  job = await ranked(parts({ more: [issue(55, ['couchy-ux/approved'], { body: 'Blocked by #51.', stage: 'backlog' })] }));
+  assert.equal(job.issue, 51, 'more waits on #51');
+
+  // A draft for work outside focus is not carried on; one in focus is.
+  const draft = (n) => pull(70, ['swarm/pr'], { draft: true, body: `Part of #${n}`, head: { sha: 'sha70', ref: `codex/${n}` } });
+  job = await next(fake({ issues: [issue(3, ['couchy-ux/approved'])], pulls: [draft(3)] }), { me: 'codex' });
+  assert.equal(job.job, 'none');
+  job = await next(fake({ issues: [issue(4)], pulls: [draft(4)] }), { me: 'codex' });
+  assert.deepEqual([job.job, job.pull, job.resumed], ['implement', 70, true]);
+  // A non-draft PR outside focus is still reviewed and fixed, so written work lands.
+  job = await next(fake({ issues: [issue(3, ['couchy-ux/approved'])], pulls: [pull(71, ['swarm/pr'], { body: 'Closes #3' })] }), { me: 'codex' });
+  assert.deepEqual([job.job, job.pull], ['review', 71]);
+});
+
+test('labels from before the swarm/ namespace are read as today\'s and moved across', async () => {
+  for (const [old, now] of [['agent/claude-2', 'swarm/agent/claude-2'], ['needs-human', 'swarm/needs-human'], ['merge/hold', 'swarm/hold'],
+    ['focus', 'swarm/focus'], ['agent-desk', 'swarm/desk'], ['needs/ios-sim', 'swarm/needs/ios-sim']]) {
+    assert.equal(canonical(old), now);
+    assert.equal(oldName(now), old);
+    assert.equal(canonical(now), now);
+  }
+  assert.equal(canonical('couchy-ux/approved'), 'couchy-ux/approved');
+  assert.equal(oldName('area/app'), null);
+
+  // An issue held under the old name is held: nobody else claims it, and its holder resumes it.
+  const old = () => [issue(1, ['couchy-ux/approved', 'swarm/focus', 'agent/' + 'grok']), issue(2, ['couchy-ux/approved', 'swarm/focus', 'needs/' + 'ios-sim'])];
+  assert.equal(await claim(fake({ issues: old() }), 1, 'codex'), false);
+  assert.deepEqual([(await next(fake({ issues: old() }), { me: 'grok' })).issue, (await next(fake({ issues: old() }), { me: 'grok' })).resumed], [1, true]);
+  assert.equal((await next(fake({ issues: old() }), { me: 'codex' })).job, 'none', 'the old needs/ label still gates');
+  assert.equal(reviewedStatus(pull(9, ['swarm/pr', 'merge/' + 'hold']), []).description, 'Held: swarm/hold');
+
+  // The sweep renames a label that only exists under its old name, and moves stragglers when both exist.
+  const log = [];
+  const gh = {
+    labels: async () => ['agent/' + 'codex', 'needs-human', 'swarm/needs-human', 'area/app', 'swarm/focus'].map((name) => ({ name })),
+    renameLabel: async (a, b) => log.push(`rename ${a} -> ${b}`),
+    labelled: async (name) => (name === 'needs-human' ? [{ number: 7 }] : []),
+    addLabel: async (n, name) => log.push(`add ${n} ${name}`),
+    removeLabel: async (n, name) => log.push(`remove ${n} ${name}`),
+  };
+  const moved = await migrateLabels(gh);
+  assert.deepEqual(log, ['rename agent/codex -> swarm/agent/codex', 'add 7 swarm/needs-human', 'remove 7 needs-human']);
+  assert.equal(moved.length, 2);
+});
+
+test('the client looks for a swarm label under its old name too, and removes both', async () => {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push(`${init.method} ${decodeURIComponent(url.replace('https://api.github.com/repos/o/r', ''))}`);
+    const body = url.includes('labels=focus') ? [{ number: 2, created_at: '2026-01-01' }] : url.includes('labels=swarm') ? [{ number: 5, created_at: '2026-02-01' }] : [];
+    return { ok: true, status: init.method === 'DELETE' ? 204 : 200, json: async () => body, text: async () => '' };
+  };
+  const gh = client({ token: 't', repo: 'o/r', fetchImpl });
+  assert.deepEqual((await gh.openIssues(['swarm/focus'])).map((i) => i.number), [2, 5], 'both names, oldest first');
+  await gh.removeLabel(9, 'swarm/agent/codex');
+  assert.deepEqual(calls.filter((c) => c.startsWith('DELETE')), ['DELETE /issues/9/labels/swarm/agent/codex', 'DELETE /issues/9/labels/agent/codex']);
+});
+
+test('a claim under both the old name and today\'s is one holder; stale tools are detected', () => {
+  const both = issue(763, ['couchy-ux/approved', 'agent/' + 'grok', 'swarm/agent/grok']);
+  assert.deepEqual(providers(both), ['grok']);
+  assert.equal(whyNotClaimable(both, {}), 'held by grok');
+
+  const git = (differs) => (...a) => { if (a[0] === 'diff' && differs) throw new Error('exit 1'); return ''; };
+  assert.equal(toolsStale(git(true)), true);
+  assert.equal(toolsStale(git(false)), false);
+});
+
+test('a builder tick builds what is in focus and nothing else; other ticks review focus first', async () => {
+  const seq = issue(1412, ['swarm/focus'], { stage: 'backlog' });
+  const issues = () => [issue(3, ['couchy-ux/approved']), seq, issue(1223, ['couchy-ux/approved']), issue(1224, ['couchy-ux/approved', 'swarm/agent/grok'])];
+  const subIssues = { 1412: [1223, 1224] };
+  const theirs = pull(60, ['swarm/pr'], { body: 'Closes #9', created_at: ago(5) });
+  const theirsFocus = pull(61, ['swarm/pr'], { body: 'Closes #1224', created_at: ago(1) });
+
+  // A builder skips the review and the older unfocused issue, and takes the focused one.
+  let gh = fake({ issues: issues(), subIssues, pulls: [theirs, theirsFocus] });
+  let job = await next(gh, { me: 'codex-focus-1', role: 'builder' });
+  assert.deepEqual([job.job, job.issue, job.focus], ['implement', 1223, 1412]);
+  assert.deepEqual(gh.log, ['add 1223 swarm/agent/codex-focus-1']);
+  // With nothing in focus left to take it stops, though #3 is free.
+  job = await next(fake({ issues: [issue(3, ['couchy-ux/approved']), seq], pulls: [theirs] }), { me: 'codex-focus-1', role: 'builder' });
+  assert.deepEqual([job.job, job.why], ['none', 'nothing in focus is claimable']);
+  // A PR in focus that needs work comes first, whoever opened it; one outside focus is not a builder's.
+  const mine = pull(62, ['swarm/pr'], { body: 'Closes #1223' });
+  job = await next(fake({ issues: issues(), subIssues, pulls: [mine], checks: { sha62: [{ name: 'check', conclusion: 'failure' }] } }), { me: 'codex-focus-1', role: 'builder' });
+  assert.deepEqual([job.job, job.pull], ['fix', 62]);
+  job = await next(fake({ issues: [seq], subIssues, pulls: [theirs], checks: { sha60: [{ name: 'check', conclusion: 'failure' }] } }), { me: 'codex-focus-1', role: 'builder' });
+  assert.equal(job.job, 'none');
+  // It turns auto-merge on for a PR in focus where reviewed is required, and leaves the others.
+  job = await next(fake({ issues: issues(), subIssues, pulls: [theirs, mine], required: ['reviewed'] }), { me: 'codex-focus-1', role: 'builder' });
+  assert.deepEqual([job.job, job.pull], ['merge', 62]);
+
+  // An ordinary tick reviews the PR in focus before an older one that isn't.
+  job = await next(fake({ issues: issues(), subIssues, pulls: [theirs, theirsFocus] }), { me: 'codex' });
+  assert.deepEqual([job.job, job.pull, job.focus], ['review', 61, true]);
+});
+
+test('swarm/hands-off takes an issue or a PR out of the agents\' hands', async () => {
+  const red = { sha70: [{ name: 'check', conclusion: 'failure' }] };
+  const mine = pull(70, ['swarm/pr', 'swarm/hands-off'], { body: 'Closes #1' });
+  // Not fixed, reviewed or set to merge, and the issue it closes is not offered as new work.
+  let gh = fake({ issues: [issue(1), issue(2, ['couchy-ux/approved', 'swarm/hands-off']), issue(3)], pulls: [mine], checks: red, required: ['reviewed'] });
+  const job = await next(gh, { me: 'codex' });
+  assert.deepEqual([job.job, job.issue], ['implement', 3]);
+  assert.equal(isSwarmPull(mine), false);
+  assert.equal(reviewedStatus(mine, []).state, 'success', 'the gate does not wait for an agent on it');
+  // A person's PR with no swarm label keeps its issue out of the queue too.
+  gh = fake({ issues: [issue(1), issue(3)], pulls: [pull(71, [], { body: 'Closes #1' })] });
+  assert.equal((await next(gh, { me: 'codex' })).issue, 3);
+});
+
+test('every label the sweep creates has a description GitHub will accept', () => {
+  for (const [name, color, description] of LABELS) {
+    assert.ok(description.length <= 100, `${name}: ${description.length} characters`);
+    assert.match(color, /^[0-9a-f]{6}$/);
+    assert.ok(name.startsWith('swarm/'));
+  }
+});
+
+const NO_QUEUE = { queue: { size: 0, items: [] }, rank: null };
+// What a general tick's functions could take besides the job offered: nothing.
+const READY0 = { fix: 0, 'auto-merge': 0, review: 0, resume: 0, start: 0 };
+/** Run an agent.mjs command on fake clients and read back the one line it wrote to TICK_EVENTS_FILE, less its time. */
+async function tickEvent(clients, cmd, args = []) {
+  const file = join(mkdtempSync(join(tmpdir(), 'tick-events-')), 'events.jsonl');
+  const { out, event } = await run(cmd, args, { clients, me: 'codex', can: new Set(), role: 'general', ceiling: 45, minutes: 20, entry: 'agent.mjs' });
+  await writeEvent(file, event);
+  const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  assert.equal(lines.length, 1);
+  const { at, ...line } = lines[0];
+  assert.ok(at.endsWith('Z') && Math.abs(Date.parse(at) - Date.now()) < 60_000, at);
+  return { out, line };
+}
+
+test('TICK_EVENTS_FILE: next writes the job it offered, with its title, and what it claimed', async () => {
+  const home = 'getcouchy/couchy';
+  const agent = 'getcouchy/couchy-agent';
+  // The fewest requests left on any client, whichever has answered.
+  const limited = (gh, left) => Object.assign(gh, { rateLimitRemaining: () => left });
+  let { line } = await tickEvent([limited(fake({ issues: [issue(3)] }), 4900), limited(fake({ repo: agent }), 4870), limited(fake({ repo: 'o/r' }), null)], 'next');
+  const three = { repo: home, number: 3, type: 'issue', title: 'Issue 3' };
+  assert.deepEqual(line, { v: 1, cmd: 'next', role: 'general', job: 'implement', function: 'start', ...three, claimed: [three], queue: { size: 1, items: [{ key: 3, repo: home, priority: 'none', unblocks: 0 }] }, rank: 1, ready: READY0, rateLimitRemaining: 4870 });
+
+  // A PR's job is on the PR; a fix takes its lock, a review takes none, and --look takes nothing.
+  const red = { sha20: [{ name: 'check', conclusion: 'failure' }] };
+  ({ line } = await tickEvent([fake({ pulls: [pull(20, ['swarm/pr'])], checks: red })], 'next'));
+  const twenty = { repo: home, number: 20, type: 'pull', title: 'PR 20' };
+  assert.deepEqual(line, { v: 1, cmd: 'next', role: 'general', job: 'fix', function: 'fix', ...twenty, claimed: [twenty], ...NO_QUEUE, ready: READY0, rateLimitRemaining: null });
+  ({ line } = await tickEvent([fake({ issues: [issue(3)] }), fake({ repo: agent, pulls: [pull(13, ['swarm/pr'])] })], 'next'));
+  assert.deepEqual(line, { v: 1, cmd: 'next', role: 'general', job: 'review', function: 'review', repo: agent, number: 13, type: 'pull', title: 'PR 13', claimed: [], queue: { size: 1, items: [{ key: 3, repo: home, priority: 'none', unblocks: 0 }] }, rank: null, ready: { ...READY0, start: 1 }, rateLimitRemaining: null });
+  const looked = fake({ issues: [issue(3)] });
+  ({ line } = await tickEvent([looked], 'next', ['--look']));
+  assert.deepEqual([line.job, line.number, line.claimed, looked.log], ['implement', 3, [], []]);
+  // A draft carried on is the PR's; my own lock on an issue with no PR is the issue's, held from now though taken before.
+  ({ line } = await tickEvent([fake({ issues: [issue(1)], pulls: [pull(20, ['swarm/pr'], { draft: true, body: 'Closes #1' })] })], 'next'));
+  assert.deepEqual([line.job, line.number, line.type, line.title, line.claimed], ['implement', 20, 'pull', 'PR 20', [twenty]]);
+  const held = fake({ issues: [issue(4, ['couchy-ux/approved', 'swarm/focus', 'swarm/agent/codex'])] });
+  ({ line } = await tickEvent([held], 'next'));
+  const four = { repo: home, number: 4, type: 'issue', title: 'Issue 4' };
+  assert.deepEqual([line.job, line.number, line.type, line.title, line.claimed, held.log], ['implement', 4, 'issue', 'Issue 4', [four], []]);
+
+  // Nothing to do: why, and what was passed by in each repository.
+  let out;
+  ({ out, line } = await tickEvent([fake({ issues: [issue(4, ['couchy-ux/approved', 'swarm/focus', 'swarm/needs/design'])] }), fake({ repo: agent })], 'next'));
+  assert.deepEqual(line, { v: 1, cmd: 'next', role: 'general', job: 'none', claimed: [], why: out.why, skipped: [{ repo: home, issue: 4, why: out.repos[0].skipped[0].why }], ...NO_QUEUE, ready: READY0, rateLimitRemaining: null });
+  assert.match(line.skipped[0].why, /needs design/);
+});
+
+test('more --skip passes over a job, whatever its kind, and offers the next', async () => {
+  const started = `--started=${new Date().toISOString()}`;
+  const red = (...n) => Object.fromEntries(n.map((i) => [`sha${i}`, [{ name: 'check', conclusion: 'failure' }]]));
+  const offer = async (clients, skip?) => {
+    const { out, line } = await tickEvent(clients, 'more', [started, ...(skip ? [`--skip=${skip}`] : [])]);
+    return { out, line, is: [out.job, out.pull ?? out.issue] };
+  };
+
+  // A fix; the next one, then a review, then a draft, then new work.
+  const all = () => [fake({
+    issues: [issue('COU-1'), issue('COU-2'), issue('COU-9')], checks: red(20, 21),
+    pulls: [pull(20, ['swarm/pr']), pull(21, ['swarm/pr']), pull(30, ['swarm/pr']), pull(40, ['swarm/pr'], { draft: true, body: 'Closes COU-9' })],
+  })];
+  assert.deepEqual((await offer(all())).is, ['fix', 20]);
+  assert.deepEqual((await offer(all(), '20')).is, ['fix', 21]);
+  assert.deepEqual((await offer(all(), '20,21')).is, ['review', 30]);
+  assert.deepEqual((await offer(all(), '20,21,30')).is, ['implement', 40]);
+  assert.deepEqual((await offer(all(), '20,21,30,40')).is, ['implement', 'COU-1']);
+  assert.deepEqual((await offer(all(), '20,21,30,COU-9')).is, ['implement', 'COU-1'], "a draft goes by its work item's key too");
+  assert.deepEqual((await offer(all(), '20,21,30,40,COU-1')).is, ['implement', 'COU-2']);
+  const { out } = await offer(all(), '20,21,30,40,COU-1,COU-2');
+  assert.deepEqual([out.job, out.why], ['none', 'getcouchy/couchy: nothing in focus is claimable but what you passed over']);
+  assert.deepEqual(out.repos[0].skipped.map((i) => [i.issue, i.why]), [['COU-1', 'you passed over it'], ['COU-2', 'you passed over it'], ['COU-9', 'PR #40 is already open for it']]);
+
+  // A lock of mine that couldn't come off doesn't bring back what I passed over.
+  const stuck = fake({ issues: [issue('COU-1', ['swarm/focus', 'swarm/agent/codex']), issue('COU-2')] });
+  assert.equal((await nextAcross([stuck], { me: 'codex', doClaim: false, skip: new Set(['COU-1']) })).issue, 'COU-2');
+
+  // An older key still names it, in a draft's body too, and a number is a pull request in its own repository.
+  assert.deepEqual((await offer([fake({ issues: [issue('COU-1', undefined, { aliases: ['COUCHYUX-7'] }), issue('COU-2')] })], 'COUCHYUX-7')).is, ['implement', 'COU-2']);
+  assert.equal((await offer([fake({ issues: [issue('COU-9', undefined, { aliases: ['COUCHYUX-9'] })], pulls: [pull(40, ['swarm/pr'], { draft: true, body: 'Closes COUCHYUX-9' })] })], 'COU-9')).out.job, 'none');
+  const two = () => [fake({ pulls: [pull(13, ['swarm/pr'])] }), fake({ repo: 'getcouchy/couchy-agent', pulls: [pull(13, ['swarm/pr'])] })];
+  assert.equal((await offer(two(), '13')).out.repo, 'getcouchy/couchy-agent');
+  assert.equal((await offer(two(), 'getcouchy/couchy-agent#13')).out.repo, 'getcouchy/couchy');
+
+  // Auto-merge is put right whatever was passed over: it takes a moment, and leaving it on can merge held work.
+  const held = fake({ pulls: [pull(50, ['swarm/pr', 'swarm/hold'], { auto_merge: {} })] });
+  assert.deepEqual((await offer([held], '50')).is, ['hold', 50]);
+  await assert.rejects(offer(all(), 'nonsense'), UsageError);
+});
+
+test('a job says how to pass over it, and the line says what was', async () => {
+  const gh = () => Object.assign(fake({ issues: [issue('COU-1'), issue('COU-2')] }), { setStage: async () => {} });
+  const { out: first } = await tickEvent([gh()], 'next');
+  assert.match(first.pass, /^node agent\.mjs more --started=\S+Z --skip=COU-1$/);
+  assert.equal(first.then, first.pass.replace(' --skip=COU-1', ''));
+
+  const started = new Date().toISOString();
+  const { out, line } = await tickEvent([gh()], 'more', [`--started=${started}`, '--wrote=57', '--skip=COU-1,20']);
+  assert.equal(out.then, `node agent.mjs more --started=${started} --wrote=57 --skip=COU-1,20`);
+  assert.equal(out.pass, `${out.then},COU-2`);
+  assert.deepEqual([line.passed, line.number, line.rank, line.queue.size], [['COU-1', 'getcouchy/couchy#20'], 2, 2, 2], 'the queue still has what was passed over');
+  assert.ok(!('passed' in (await tickEvent([gh()], 'more', [`--started=${started}`])).line));
+  assert.match((await tickEvent([fake(), fake({ repo: 'o/r', issues: [issue('COU-1')] })], 'more', [`--started=${started}`])).out.fit, /run claim COU-1 first/);
+  assert.match((await tickEvent([fake(), fake({ repo: 'o/r', pulls: [pull(13, ['swarm/pr'])] })], 'more', [`--started=${started}`])).out.pass, /--skip=o\/r#13$/);
+
+  // What takes a moment isn't passed over.
+  const held = fake({ pulls: [pull(50, ['swarm/pr', 'swarm/hold'], { auto_merge: {} })] });
+  assert.ok(!('pass' in (await tickEvent([held], 'next')).out));
+});
+
+test('more --skip passes over task-breakdown work too', async () => {
+  const wanted = (key) => issue(key, ['swarm/task-breakdown']);
+  const opts = { me: 'claude-task-breakdown-1', role: 'pm', doClaim: false };
+  assert.equal((await nextAcross([fake({ issues: [wanted('COU-1'), wanted('COU-2')] })], { ...opts, skip: new Set(['COU-1']) })).issue, 'COU-2');
+  const held = issue('COU-1', ['swarm/task-breakdown', 'swarm/agent/claude-task-breakdown-1']);
+  assert.equal((await nextAcross([fake({ issues: [held, wanted('COU-2')] })], { ...opts, skip: new Set(['COU-1']) })).issue, 'COU-2');
+});
+
+test('TICK_EVENTS_FILE: more and finish write what they released, with titles', async () => {
+  const home = 'getcouchy/couchy';
+  const mine = () => fake({ issues: [issue(1, ['couchy-ux/approved', 'swarm/agent/codex'])], pulls: [pull(50, ['swarm/pr', 'swarm/agent/codex'])] });
+  const released = [{ repo: home, number: 1, type: 'issue', title: 'Issue 1' }, { repo: home, number: 50, type: 'pull', title: 'PR 50' }];
+  let { out, line } = await tickEvent([mine()], 'more', [`--started=${new Date().toISOString()}`]);
+  assert.deepEqual(line, { v: 1, cmd: 'more', role: 'general', job: 'review', function: 'review', repo: home, number: 50, type: 'pull', title: 'PR 50', released, ...NO_QUEUE, ready: READY0, rateLimitRemaining: null });
+  assert.deepEqual(out.released, ['getcouchy/couchy#1', 'getcouchy/couchy#50'], 'what it prints is unchanged');
+  ({ line } = await tickEvent([fake({ issues: [issue(3)] })], 'more', [`--started=${new Date(Date.now() - 3_600_000).toISOString()}`]));
+  assert.deepEqual(line, { v: 1, cmd: 'more', role: 'general', job: 'none', released: [], why: '60 minutes into this tick (limit 20)', skipped: [], rateLimitRemaining: null });
+
+  const agent = fake({ repo: 'getcouchy/couchy-agent', issues: [issue(12, ['couchy-ux/approved', 'swarm/agent/codex'])] });
+  ({ out, line } = await tickEvent([mine(), agent], 'finish'));
+  assert.deepEqual(line, { v: 1, cmd: 'finish', role: 'general', released: [...released, { repo: 'getcouchy/couchy-agent', number: 12, type: 'issue', title: 'Issue 12' }], rateLimitRemaining: null });
+  assert.deepEqual(out, { finished: true, released: ['getcouchy/couchy#1', 'getcouchy/couchy#50', 'getcouchy/couchy-agent#12'] });
+});
+
+test('TICK_EVENTS_FILE: claim and release write the item, typed and titled, and the outcome', async () => {
+  const agent = 'getcouchy/couchy-agent';
+  const clients = () => [fake({ issues: [issue(3)] }), fake({ repo: agent, pulls: [pull(13, ['swarm/pr', 'swarm/agent/grok'], { pull_request: {} }), pull(14, ['swarm/pr', 'swarm/agent/codex'], { pull_request: {} })] })];
+  let { out, line } = await tickEvent(clients(), 'claim', ['3']);
+  const three = { repo: 'getcouchy/couchy', number: 3, type: 'issue', title: 'Issue 3' };
+  assert.deepEqual(line, { v: 1, cmd: 'claim', role: 'general', ...three, claimed: [three], rateLimitRemaining: null });
+  ({ out, line } = await tickEvent(clients(), 'claim', [`${agent}#13`]));
+  assert.equal(out.claimed, false);
+  assert.deepEqual(line, { v: 1, cmd: 'claim', role: 'general', repo: agent, number: 13, type: 'pull', title: 'PR 13', claimed: [], lost: true, rateLimitRemaining: null });
+
+  const both = clients();
+  ({ out, line } = await tickEvent(both, 'release', [`${agent}#14`, 'blocked on #9']));
+  const fourteen = { repo: agent, number: 14, type: 'pull', title: 'PR 14' };
+  assert.deepEqual(line, { v: 1, cmd: 'release', role: 'general', ...fourteen, released: [fourteen], rateLimitRemaining: null });
+  assert.deepEqual(both[1].log, ['remove 14 swarm/agent/codex', 'comment 14']);
+
+  // A title GitHub didn't give costs the field, not the line.
+  ({ line } = await tickEvent([fake({ issues: [issue(3, undefined, { title: undefined })] })], 'claim', ['3']));
+  const bare = { repo: 'getcouchy/couchy', number: 3, type: 'issue' };
+  assert.deepEqual(line, { v: 1, cmd: 'claim', role: 'general', ...bare, claimed: [bare], rateLimitRemaining: null });
+});
+
+test('TICK_EVENTS_FILE: a pull request names its work item, and a work item its open pull requests', async () => {
+  const home = 'getcouchy/couchy';
+  const gh = () => fake({
+    issues: [issue('COUCHYUX-7', ['couchy-ux/approved', 'swarm/focus', 'swarm/agent/codex'])],
+    pulls: [
+      pull(50, ['swarm/pr', 'swarm/agent/codex'], { body: 'Part of COUCHYUX-7 (1 of 2)' }),
+      pull(51, ['swarm/pr'], { body: 'Closes COUCHYUX-7.', pull_request: {} }),
+      pull(52, ['swarm/pr'], { body: 'Closes #3', pull_request: {} }),
+    ],
+  });
+  const seven = { repo: home, number: 7, type: 'issue', key: 'COUCHYUX-7', title: 'Issue COUCHYUX-7', pulls: [50, 51] };
+  const fifty = { repo: home, number: 50, type: 'pull', title: 'PR 50', workItem: 'COUCHYUX-7' };
+  let { line } = await tickEvent([gh()], 'finish');
+  assert.deepEqual(line, { v: 1, cmd: 'finish', role: 'general', released: [seven, fifty], rateLimitRemaining: null });
+
+  // The command's own item carries it too; a PR that names no work item by key carries nothing.
+  const one = { repo: home, number: 51, type: 'pull', title: 'PR 51', workItem: 'COUCHYUX-7' };
+  ({ line } = await tickEvent([gh()], 'claim', ['51']));
+  assert.deepEqual(line, { v: 1, cmd: 'claim', role: 'general', ...one, claimed: [one], rateLimitRemaining: null });
+  ({ line } = await tickEvent([gh()], 'claim', ['52']));
+  assert.deepEqual([line.workItem, line.pulls, line.claimed], [undefined, undefined, [{ repo: home, number: 52, type: 'pull', title: 'PR 52' }]]);
+
+  // Open pull requests that can't be read cost the links, not the line.
+  const closed = Object.assign(gh(), { openPulls: async () => { throw new Error('403'); } });
+  ({ line } = await tickEvent([closed], 'release', ['COUCHYUX-7']));
+  const bare = { repo: home, number: 7, type: 'issue', key: 'COUCHYUX-7' };
+  assert.deepEqual(line, { v: 1, cmd: 'release', role: 'general', ...bare, released: [bare], rateLimitRemaining: null });
+});
+
+test('TICK_EVENTS_FILE unset: nothing is written or asked of GitHub; a failed write is not the command\'s', async () => {
+  const gh = fake({ issues: [issue(3)] });
+  let asked = 0;
+  gh.issue = async () => { asked++; return issue(3); };
+  const { out, event } = await run('release', ['3'], { clients: [gh], me: 'codex' });
+  assert.deepEqual(out, { repo: 'getcouchy/couchy', issue: 3, released: true });
+  await writeEvent(undefined, event);
+  await writeEvent('', event);
+  assert.equal(asked, 0);
+
+  const errors = [];
+  const error = console.error;
+  console.error = (m) => errors.push(m);
+  try {
+    await writeEvent(join(mkdtempSync(join(tmpdir(), 'tick-events-')), 'missing', 'events.jsonl'), event);
+  } finally {
+    console.error = error;
+  }
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /^events: ENOENT/);
+});
+
+test('needs-human and hold: the comment, then the label, then the line the runner counts', async () => {
+  const agent = 'getcouchy/couchy-agent';
+  const comments = {};
+  const home = fake({ issues: [issue(3)], comments });
+  const other = fake({ repo: agent, pulls: [pull(13, ['swarm/pr'], { pull_request: {} })] });
+  let { out, line } = await tickEvent([home, other], 'needs-human', ['3', 'Keep the old rows or drop them? I would keep them.']);
+  assert.deepEqual(home.log, ['comment 3', 'add 3 swarm/needs-human'], 'the label pages with the latest comment, so it comes second');
+  assert.equal(comments[3][0].body, 'Keep the old rows or drop them? I would keep them.\n\n<!-- agent: codex -->');
+  assert.deepEqual(out, { repo: 'getcouchy/couchy', issue: 3, label: 'swarm/needs-human', commented: true, labelled: true });
+  assert.deepEqual(line, { v: 1, cmd: 'needs-human', role: 'general', repo: 'getcouchy/couchy', number: 3, type: 'issue', title: 'Issue 3', rateLimitRemaining: null });
+
+  ({ out, line } = await tickEvent([home, other], 'hold', [`${agent}#13`, 'Waits for #12 to merge.']));
+  assert.deepEqual(other.log, ['comment 13', 'add 13 swarm/hold']);
+  assert.deepEqual(line, { v: 1, cmd: 'hold', role: 'general', repo: agent, number: 13, type: 'pull', title: 'PR 13', rateLimitRemaining: null });
+
+  // A step that fails stops it there, says how far it got, and writes nothing.
+  const broken = (step) => Object.assign(fake({ issues: [issue(3)] }), { [step]: async () => { throw new Error(`${step}: 502`); } });
+  let gh = broken('comment');
+  let r = await run('needs-human', ['3', 'Which one?'], { clients: [gh], me: 'codex' });
+  assert.deepEqual([r.out.commented, r.out.labelled, r.out.error, r.event, gh.log], [false, false, 'comment: 502', null, []], 'no label without its comment');
+  gh = broken('addLabel');
+  r = await run('hold', ['3', 'Waits for #12.'], { clients: [gh], me: 'codex' });
+  assert.deepEqual([r.out.commented, r.out.labelled, r.out.error, r.event], [true, false, 'addLabel: 502', null]);
+
+  await assert.rejects(run('hold', ['3'], { clients: [fake()], me: 'codex' }), UsageError, 'what it waits for is required');
+  await assert.rejects(run('needs-human', ['nope', 'Which?'], { clients: [fake()], me: 'codex' }), UsageError);
+  await assert.rejects(run('shaped', [], { clients: [fake()], me: 'codex' }), /submit needs a work item's key/, 'the old name of submit still runs it');
+});
+
+test('task breakdown: a task-breakdown tick takes what the owner labelled, in focus first, then by priority; builders leave it alone', async () => {
+  const ask = (n, extra = {}) => issue(n, ['swarm/task-breakdown'], { stage: 'backlog', ...extra });
+  assert.equal(requestKind(issue(1, ['swarm/task-breakdown', 'swarm/design'])), 'design', 'design breaks it down too');
+  assert.equal(requestKind(issue(1)), null);
+  assert.equal(whyNotBreakdown(ask(1)), null);
+  assert.equal(whyNotBreakdown(ask(1, { stage: 'unstarted' })), null, 'Todo work can be broken down');
+  assert.match(whyNotBreakdown(ask(1, { stage: 'started' })), /Backlog and Todo/);
+  assert.match(whyNotBreakdown(issue(1, ['swarm/task-breakdown', 'swarm/agent/claude-1'], { stage: 'backlog' })), /held by claude-1/);
+  assert.match(whyNotBreakdown(issue(1, ['swarm/design', 'swarm/needs-human'], { stage: 'backlog' })), /needs-human/);
+  assert.match(whyNotClaimable(issue(1, ['swarm/focus', 'swarm/task-breakdown']), {}), /waiting for swarm\/task-breakdown/);
+
+  const breakdown = { me: 'claude-task-breakdown-1', role: 'pm' };
+  const queue = () => [
+    ask(10, { priority: 'urgent' }),
+    issue(11, ['swarm/design'], { stage: 'backlog', priority: 'low' }),
+    issue(12, ['swarm/task-breakdown', 'swarm/focus'], { stage: 'backlog', priority: 'none' }),
+    issue(13), // ready to build, but a task-breakdown tick builds nothing
+  ];
+  let job = await next(fake({ issues: queue() }), { ...breakdown, doClaim: false });
+  assert.deepEqual([job.job, job.kind, job.issue, job.focus], ['task-breakdown', 'task-breakdown', 12, 12], 'in focus first, whatever its priority');
+  const gh = fake({ issues: queue().filter((i) => i.number !== 12) });
+  job = await nextAcross([gh], breakdown);
+  assert.deepEqual([job.job, job.issue, job.claimed], ['task-breakdown', 10, true], 'then priority');
+  assert.deepEqual(gh.log, ['add 10 swarm/agent/claude-task-breakdown-1']);
+  job = await next(gh, breakdown);
+  assert.deepEqual([job.issue, job.resumed], [10, true], 'its own comes back first');
+  job = await next(fake({ issues: [issue(13), issue(14, ['swarm/task-breakdown'], { stage: 'started' })] }), breakdown);
+  assert.deepEqual([job.job, job.why, job.skipped], ['none', 'nothing is waiting for task breakdown', [{ issue: 14, why: 'in started: task breakdown is for Backlog and Todo' }]]);
+  // A builder skips a Todo item that is waiting for task breakdown.
+  job = await next(fake({ issues: [issue(20, ['swarm/focus', 'swarm/design']), issue(21)] }), { me: 'claude-1', doClaim: false });
+  assert.equal(job.issue, 21);
+});
+
+test('architect: an architect tick takes only swarm/tech-design work; a task-breakdown tick and a builder leave it alone', async () => {
+  const td = (n, extra = {}) => issue(n, ['swarm/tech-design'], { stage: 'backlog', ...extra });
+  assert.equal(requestKind(td(1)), 'tech-design');
+  assert.equal(requestKind(issue(1, ['swarm/tech-design', 'swarm/task-breakdown'])), 'tech-design', 'the technical design comes before the breakdown');
+  assert.equal(whyNotBreakdown(td(1)), null);
+  assert.match(whyNotClaimable(issue(1, ['swarm/tech-design']), {}), /waiting for swarm\/tech-design/);
+
+  const architect = { me: 'claude-architect-1', role: 'architect' };
+  const queue = () => [td(30, { priority: 'low' }), issue(31, ['swarm/task-breakdown'], { stage: 'backlog', priority: 'urgent' }), issue(32)];
+  let job = await next(fake({ issues: queue() }), { ...architect, doClaim: false });
+  assert.deepEqual([job.job, job.kind, job.issue], ['task-breakdown', 'tech-design', 30], 'its own kind, whatever else is more urgent');
+  const gh = fake({ issues: queue() });
+  job = await next(gh, architect);
+  assert.deepEqual([job.issue, job.claimed], [30, true]);
+  assert.deepEqual(gh.log, ['add 30 swarm/agent/claude-architect-1']);
+  job = await next(fake({ issues: queue() }), { me: 'claude-task-breakdown-1', role: 'pm', doClaim: false });
+  assert.deepEqual([job.kind, job.issue], ['task-breakdown', 31], 'a task-breakdown tick never takes a technical design');
+  job = await next(fake({ issues: [issue(31, ['swarm/task-breakdown'], { stage: 'backlog' })] }), architect);
+  assert.deepEqual([job.job, job.why], ['none', 'nothing is waiting for a technical design'], 'and an architect takes nothing else');
+  // A finished one keeps its label, in Review until its design PR merges: nobody takes it.
+  const finished = () => [td(33, { stage: 'qa' })];
+  for (const who of [architect, { me: 'claude-task-breakdown-1', role: 'pm' }, { me: 'claude-1' }]) {
+    assert.equal((await next(fake({ issues: finished() }), { ...who, doClaim: false })).job, 'none');
+  }
+  // A builder skips a Todo item that waits for its technical design.
+  job = await next(fake({ issues: [issue(40, ['swarm/focus', 'swarm/tech-design']), issue(41)] }), { me: 'claude-1', doClaim: false });
+  assert.equal(job.issue, 41);
+});
+
+test('sweep: a task-breakdown lock on Backlog work is fine; the desk lists work waiting for task breakdown', async () => {
+  const issues = [
+    issue(1, ['swarm/task-breakdown', 'swarm/agent/claude-task-breakdown-1'], { stage: 'backlog', updated_at: ago(1) }),
+    issue(2, ['swarm/design'], { stage: 'backlog', updated_at: ago(6) }),
+    issue(3, ['swarm/task-breakdown'], { stage: 'backlog', updated_at: ago(1) }), // not waiting long yet
+    issue(6, ['couchy-ux/approved', 'swarm/agent/claude-2'], { stage: 'backlog', updated_at: ago(1) }),
+  ];
+  const lockedAt = (name) => [{ event: 'labeled', label: { name }, created_at: ago(0.5) }];
+  const { overdue } = await sweep(fake({ issues, events: { 1: lockedAt('swarm/agent/claude-task-breakdown-1'), 6: lockedAt('swarm/agent/claude-2') } }), { now: NOW, limits: LIMITS });
+  const keys = overdue.map((o) => o.key);
+  assert.ok(!keys.includes('unapproved:1'));
+  assert.ok(keys.includes('unapproved:6'), 'a builder holding Backlog work still is');
+  assert.deepEqual(overdue.filter((o) => o.section === 'Waiting for task breakdown').map((o) => o.line), ['#2 Issue 2 (design)']);
+});
+
+test('the queue ranks ready items across repositories, mine included', async () => {
+  const couchy = fake({
+    issues: [issue(1, undefined, { priority: 'low' }), issue(2, undefined, { priority: 'none' }), issue(4, undefined, { priority: 'urgent' }),
+      issue(5, ['swarm/focus', 'swarm/agent/grok'], { priority: 'urgent' }), issue(6, ['swarm/focus', 'swarm/agent/codex'], { priority: 'high' }),
+      issue(7, undefined, { priority: 'none' })],
+    blockers: { 4: ['#99'] }, blocking: { 7: [2] },
+  });
+  const agent = fake({ repo: 'getcouchy/couchy-agent', issues: [issue(3, undefined, { priority: 'urgent' })] });
+  const q = await queueOf([couchy, agent], { me: 'codex' });
+  assert.deepEqual(q.map((i) => i.key), [3, 6, 1, 7, 2], 'blocked and held by others are out; unblocks breaks the tie');
+  assert.deepEqual(q[3], { key: 7, repo: 'getcouchy/couchy', priority: 'none', unblocks: 1 });
+  assert.deepEqual(couchy.log, [], 'reading the queue changes nothing');
+});
+
+test('a repository that cannot be read costs its items, not the queue', async () => {
+  const gone = Object.assign(fake(), { openIssues: async () => { throw Object.assign(new Error('no'), { status: 404 }); } });
+  assert.deepEqual((await queueOf([fake({ issues: [issue(1)] }), gone], { me: 'codex' })).map((i) => i.key), [1]);
+});
+
+test('TICK_EVENTS_FILE: next says where its offer ranked, and caps the queue at 20', async () => {
+  const issues = Array.from({ length: 25 }, (_, i) => issue(i + 1));
+  const { line } = await tickEvent([fake({ issues })], 'next');
+  assert.deepEqual([line.number, line.rank, line.queue.size, line.queue.items.length], [1, 1, 25, 20]);
+});
+
+test('TICK_EVENTS_FILE: a queue that cannot be read costs its fields, not the line', async () => {
+  // The queue reads through the same snapshot as the choice, so only what the
+  // queue alone reads can fail it: what waits on an item the agent passed over.
+  const gh = fake({ issues: [issue(3), issue(4)] });
+  const blocking = gh.blocking;
+  gh.blocking = async (i) => { if (i.number === 3) throw new Error('GitHub is down'); return blocking(i); };
+  const { line } = await tickEvent([gh], 'more', [`--started=${new Date().toISOString()}`, '--skip=3']);
+  assert.deepEqual([line.job, line.number, 'queue' in line, 'rank' in line], ['implement', 4, false, false]);
+});
+
+test('a snapshot reads each thing once per command, and a fresh one reads again', async () => {
+  const calls = [];
+  const gh = fake({ issues: [issue(3), issue(4)], pulls: [pull(20, ['swarm/pr'], { body: 'Closes #9' })] });
+  for (const name of ['openPulls', 'openIssues', 'checks', 'reviews', 'commit', 'requiredChecks', 'blockers']) {
+    const read = gh[name];
+    gh[name] = async (...args) => { calls.push(name); return read(...args); };
+  }
+  const view = snapshot(gh);
+  assert.equal(snapshot(view), view, 'a snapshot of a snapshot is the same one');
+  await next(view, { me: 'codex', doClaim: false });
+  await queueOf([view], { me: 'codex' });
+  const count = (name) => calls.filter((c) => c === name).length;
+  assert.deepEqual(['openPulls', 'checks', 'reviews', 'commit', 'requiredChecks'].map(count), [1, 1, 1, 1, 1]);
+  assert.equal(count('openIssues'), 2, 'all of them, and those labelled swarm/focus');
+  assert.equal(count('blockers'), 2, 'one per candidate');
+  await view.fresh().openPulls();
+  assert.equal(count('openPulls'), 2);
+  // Writes and the read a claim is decided on go to the client.
+  await view.addLabel(3, 'swarm/agent/codex');
+  assert.deepEqual(gh.log, ['add 3 swarm/agent/codex']);
+  assert.equal(providers(await view.issue(3))[0], 'codex');
+});
+
+test("TICK_EVENTS_FILE: a line carries the tools' commit when it is known", async () => {
+  const { event } = await run('finish', [], { clients: [fake()], me: 'codex', can: new Set(), role: 'general', ceiling: 45, minutes: 20, entry: 'agent.mjs', swarm: '0123456789ab' });
+  assert.equal((await event()).swarm, '0123456789ab');
+});
+
+test('toolsCommit reads a copy of origin/main by its directory name', () => {
+  assert.equal(toolsCommit('/tmp/swarm-tools-0123456789ab/lib'), '0123456789ab');
+  assert.match(toolsCommit(), /^[0-9a-f]{12}$/, 'this checkout');
+  assert.equal(toolsCommit(tmpdir()), null);
+});
+
+test("TICK_EVENTS_FILE: a line says what is left of the tracker's complexity budget, once it is known", async () => {
+  const left = (n) => Object.assign(fake(), { workItemsComplexityRemaining: () => n });
+  assert.equal((await tickEvent([left(9000), left(120000), left(null)], 'finish')).line.trackerComplexityRemaining, 9000);
+  assert.equal('trackerComplexityRemaining' in (await tickEvent([left(null)], 'finish')).line, false);
+});
+
+test('sweep: each function in use says what of its work is overdue, in the order the roles name them', async () => {
+  const labeled = (name, h) => ({ event: 'labeled', label: { name }, created_at: ago(h) });
+  const gh = () => fake({
+    issues: [
+      issue(4, undefined, { updated_at: ago(6) }), // ready for long
+      issue(7, ['swarm/needs-human'], { stage: 'needs-human', updated_at: ago(2) }), // needs a person
+      issue(8, ['swarm/design', 'swarm/agent/claude-pm-1'], { stage: 'needs-human', updated_at: ago(2) }), // a pm lock left in Needs Human
+      issue(9, ['swarm/task-breakdown'], { stage: 'backlog', updated_at: ago(6) }),
+    ],
+    pulls: [pull(30, ['swarm/pr'], { created_at: ago(9) }), pull(31, ['swarm/pr'], { created_at: ago(9) })],
+    checks: { sha31: [{ name: 'check', conclusion: 'failure', completed_at: ago(3) }] },
+    pushed: { sha31: ago(4) },
+    events: { 8: [labeled('swarm/agent/claude-pm-1', 0.5)] },
+  });
+  const { overdue } = await sweep(gh(), { now: NOW, limits: LIMITS });
+  assert.deepEqual([...new Set(overdue.map((o) => o.section))], [
+    'Claims', 'Pull requests that need work', 'Pull requests waiting for review', 'Waiting for an agent', 'Waiting for task breakdown', 'Needs you',
+  ]);
+  // A lock is expected only where a function takes the item: a pm tick's in Backlog or Todo, not in Needs Human.
+  assert.match(overdue.find((o) => o.key === 'unapproved:8').line, /held by claude-pm-1 but is not ready \(it is in needs-human\)/);
+
+  // A function no role runs flags nothing; one that is new flags its own, with nothing asked of the sweep.
+  const nudge = { name: 'nudge', overdue: async (view) => (await view.openPulls()).map((p) => ({ section: 'Pull requests to nudge', key: `nudge:${p.number}`, line: `${refText(p.number)} wants a nudge.`, number: p.number })) };
+  const only = await sweep(gh(), { now: NOW, limits: LIMITS, functions: [FUNCTIONS.review, nudge] });
+  assert.deepEqual(only.overdue.map((o) => o.key), ['unapproved:8', 'review:30', 'nudge:30', 'nudge:31', 'human:7']);
+});
+
+test('github: auto-merge goes on and off by GraphQL, and a refusal is thrown with its status', async () => {
+  const sent = [];
+  let answer: Untyped = { data: { enablePullRequestAutoMerge: { clientMutationId: null } } };
+  const fetchImpl = async (url, opts) => {
+    sent.push({ url, body: JSON.parse(opts.body) });
+    return { ok: true, status: 200, headers: { get: () => null }, json: async () => answer };
+  };
+  const gh = client({ token: 't', repo: 'o/r', fetchImpl });
+  await gh.enableAutoMerge({ node_id: 'PR_1' }, 'squash');
+  assert.equal(sent[0].url, 'https://api.github.com/graphql');
+  assert.match(sent[0].body.query, /enablePullRequestAutoMerge/);
+  assert.deepEqual(sent[0].body.variables, { id: 'PR_1', method: 'SQUASH' });
+  await gh.disableAutoMerge({ node_id: 'PR_1' });
+  assert.match(sent[1].body.query, /disablePullRequestAutoMerge/);
+  answer = { errors: [{ type: 'FORBIDDEN', message: 'Resource not accessible by integration' }] };
+  await assert.rejects(gh.enableAutoMerge({ node_id: 'PR_1' }), (e: Untyped) => e.status === 403 && /not accessible/.test(e.message));
+});
+
+test('auto-merge moves to the sweep and reviewed.mjs once the tools keep it, and stays the ticks\' until then', async () => {
+  const ok = (h) => [{ body: '<!-- agent: grok verdict: ok -->', state: 'COMMENTED', user: { login: 'owner', type: 'User' }, submitted_at: ago(h) }];
+  const board = (over: Untyped = {}) => {
+    const gh = fake({
+      pulls: [
+        pull(40, ['swarm/pr'], { node_id: 'PR_40', created_at: ago(9) }), // reviewed ok, auto-merge off
+        pull(41, ['swarm/pr', 'swarm/hold'], { node_id: 'PR_41', auto_merge: {} }), // held, yet set to merge
+        pull(42, [], { node_id: 'PR_42' }), // a person's
+      ],
+      reviews: { 40: ok(6), 41: ok(6), 42: ok(6) },
+    });
+    gh.enableAutoMerge = async (pr) => { gh.log.push(`auto-merge on ${pr.node_id}`); if (over.refuse) throw Object.assign(new Error('graphql: Resource not accessible by integration'), { status: 403 }); };
+    gh.disableAutoMerge = async (pr) => { gh.log.push(`auto-merge off ${pr.node_id}`); };
+    return gh;
+  };
+  const noTick = Object.values(FUNCTIONS).filter((f) => f.name !== 'auto-merge');
+
+  // While a role runs it, the sweep only lists, as before.
+  let gh = board();
+  let result = await sweep(gh, { now: NOW, limits: LIMITS });
+  assert.ok(!gh.log.some((l) => l.startsWith('auto-merge')));
+  assert.ok(result.overdue.some((o) => o.key === 'merge:40') && result.overdue.some((o) => o.key === 'held:41'));
+
+  // Once the tools keep it (merge.keptBy), the sweep turns it on and off, says so in the log, and lists nothing it changed.
+  gh = board();
+  result = await sweep(gh, { now: NOW, limits: LIMITS, functions: noTick, keepMerge: true });
+  assert.deepEqual(gh.log.filter((l) => l.startsWith('auto-merge')), ['auto-merge on PR_40', 'auto-merge off PR_41']);
+  assert.deepEqual(result.merges, ['#40: auto-merge on: merges by squash once its checks pass.', '#41: auto-merge off: `swarm/hold`: its author is holding it.']);
+  assert.deepEqual([result.fixedCounts.auto_merge_on, result.fixedCounts.auto_merge_off], [1, 1]);
+  assert.ok(!result.overdue.some((o) => ['merge', 'held'].includes(o.kind)));
+  assert.equal(result.pulls.find((p) => p.number === 40).state, 'merging', 'its state follows');
+
+  // What GitHub refuses (an App that may not merge) is listed, with why.
+  result = await sweep(board({ refuse: true }), { now: NOW, limits: LIMITS, functions: noTick, keepMerge: true });
+  assert.match(result.overdue.find((o) => o.key === 'merge:40').line, /couldn't turn auto-merge on: graphql: Resource not accessible by integration/);
+
+  // reviewed.mjs does the same as it posts the status, within its two minutes.
+  gh = board();
+  const pr = (await gh.openPulls())[0];
+  const { line } = await status(gh, pr, { keepMerge: true });
+  assert.match(line, /^#40: success \(Reviewed ok\); auto-merge on$/);
+  assert.deepEqual((await status(board(), pr, {})).line, '#40: success (Reviewed ok)', 'not while the ticks keep it');
+  // A ready PR's checks are read, to see none failed; one not ready isn't, and an error is said on the line, not thrown.
+  const asked = [];
+  gh = board();
+  gh.checks = async (sha) => { asked.push(sha); throw new Error('GitHub is down'); };
+  const [ready, held] = await gh.openPulls();
+  assert.match((await status(gh, ready, { keepMerge: true })).line, /^#40: success \(Reviewed ok\); auto-merge not looked at: GitHub is down$/);
+  await status(gh, { ...held, auto_merge: null, labels: L('swarm/pr', 'swarm/hold') }, { keepMerge: true });
+  assert.deepEqual(asked, ['sha40'], 'a held PR would not be set to merge whatever its checks say');
+});
+
+test("verdicts name their function: the review's says `verdict`, another its own name", () => {
+  assert.deepEqual(markerIn('LGTM <!-- agent: codex verdict: ok -->'), { agent: 'codex', fn: 'review', verdict: 'ok' });
+  assert.deepEqual(markerIn('<!-- agent: grok ui-review: changes -->'), { agent: 'grok', fn: 'ui-review', verdict: 'changes' });
+  assert.deepEqual(markerIn('<!-- agent: grok -->'), { agent: 'grok', fn: null, verdict: null });
+  assert.equal(verdictMarker('codex', 'review', 'ok'), '<!-- agent: codex verdict: ok -->');
+  assert.equal(verdictMarker('codex', 'ui-review', 'changes'), '<!-- agent: codex ui-review: changes -->');
+  const pr = pull(20, ['swarm/pr']);
+  const said = (body, h) => by({ body, state: 'COMMENTED', user: { login: 'owner', type: 'User' }, submitted_at: ago(h) });
+  const reviews = [said('<!-- agent: grok verdict: ok -->', 3), said('<!-- agent: grok ui-review: changes -->', 2)];
+  assert.equal(lastVerdict(pr, reviews).verdict, 'ok', 'a ui-review verdict is not the review\'s');
+  assert.equal(lastVerdict(pr, reviews, 'ui-review').verdict, 'changes');
+  assert.equal(needsReview(pr, [reviews[0]], ago(4), 'ui-review'), true, 'the review\'s verdict is no ui-review');
+  assert.equal(needsReview(pr, [reviews[1]], ago(4)), true, 'nor the other way round');
+  // Any function's `changes` since the push is the author's turn, and holds an ungated merge.
+  assert.deepEqual(fixReasons(pr, { reviews, pushedAt: ago(5) }), ['changes requested (ui-review)']);
+  assert.match(whyNotMerge(pr, { reviews }).why, /its latest ui-review verdict asks for changes/);
+});
+
+test('reviewed: every gate that applies has its part; red over waiting over green, and no gate waits', () => {
+  const pr = pull(20, ['swarm/pr']);
+  const said = (body) => by({ body, state: 'COMMENTED', user: { login: 'owner', type: 'User' }, submitted_at: ago(1) });
+  const both = [verdictGate(), verdictGate('ui-review')];
+  const ok = said('<!-- agent: grok verdict: ok -->');
+  assert.deepEqual(reviewedStatus(pr, [ok]), { state: 'success', description: 'Reviewed ok' }, 'the review\'s alone, as before');
+  assert.deepEqual(reviewedStatus(pr, [ok], both), { state: 'pending', description: 'Waiting for a ui-review verdict' });
+  assert.deepEqual(reviewedStatus(pr, [ok, said('<!-- agent: codex ui-review: ok -->')], both), { state: 'success', description: 'Reviewed ok; ui-review: ok' });
+  assert.deepEqual(reviewedStatus(pr, [said('<!-- agent: codex ui-review: changes -->')], both), { state: 'failure', description: 'The latest ui-review verdict asks for changes' });
+  const onlyUi = (p) => (labelNames(p).includes('platform/web') ? verdictGate('ui-review')(p, []) : null);
+  assert.deepEqual(reviewedStatus(pr, [ok], [onlyUi]), { state: 'pending', description: 'No role runs a function that reviews it' }, 'never let through for want of a gate');
+  assert.equal(reviewedStatus(pull(21, []), [], []).state, 'success', 'a person\'s PR is no gate\'s');
+});
+
+test('done: a review is given by the tools, with its marker; a job with nothing to write takes the lock off', async () => {
+  const posted = [];
+  const gh = fake({ issues: [issue('COU-4', ['swarm/focus', 'swarm/agent/codex'])], pulls: [pull(21, ['swarm/pr'], { body: 'Closes COU-4' })] });
+  gh.createReview = async (n, body) => { posted.push([n, body]); };
+  const go = (args) => run('done', args, { clients: [gh], me: 'codex', can: new Set(), role: 'general', ceiling: 45, minutes: 20, entry: 'agent.mjs' });
+  let { out, event } = await go(['21', '--verdict=ok', 'Meets', 'all', 'four', 'checks.']);
+  assert.deepEqual(posted, [[21, 'Meets all four checks.\n\n<!-- agent: codex verdict: ok -->']], 'a PR is the review\'s, unless --as says');
+  assert.deepEqual(out, { function: 'review', pull: 21, reviewed: true, verdict: 'ok' });
+  const line = await event();
+  assert.deepEqual([line.cmd, line.function, line.verdict, line.number, line.type], ['done', 'review', 'ok', 21, 'pull']);
+  await assert.rejects(go(['21', '--verdict=maybe', 'Hmm.']), (e) => e instanceof UsageError && /--verdict=ok or --verdict=changes/.test(e.message));
+  await assert.rejects(go(['21', '--as=review', '--verdict=ok']), (e) => e instanceof UsageError && /needs the review itself/.test(e.message));
+  await assert.rejects(go(['21', '--as=reveiw']), (e) => e instanceof UsageError && /no such function/.test(e.message));
+  // A work item is the general role's resume's (or start's): neither writes anything, so done is the lock off.
+  ({ out } = await go(['COU-4']));
+  assert.deepEqual(out, { function: 'resume', done: true, released: ['COU-4'] });
+  assert.ok(gh.log.includes('remove COU-4 swarm/agent/codex'));
+  // What none of the role's functions works on needs --as.
+  await assert.rejects(run('done', ['21', '--verdict=ok', 'Fine.'], { clients: [gh], me: 'codex', can: new Set(), role: 'pm', ceiling: 45, minutes: 20, entry: 'agent.mjs' }),
+    (e) => e instanceof UsageError && /none of the pm role's functions works on 21; say which with --as/.test(e.message));
+});
+
+test('a review job carries the done that gives its verdict', async () => {
+  const { out } = await tickEvent([fake({ pulls: [pull(21, ['swarm/pr'])] })], 'next');
+  assert.equal(out.job, 'review');
+  assert.equal(out.done, 'node agent.mjs done 21 --as=review --verdict=<ok|changes> --body=<review.md>');
+  const fix = await tickEvent([fake({ pulls: [pull(22, ['swarm/pr'])], checks: { sha22: [{ name: 'check', conclusion: 'failure' }] } })], 'next');
+  assert.equal('done' in fix.out, false, 'a fix has nothing for done to write: then takes its lock off');
+});
+
+test("done on a pm's work item is its submit, found from the item's label", async () => {
+  const gh = fake({ issues: [issue('COU-7', ['swarm/task-breakdown', 'swarm/agent/codex'], { stage: 'backlog' })] });
+  const { out, event } = await run('done', ['COU-7', 'Rewrote it; three slices.'], { clients: [gh], me: 'codex', can: new Set(), role: 'pm', ceiling: 45, minutes: 20, entry: 'agent.mjs' });
+  assert.deepEqual(out, { function: 'breakdown', key: 'COU-7', submitted: true, released: ['COU-7'] });
+  assert.deepEqual(gh.log, ['comment COU-7', 'remove COU-7 swarm/task-breakdown', 'remove COU-7 swarm/agent/codex']);
+  const line = await event();
+  assert.deepEqual([line.function, line.key, line.released.map((r) => r.key)], ['breakdown', 'COU-7', ['COU-7']]);
+});
+
+// Merged work, as the tracker has it in Review: closed, with the labels it shipped under.
+const inReview = (key, labels = ['area/app'], extra = {}) => issue(key, labels, { stage: 'qa', state: 'closed', ...extra });
+const shippedIn = (key, number, sha) => ({
+  links: { [key]: [{ url: `https://github.com/getcouchy/couchy/pull/${number}` }] },
+  merged: { [number]: { number, body: `Closes ${key}`, merged_at: ago(31), merge_commit_sha: sha, html_url: `https://github.com/getcouchy/couchy/pull/${number}` } },
+});
+const UI_TICK = { me: 'claude-ui-1', can: new Set(), role: 'ui', ceiling: 90, minutes: 60, entry: 'agent.mjs' };
+/** Run `fn` with a ui role in the settings: the test settings have none, as the deployment's own do. */
+async function withUiRole(fn) {
+  config.roles.ui = { functions: ['ui-review'], scope: 'all', heartbeat: true, aliases: [], tick: { minutes: 60, ceiling: 90 } };
+  try {
+    return await fn();
+  } finally {
+    delete config.roles.ui;
+  }
+}
+
+test('ui-review: merged work in Review waits for a walk until a verdict stands on it', async () => {
+  const ui = FUNCTIONS['ui-review'];
+  const board = () => fake({
+    qa: [
+      inReview('COU-7', ['area/app', 'swarm/agent/claude-ui-1']),
+      inReview('COU-1'),
+      inReview('COU-2', ['area/app', 'qa-verdict/pass']),
+      inReview('COU-3', ['area/app', 'qa-verdict/fail']),
+      inReview('COU-4', ['swarm/tech-design'], { state: 'open' }),
+      inReview('COU-5', ['area/app', 'swarm/hands-off']),
+      inReview('COU-6', ['area/app', 'swarm/agent/claude-ui-2']),
+      inReview('COU-8', ['qa-verdict/not-judged']),
+    ],
+    ...shippedIn('COU-1', 40, 'abc1234def'),
+  });
+  const ctx = (over = {}) => ({ me: 'claude-ui-1', can: new Set(), wrote: new Set(), skip: new Set(), scope: 'all', ...over });
+  // Mine first (a lock a dead tick left), then what waits, as the tracker orders it. A `fail` still on an item in
+  // Review is from before its fix merged, so it waits again. A design, the owner's own, another agent's and what
+  // has a verdict are not its work.
+  let found = await ui.candidates(snapshot(board()), ctx());
+  assert.deepEqual(found.map((c) => [c.ref, c.why, c.mine ?? false]), [['COU-7', null, true], ['COU-1', null, false], ['COU-3', null, false]]);
+  found = await ui.candidates(snapshot(board()), ctx({ skip: new Set(['COU-1']) }));
+  assert.deepEqual(found.map((c) => [c.ref, c.why]), [['COU-7', null], ['COU-3', null], ['COU-1', 'you passed over it']]);
+  // Never two roles on the same work: a session that wrote the PR doesn't walk it.
+  found = await ui.candidates(snapshot(board()), ctx({ wrote: new Set([40]) }));
+  assert.deepEqual(found.filter((c) => c.why).map((c) => [c.ref, c.why]), [['COU-1', 'this session wrote a pull request that closes it']]);
+  // The order is the sweep's record of each merge, oldest first: that item holds the verified commit. The tracker's
+  // own order (longest unchanged) is only for what the sweep has no record of yet.
+  const records = { 'COU-3': { pull: 41, sha: 'm41', at: ago(90) }, 'COU-1': { pull: 40, sha: 'm40', at: ago(31) }, 'COU-2': { pull: 42, sha: 'm42', at: ago(200) } };
+  const withDesk = fake({
+    issues: [issue('COU-90', ['swarm/desk'], { stage: 'backlog', title: 'Agent desk' })],
+    qa: [inReview('COU-9'), inReview('COU-1'), inReview('COU-2', ['qa-verdict/pass']), inReview('COU-3')],
+    comments: { 'COU-90': [{ id: 1, body: `<!-- swarm-waiting: ${JSON.stringify(records)} -->`, created_at: ago(1), updated_at: ago(1) }] },
+  });
+  found = await ui.candidates(snapshot(withDesk), ctx());
+  assert.deepEqual(found.map((c) => c.ref), ['COU-3', 'COU-1', 'COU-9'], 'COU-2 has a verdict, whatever its record says');
+  // The ui role's next locks the item where it is, and its job carries what the walk needs.
+  await withUiRole(async () => {
+    const gh = fake({ qa: [inReview('COU-1')], ...shippedIn('COU-1', 40, 'abc1234def') });
+    const { out, event } = await run('next', [], { clients: [gh], ...UI_TICK });
+    assert.deepEqual([out.job, out.function, out.issue, out.claimed, out.contains], ['ui-review', 'ui-review', 'COU-1', true, 'abc1234def']);
+    assert.deepEqual(out.shipped.map((p) => p.pull), [40]);
+    assert.match(out.how, /on main at or after abc1234 \(#40, its last merge\).*at 1440×900 and at 390×844/);
+    assert.equal(out.done, 'node agent.mjs done COU-1 --as=ui-review --verdict=<pass|partial|fail|not-judged> --at=<the commit you walked> --body=<what you checked.md>');
+    assert.equal(out.minutesToCeiling, 90);
+    assert.ok(gh.log.includes('add COU-1 swarm/agent/claude-ui-1'));
+    const line = await event();
+    assert.deepEqual([line.role, line.job, line.key, line.claimed.map((c) => c.key)], ['ui', 'ui-review', 'COU-1', ['COU-1']]);
+    // finish takes the lock off, though the item is closed.
+    assert.deepEqual(await releaseAll(gh, 'claude-ui-1'), [{ number: 'COU-1', type: 'issue', title: 'Issue COU-1' }]);
+    const none = await run('next', ['--look'], { clients: [fake({ qa: [inReview('COU-2', ['qa-verdict/partial'])] })], ...UI_TICK });
+    assert.deepEqual([none.out.job, none.out.why], ['none', 'getcouchy/couchy: no merged work waits for a ui-review']);
+  });
+});
+
+test('done --as=ui-review: the verdict goes on the work item, a fail goes back to Todo, and a stale checkout is refused', async () => {
+  const board = (over: Untyped = {}) => fake({
+    issues: [issue('COU-9')],
+    qa: [inReview('COU-1', ['area/app', 'swarm/agent/claude-ui-1']), inReview('COU-2', ['area/app', 'qa-verdict/partial', 'swarm/agent/claude-ui-1']), inReview('COU-6', ['swarm/agent/claude-ui-2'])],
+    ...shippedIn('COU-1', 40, 'abc1234def'),
+    ...over,
+  });
+  await withUiRole(async () => {
+    const go = (gh, args) => run('done', args, { clients: [gh], ...UI_TICK });
+    // A pass: the comment with its marker, the label, the lock off; the item stays in Review.
+    let gh = board();
+    let { out, event } = await go(gh, ['COU-1', '--verdict=pass', '--at=1a2b3c4', 'Every check holds at both sizes.']);
+    assert.deepEqual(out, { function: 'ui-review', issue: 'COU-1', verdict: 'pass', at: '1a2b3c4', stage: 'qa', released: ['COU-1'] });
+    assert.deepEqual(gh.log, ['contains 1a2b3c4 abc1234def', 'comment COU-1', 'add COU-1 qa-verdict/pass', 'remove COU-1 swarm/agent/claude-ui-1']);
+    assert.equal((await gh.comments('COU-1'))[0].body, 'Every check holds at both sizes.\n\n<!-- agent: claude-ui-1 ui-review: pass at 1a2b3c4 -->');
+    const line = await event();
+    assert.deepEqual([line.function, line.key, line.verdict, line.released.map((r) => r.key)], ['ui-review', 'COU-1', 'pass', ['COU-1']]);
+    const ui = FUNCTIONS['ui-review'];
+    const left = await ui.candidates(snapshot(gh), { me: 'claude-ui-1', can: new Set(), wrote: new Set(), skip: new Set(), scope: 'all' });
+    assert.deepEqual(left.map((c) => c.ref), [], 'a verdict stands on COU-1 now, as one does on COU-2: neither waits');
+    // A fail takes the earlier verdict's label off first (the group takes one), and sends the item to Todo.
+    ({ out } = await go(gh, ['COU-2', '--as=ui-review', '--verdict=fail', '--at=1a2b3c4', 'Save stays off with one choice.']));
+    assert.deepEqual([out.verdict, out.stage], ['fail', 'unstarted']);
+    assert.deepEqual(gh.log.slice(4), ['comment COU-2', 'remove COU-2 qa-verdict/partial', 'add COU-2 qa-verdict/fail', 'stage COU-2 unstarted', 'remove COU-2 swarm/agent/claude-ui-1']);
+    // What it refuses, writing nothing.
+    gh = board({ contains: () => false });
+    const refused = async (args, why) => assert.rejects(go(gh, args), (e) => e instanceof UsageError && why.test(e.message), String(why));
+    await refused(['COU-1', '--verdict=ok', '--at=1a2b3c4', 'Fine.'], /takes --verdict=pass, partial, fail or not-judged/);
+    await refused(['40', '--as=ui-review', '--verdict=pass', '--at=1a2b3c4', 'Fine.'], /is for a merged work item \(ABC-12\), not pull request 40/);
+    await refused(['COU-1', '--verdict=pass', 'Fine.'], /needs --at=<commit>/);
+    await refused(['COU-1', '--verdict=pass', '--at=1a2b3c4'], /needs what you checked/);
+    await refused(['COU-9', '--as=ui-review', '--verdict=pass', '--at=1a2b3c4', 'Fine.'], /COU-9 is not merged work in Review \(it is in unstarted\)/);
+    await refused(['COU-6', '--as=ui-review', '--verdict=pass', '--at=1a2b3c4', 'Fine.'], /COU-6 is held by claude-ui-2/);
+    await refused(['COU-1', '--verdict=pass', '--at=1a2b3c4', 'Fine.'], /--at=1a2b3c4 doesn't contain #40, the last pull request merged for COU-1 \(abc1234\)/);
+    assert.deepEqual(gh.log, ['contains 1a2b3c4 abc1234def']);
+    gh = board({ contains: () => { throw Object.assign(new Error('Not Found'), { status: 404 }); } });
+    await assert.rejects(go(gh, ['COU-1', '--verdict=pass', '--at=1a2b3c4', 'Fine.']), /getcouchy\/couchy has no such commit/);
+  });
+});
+
+test('a ui-review\'s fail is the feedback the builder who takes the item back is given', async () => {
+  const at = (h, body) => ({ id: h, body, created_at: ago(h), updated_at: ago(h) });
+  const gh = fake({
+    issues: [issue('COU-1', ['swarm/focus', 'qa-verdict/fail'])],
+    ...shippedIn('COU-1', 40, 'abc1234def'),
+    comments: { 'COU-1': [
+      at(40, 'Looks good.'),
+      at(3, 'Save stays off with one choice.\n\n<!-- agent: claude-ui-1 ui-review: fail at 1a2b3c4 -->'),
+      at(2, 'Released by codex: out of time\n\n<!-- agent: codex -->'),
+      at(1, 'QA by Claude: pass.\n\n<!-- agent: claude-ui-2 ui-review: pass at 1a2b3c4 -->'),
+    ] },
+  });
+  const { returned } = await returnedFrom(gh, (await gh.openIssues())[0]);
+  assert.deepEqual(returned.feedback.map((f) => f.text.split('\n')[0]), ['Save stays off with one choice.'], 'not what was said before the merge, nor an agent\'s other comments');
+  assert.match(returned.how, /This came back from QA: #40 shipped it, and the feedback says what failed/);
+  const job = await next(gh, { me: 'codex', doClaim: false });
+  assert.deepEqual([job.job, job.issue, job.returned.feedback.length], ['implement', 'COU-1', 1]);
+  assert.equal('ui' in job, false, 'no build job asks for a label on its PR any more');
+});
+
+test('work that came back from QA is started before new work, in focus or not, by a builder too', async () => {
+  const waiting = { 'COU-3': { pull: 40, sha: 'm40', at: ago(30), failed: true }, 'COU-8': { pull: 41, sha: 'm41', at: ago(20) } };
+  const board = (repo?) => fake({
+    repo,
+    issues: [
+      issue('COU-1', ['swarm/focus'], { priority: 'urgent' }),
+      issue('COU-2', ['area/app', 'qa-verdict/fail'], { created_at: ago(50) }), // a ui-review failed it
+      issue('COU-3', ['area/app'], { stage: 'started', created_at: ago(90) }), // the owner sent it back: the sweep's record says so
+      issue('COU-4', ['area/app']), // new, and out of focus: nobody starts it
+      issue('COU-5', ['area/app', 'qa-verdict/fail', 'swarm/agent/grok']), // somebody is fixing it
+      issue('COU-90', ['swarm/desk'], { stage: 'backlog', title: 'Agent desk' }),
+    ],
+    comments: { 'COU-90': [{ id: 1, body: `The Agent sweep reads this back on its next run.\n\n<!-- swarm-waiting: ${JSON.stringify(waiting)} -->`, created_at: ago(1), updated_at: ago(1) }] },
+  });
+  const ctx = { me: 'codex', can: new Set(), wrote: new Set(), skip: new Set(), scope: 'all' };
+  const found = await FUNCTIONS.start.candidates(snapshot(board()), ctx);
+  // What came back first, the older of them first, then what is in focus. One somebody holds is theirs.
+  assert.deepEqual(found.map((c) => [c.ref, c.why, c.weight]), [['COU-3', null, 2], ['COU-2', null, 2], ['COU-1', null, 1]]);
+  for (const role of ['general', 'builder']) {
+    const job = await next(board(), { me: 'codex', role, doClaim: false });
+    assert.deepEqual([job.job, job.issue, job.focus], ['implement', 'COU-3', null], role);
+  }
+  assert.deepEqual((await queueOf([board()], { me: 'codex' })).map((i) => i.key), ['COU-3', 'COU-2', 'COU-1'], 'the queue a run is refilled from counts them');
+  // Across repositories too: one that came back anywhere comes before new work in the home repository.
+  const home = fake({ issues: [issue('COU-11', ['swarm/focus'], { priority: 'urgent' })] });
+  const job = await nextAcross([home, board('getcouchy/couchy-agent')], { me: 'codex', doClaim: false });
+  assert.deepEqual([job.repo, job.issue], ['getcouchy/couchy-agent', 'COU-3']);
+  // Nobody taking it is overdue like any work in focus; new work out of focus still isn't.
+  const late = (await sweep(board(), { now: NOW, limits: LIMITS })).overdue.filter((o) => o.kind === 'ready').map((o) => o.number);
+  assert.deepEqual(late, ['COU-1', 'COU-2', 'COU-3']);
+  // A desk that can't be read leaves the label to say, and costs nothing else.
+  const blind = board();
+  blind.comments = async () => { throw new Error('502'); };
+  const fromLabels = await FUNCTIONS.start.candidates(snapshot(blind), ctx);
+  assert.deepEqual(fromLabels.map((c) => c.ref), ['COU-2', 'COU-1']);
+});
+
+test('sweep: a ui tick\'s lock in Review lapses like any other, and the owner\'s list is what has a verdict', async () => {
+  const functions = Object.values(FUNCTIONS).filter((f) => f.name !== 'auto-merge');
+  const labeled = (name, h) => [{ event: 'labeled', label: { name }, created_at: ago(h) }];
+  const gh = fake({
+    qa: [
+      inReview('COU-1', ['area/app'], { updated_at: ago(30) }),
+      inReview('COU-2', ['area/app', 'qa-verdict/pass'], { updated_at: ago(5) }),
+      inReview('COU-3', ['area/app', 'swarm/agent/claude-ui-1'], { updated_at: ago(3) }),
+      inReview('COU-4', ['swarm/tech-design'], { state: 'open', updated_at: ago(4) }),
+      inReview('COU-5', ['area/app', 'swarm/agent/claude-ui-2'], { updated_at: ago(1) }),
+      inReview('COU-8', ['area/app', 'qa-verdict/not-judged', 'swarm/agent/codex'], { updated_at: ago(1) }),
+    ],
+    events: { 'COU-3': labeled('swarm/agent/claude-ui-1', 3), 'COU-5': labeled('swarm/agent/claude-ui-2', 1), 'COU-8': labeled('swarm/agent/codex', 1) },
+  });
+  const result = await sweep(gh, { now: NOW, limits: LIMITS, functions });
+  assert.deepEqual(result.fixed, ["COU-3: claude-ui-1's lock had been on for over 90 minutes; removed."]);
+  const lines = (section) => result.overdue.filter((o) => o.section === section).map((o) => o.line);
+  // A fresh lock on work that waits for its walk is expected; one on work with a verdict is on nothing a tick does.
+  assert.deepEqual(lines('Claims'), ['COU-8 is held by codex but is not ready (it is in qa).']);
+  assert.deepEqual(result.locks.map((l) => [l.number, l.agent]), [['COU-5', 'claude-ui-2'], ['COU-8', 'codex']]);
+  assert.deepEqual(lines('Merged work waiting for a UI review'), ['COU-1 Issue COU-1 has waited 30 hours in Review for a ui-review in a browser.']);
+  assert.deepEqual(result.overdue.find((o) => o.key === 'ui-review:COU-1').kind, 'ui-review');
+  assert.deepEqual(lines('Waiting for your review'), ['COU-2 Issue COU-2 (ui-review: pass)', 'COU-4 Issue COU-4', 'COU-8 Issue COU-8 (ui-review: not-judged)']);
+  // Where no role runs ui-review, everything in Review is the owner's, as before.
+  const without = await sweep(gh, { now: NOW, limits: LIMITS, functions: functions.filter((f) => f.name !== 'ui-review') });
+  assert.deepEqual(without.overdue.filter((o) => o.section === 'Waiting for your review').map((o) => o.number), ['COU-1', 'COU-2', 'COU-3', 'COU-4', 'COU-5', 'COU-8']);
+  assert.equal(without.overdue.some((o) => o.kind === 'ui-review'), false);
+});
