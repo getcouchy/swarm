@@ -23,10 +23,9 @@ import { fromEnv } from './lib/github.ts';
 import { config } from './lib/config.ts';
 import { pushRun } from './lib/metrics.ts';
 import { providerFromEnv, tracker } from './lib/workitems.ts';
-import { finishedParts } from './lib/tick.ts';
-import { checkRoles, functionsInUse, lockExpected } from './lib/engine.ts';
+import { expectsLock, rolesFrom } from './lib/roles/index.ts';
 import { snapshot } from './lib/snapshot.ts';
-import { age, board, lastLabeled } from './lib/work.ts';
+import { age, board, finishedParts, lastLabeled } from './lib/work.ts';
 import { keepAutoMerge, toolsKeepAutoMerge } from './lib/automerge.ts';
 import { trackVerified, verifiedLine, verifiedMarkers } from './lib/verified.ts';
 import {
@@ -169,7 +168,7 @@ export async function findDesk(gh: Pick<SweepGh, 'findIssue' | 'addLabel'>, issu
  */
 export async function sweep(
   gh: SweepGh,
-  { now = Date.now(), limits, functions = functionsInUse(), keepMerge = toolsKeepAutoMerge() }: { now?: number; limits: Limits; functions?: SwarmFunction[]; keepMerge?: boolean },
+  { now = Date.now(), limits, functions = rolesFrom().functionsInUse(), keepMerge = toolsKeepAutoMerge() }: { now?: number; limits: Limits; functions?: readonly SwarmFunction[]; keepMerge?: boolean },
 ) {
   const fixed: string[] = [];
   const overdue: Overdue[] = [];
@@ -239,8 +238,8 @@ export async function sweep(
     }
     const holder = claimWinner(issue);
     // Expected where a function some role runs takes the item in its stage: a
-    // pm tick holds the Backlog work it breaks down by design (engine.ts, lockExpected).
-    if (!lockExpected(issue, functions)) {
+    // pm tick holds the Backlog work it breaks down by design (roles/index.ts, expectsLock).
+    if (!expectsLock(issue, functions)) {
       flag('Claims', `unapproved:${issue.number}`, `${refText(issue.number)} is held by ${holder} but is not ready (it is in ${issue.stage ?? 'no state'}).`, { number: issue.number, agent: holder });
     }
   }
@@ -328,7 +327,7 @@ export async function sweep(
   // Merged work waiting for the owner to walk its acceptance criteria, and technical designs to merge.
   // Not what a function some role runs takes in Review first (a ui-review's walk): that is the owner's
   // once it has a verdict, which its line then carries.
-  for (const item of inReview.filter((i) => !lockExpected(i, functions))) {
+  for (const item of inReview.filter((i) => !expectsLock(i, functions))) {
     const verdict = uiVerdict(item);
     flag('Waiting for your review', `qa:${item.number}`, `${refText(item.number)} ${item.title}${verdict ? ` (ui-review: ${verdict})` : ''}`, { number: item.number, since: item.updated_at });
   }
@@ -695,7 +694,7 @@ export function sweepMetrics(
 /** The command line: what the .mjs shim and a direct run call. `self` is the file the caller ran. */
 export async function main(argv: string[], { self }: { self: URL } = { self: new URL(import.meta.url) }) {
   const startedAt = Date.now();
-  checkRoles(); // a role that runs a function there isn't stops the sweep, as it stops every agent.mjs command
+  rolesFrom(); // a role that runs a function there isn't stops the sweep, as it stops every agent.mjs command
   // The settings' `sweep`, unless the job's own variable says otherwise.
   const hours = (name: string, dflt: string | number) => Number(process.env[name] || dflt);
   const github = fromEnv();

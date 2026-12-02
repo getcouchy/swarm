@@ -25,6 +25,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LABEL_NAMES, configPath, toolsRoot } from './config.ts';
 import { FUNCTIONS } from './functions/index.ts';
+import { DEFAULT_ROLE } from './roles/index.ts';
 import type { LabelKey, RoleConfig, SwarmConfig } from './settings.ts';
 
 /** A value a template can name: a string or number to fill in, true for a flag that is set, null for one that isn't. */
@@ -121,7 +122,10 @@ const and = (items: string[], last = 'and') => (items.length < 2 ? items.join(''
  * say which roles have a section of their own.
  */
 export function roleParts(cfg: SwarmConfig, root = toolsRoot, protocol = '') {
-  const general = cfg.roles.general!.functions; // config.ts refuses settings without a general role
+  // The default role (general): the step numbers come from its order, and its section is "Your tick". The
+  // roles aren't resolved here: a document is rendered from settings that may name what isn't checked yet.
+  const main = { name: DEFAULT_ROLE, ...cfg.roles[DEFAULT_ROLE]! }; // config.ts refuses settings without one
+  const general: string[] = main.functions;
   const fragment = (name: string) => {
     const file = join(root, 'templates', 'functions', `${name}.md`);
     if (!existsSync(file)) throw new Error(`{{function:${name}}}: no templates/functions/${name}.md`);
@@ -134,15 +138,15 @@ export function roleParts(cfg: SwarmConfig, root = toolsRoot, protocol = '') {
   const step = (name: string) => {
     if (name === 'end') return general.length + 1;
     const at = general.indexOf(name);
-    if (at < 0) throw new Error(`{{step:${name}}}: ${name} is not one of the general tick's steps (${general.join(', ')})`);
+    if (at < 0) throw new Error(`{{step:${name}}}: ${name} is not one of the ${main.name} tick's steps (${general.join(', ')})`);
     return at + 1;
   };
   // A function's title: the bold words its section starts with, less a full stop.
   const title = (name: string) => /^\*\*(.+?)\.?\*\*/.exec(fragment(name))?.[1] ?? name;
   const indent = (text: string) => text.split('\n').map((l, i) => (i && l ? `   ${l}` : l)).join('\n');
-  const section = (name: string) => (name === 'general' ? 'Your tick' : `${display(name)} ticks`);
-  const hasSection = (name: string) => name === 'general' || protocol.includes(`\n## ${section(name)}\n`);
-  const prompt = (name: string) => (name === 'general' ? '"run your tick" or "run your general tick"' : `"run your ${name} tick"`);
+  const section = (name: string) => (name === main.name ? 'Your tick' : `${display(name)} ticks`);
+  const hasSection = (name: string) => name === main.name || protocol.includes(`\n## ${section(name)}\n`);
+  const prompt = (name: string) => (name === main.name ? `"run your tick" or "run your ${name} tick"` : `"run your ${name} tick"`);
   const range = (a: string, b: string) => {
     const [from, to] = [step(a), step(b)];
     return from === to ? `step ${from}` : to === from + 1 ? `steps ${from} and ${to}` : `steps ${from} to ${to}`;
@@ -162,7 +166,7 @@ export function roleParts(cfg: SwarmConfig, root = toolsRoot, protocol = '') {
       '| Role | `AGENT_ROLE` | The prompt says | Does |',
       '| --- | --- | --- | --- |',
       ...Object.entries(cfg.roles).map(([name, r]) => {
-        const names = (name === 'general' ? `unset or ${code(name)}` : code(name)) + (r.aliases.length ? ` (once ${and(r.aliases.map(code), 'or')})` : '');
+        const names = (name === main.name ? `unset or ${code(name)}` : code(name)) + (r.aliases.length ? ` (once ${and(r.aliases.map(code), 'or')})` : '');
         const does = and(r.functions.map((f) => FUNCTIONS[f]?.summary ?? f)) + (r.scope === 'focus' ? ', only for work in focus' : '');
         return `| **${display(name)}** | ${names} | ${prompt(name)} | ${does}${hasSection(name) ? ` ("${section(name)}")` : ''} |`;
       }),
@@ -170,7 +174,7 @@ export function roleParts(cfg: SwarmConfig, root = toolsRoot, protocol = '') {
     phrases: () => and(Object.entries(cfg.roles).map(([name, r]) => {
       // A prompt that says a name the role had once means the role: "run your focus tick" is a builder's.
       const older = r.aliases.length ? `; once ${and(r.aliases.map(code), 'or')}` : '';
-      if (name === 'general') return `${prompt(name)} (a general tick${older})`;
+      if (name === main.name) return `${prompt(name)} (a ${name} tick${older})`;
       return `${prompt(name)} (${hasSection(name) ? `PROTOCOL.md, "${section(name)}"; ` : ''}set \`AGENT_ROLE=${name}\`${older})`;
     }), 'or'),
   };

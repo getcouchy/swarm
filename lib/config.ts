@@ -88,7 +88,7 @@ export const DEFAULTS: Defaults = {
   // A directory of this deployment's own paragraphs for the documents, beside this file (render.mjs).
   notes: 'notes',
   // The roles a tick runs as (AGENT_ROLE; PROTOCOL.md, "Roles"), each the functions it runs in order
-  // (lib/functions/, run by engine.ts). `general` is the role when AGENT_ROLE is unset. A file's
+  // (lib/functions/, run by lib/roles/). `general` is the role when AGENT_ROLE is unset. A file's
   // `roles` replaces these whole. A role's `scope` is `all`, or `focus` for only the work in focus;
   // `heartbeat: false` leaves it off the Agent desk; `tick` is its own { minutes, ceiling }, under
   // AGENT_TICK_MINUTES and AGENT_TICK_CEILING; `aliases` are names it had before, which still work.
@@ -125,7 +125,7 @@ const OPEN = ['labels.names', 'labels.aliases', 'linear.teams', 'roles'];
 const NAME = /^[a-z][a-z0-9-]*$/;
 const ROLE_KEYS = ['functions', 'scope', 'heartbeat', 'tick', 'aliases'];
 
-/** A role's settings with its defaults filled in. Which functions exist is the engine's to check (engine.ts, checkRoles). */
+/** A role's settings with its defaults filled in. Which functions exist is resolveRoles()'s to check (roles/index.ts). */
 function checkRole(role: string, r: unknown, cfg: Raw, fail: (msg: string) => never, number: (v: unknown, at: string) => unknown): RoleConfig {
   const at = `roles.${role}`;
   if (!NAME.test(role)) fail(`${at}: a role's name is lower-case letters, digits and hyphens`);

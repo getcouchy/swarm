@@ -1,8 +1,8 @@
 // Every function a role can run (docs/specs/2026-11-29-roles-and-functions.md).
 // A function is one kind of work an agent can be handed. It finds its work,
 // says why an item isn't its work, orders what it could do, says whether it
-// locks, and builds the job the agent reads. The engine (engine.ts) runs a
-// role's functions in order; nothing outside this directory knows one by name.
+// locks, and builds the job the agent reads. A role (lib/roles/) runs its
+// functions in order; nothing outside this directory knows one by name.
 //
 // The list is fixed here, in code: a pull request must never be able to change
 // the rules that guard its own merge, so no function is loaded from anywhere

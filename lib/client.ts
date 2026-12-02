@@ -73,5 +73,5 @@ export interface Client extends ClientReads {
 /** A snapshot (snapshot.ts): a client's reads remembered for one command; its writes pass straight through. */
 export type View = Client & { readonly client: Client; fresh(): View };
 
-/** The same snapshot, typed to read only: what candidates(), offer() and overdue() get. No fresh(): only the engine reads again, after a lost claim. */
+/** The same snapshot, typed to read only: what candidates(), offer() and overdue() get. No fresh(): only a role reads again, after a lost claim. */
 export type ReadView = ClientReads;

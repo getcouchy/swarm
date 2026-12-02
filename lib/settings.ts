@@ -40,7 +40,7 @@ export interface RoleSettings {
   aliases?: string[];
 }
 
-/** A role's settings once checkRole() has filled in their defaults. Still names: the engine turns them into functions. */
+/** A role's settings once checkRole() has filled in their defaults. Still names: resolveRoles() turns them into functions. */
 export interface RoleConfig {
   functions: string[];
   scope: Scope;
