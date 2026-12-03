@@ -91,6 +91,12 @@ export interface CodeHost {
   checks(sha: string): Promise<CheckRun[]>;
   allChecks(sha: string): Promise<CheckRun[]>;
   commit(sha: string): Promise<Commit>;
+  /** The commit at the head of `branch` (the base branch unless told). */
+  branchHead(branch?: string): Promise<string>;
+  /** A file's text at `ref` (the base branch unless told), or null where it has none. */
+  fileText(path: string, ref?: string): Promise<string | null>;
+  /** How many pull requests merged here since `since` (ISO) carried `label`. */
+  countMerged(query: { label: string; since: string }): Promise<number>;
   /** How `head` stands to `base`. A commit the host doesn't know is a 404. */
   compare(base: string, head: string): Promise<{ status: 'ahead' | 'behind' | 'identical' | 'diverged'; ahead_by: number; behind_by: number }>;
   contains(head: string, base: string): Promise<boolean>;

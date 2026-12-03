@@ -48,6 +48,9 @@ const ANSWERS: Record<string, Untyped> = {
   'GET /repos/o/r/issues/40/events': [{ event: 'labeled', label: label('swarm/pr'), created_at: '2026-11-29T10:01:00Z', actor: user('codex-bot[bot]', 'Bot') }],
   'GET /repos/o/r/labels': [label('swarm/pr'), label('bug')],
   'GET /repos/o/r/collaborators/owner/permission': { permission: 'admin' },
+  'GET /repos/o/r/git/ref/heads/main': { ref: 'refs/heads/main', object: { sha: 'sha40', type: 'commit' } },
+  'GET /repos/o/r/contents/app/lint.json?ref=sha40': { type: 'file', encoding: 'base64', content: Buffer.from('{"a.ts":{}}').toString('base64') },
+  'GET /search/issues?q=repo%3Ao%2Fr+is%3Apr+is%3Amerged+label%3A%22keep%22+merged%3A%3E%3D2026-11-01': { total_count: 2, items: [] },
 };
 
 /** A fake api.github.com: the answers above, one page each, every request recorded. */
@@ -105,6 +108,11 @@ async function hostContract(make: (opts: { fetchImpl: typeof fetch; dryRun?: boo
   assert.equal(await host.contains('sha40', 'sha39'), true);
   assert.deepEqual((await host.statuses('sha40')).map((s) => [s.context, s.state, s.creator?.login]), [['reviewed', 'pending', 'couchy-tools[bot]']]);
   assert.deepEqual(await host.requiredChecks('main'), ['test', 'reviewed']);
+  // A branch's head, a file's text there (null where it has none), and labelled merges counted.
+  assert.equal(await host.branchHead('main'), 'sha40');
+  assert.equal(await host.fileText('app/lint.json', 'sha40'), '{"a.ts":{}}');
+  assert.equal(await host.fileText('app/none.json', 'sha40'), null);
+  assert.equal(await host.countMerged({ label: 'keep', since: '2026-11-01T12:00:00.000Z' }), 2);
 
   // Issues: the host's own, which the swarm's items are not, and a PR as an issue.
   assert.deepEqual((await host.openIssues()).map((i) => i.number), [5], 'pull requests are not issues');

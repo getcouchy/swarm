@@ -168,6 +168,20 @@ export function client({ token, repo, dryRun = false, log = console.error, fetch
     /** Every run, not only the latest of each name: a skipped one hides a real one. */
     allChecks: (sha) => all(`/commits/${sha}/check-runs?filter=all`),
     commit: (sha) => api('GET', `/commits/${sha}`),
+    /** The commit at the head of `branch`. */
+    branchHead: async (branch = BASE_BRANCH) => (await api('GET', `/git/ref/heads/${branch.split('/').map(enc).join('/')}`)).object.sha,
+    /** A file's text at `ref`, or null where it has none. */
+    fileText: async (path, ref = BASE_BRANCH) => {
+      try {
+        const f = await api('GET', `/contents/${path.split('/').map(enc).join('/')}?ref=${enc(ref)}`);
+        return Buffer.from(f.content ?? '', f.encoding === 'base64' ? 'base64' : 'utf8').toString('utf8');
+      } catch (e) {
+        if ((e as HttpError).status === 404) return null;
+        throw e;
+      }
+    },
+    /** How many pull requests merged here since `since` (ISO) carried `label`: one search request. */
+    countMerged: async ({ label, since }) => (await api('GET', `https://api.github.com/search/issues?per_page=1&q=${enc(`repo:${repo} is:pr is:merged label:"${label}" merged:>=${since.slice(0, 10)}`)}`)).total_count,
     /** How `head` stands to `base`: { status: 'ahead' | 'behind' | 'identical' | 'diverged', ahead_by, behind_by }. A commit GitHub doesn't know is a 404. */
     compare,
     /** Whether commit `head` has commit `base` in its history (or is it). */

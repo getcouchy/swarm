@@ -15,8 +15,9 @@
 // when SWARM_PUSHGATEWAY_URL is set.
 //
 // Needs GITHUB_TOKEN (pull requests and checks read, issues write for PR
-// labels) and GITHUB_REPOSITORY, and the work item tracker's credentials
-// (trackers/linear/). DRY_RUN=true logs what it would change.
+// labels, contents read for the lint suppressions file) and GITHUB_REPOSITORY,
+// and the work item tracker's credentials (trackers/linear/). DRY_RUN=true logs
+// what it would change.
 // DESK_COMMENTS=false leaves the comments out.
 
 import { hostFromEnv } from './lib/hosts/index.ts';
@@ -29,6 +30,7 @@ import { snapshot } from './lib/snapshot.ts';
 import { age, board, finishedParts, lastLabeled } from './lib/work.ts';
 import { keepAutoMerge, toolsKeepAutoMerge } from './lib/automerge.ts';
 import { trackVerified, verifiedLine, verifiedMarkers } from './lib/verified.ts';
+import { stallSection, suppressionsMarkers, trackSuppressions } from './lib/suppressions.ts';
 import {
   AGENT_PREFIX, BLOCKED, DESK, HANDS_OFF, HOLD, REVIEW_ONLY, SWARM_PR, NEEDS_HUMAN, agentOf, canonical, claimWinner, closingIssues, handsOff,
   heartbeatId, isReady, isReviewOnly, isReviewable, isSwarmPull, pullState, lockLapsed, hoursSince, labelNames, linkedPulls, blockGraph, downstream,
@@ -42,6 +44,7 @@ import type { PullRequest } from './lib/hosts/types.ts';
 import type { DeskLine, Limits, SwarmFunction } from './lib/functions/types.ts';
 import type { Registry } from './lib/metrics.ts';
 import type { Merge, Verified, Waiting } from './lib/verified.ts';
+import type { Suppressions } from './lib/suppressions.ts';
 import { isEntry } from './lib/entry.ts';
 
 /** A line of the desk, with what the metrics read of it: its key's prefix, the item, who it is with, and when its wait began. */
@@ -368,7 +371,9 @@ export async function sweep(
   const { waiting, verified, lines: verifiedLines } = walked && gh.findIssue
     ? await trackVerified(gh, { stored, merges: merged, now })
     : { waiting: {} as Record<Key, Waiting>, verified: null as Verified | null, lines: [] as string[] };
-  return { fixed, overdue, desk, stateComment, pulls: pullStates, issues: issueStates, locks, heartbeats, fixedCounts, labelled, followed, linked: linkedPairs, merges, waiting, verified, verifiedLines };
+  // The lint suppressions per rule, and the rules that stall (suppressions.ts).
+  const suppressions = await trackSuppressions(gh, { stored, now });
+  return { fixed, overdue, desk, stateComment, pulls: pullStates, issues: issueStates, locks, heartbeats, fixedCounts, labelled, followed, linked: linkedPairs, merges, waiting, verified, verifiedLines, suppressions };
 }
 
 const LINKED = /<!-- swarm-linked: (.*?) -->/s;
@@ -571,8 +576,9 @@ export function deskBody(
   overdue: Pick<Overdue, 'section' | 'key' | 'line'>[],
   now: number,
   counters?: Counters,
-  { comments = true, linked = [], recent = {}, waiting = null, verified = null }: {
+  { comments = true, linked = [], recent = {}, waiting = null, verified = null, suppressions = null }: {
     comments?: boolean; linked?: string[]; recent?: Record<string, string>; waiting?: Record<Key, Waiting> | null; verified?: Verified | null;
+    suppressions?: Pick<Suppressions, 'stalls' | 'record'> | null;
   } = {},
 ): string {
   const sections = [...new Set(overdue.map((o) => o.section))];
@@ -584,6 +590,7 @@ export function deskBody(
     ...(overdue.length
       ? sections.flatMap((s) => [`### ${s}`, '', ...overdue.filter((o) => o.section === s).map((o) => `- ${o.line}`), ''])
       : ['Nothing is overdue.', '']),
+    ...stallSection(suppressions?.stalls),
     ...(verified ? [verifiedLine(verified), ''] : []),
     `As of ${new Date(now).toISOString().slice(0, 16).replace('T', ' ')} UTC.`,
     '',
@@ -592,6 +599,7 @@ export function deskBody(
     ...(linked.length ? [`<!-- swarm-linked: ${JSON.stringify(linked)} -->`] : []),
     ...(Object.keys(recent).length ? [`<!-- swarm-recent: ${JSON.stringify(recent)} -->`] : []),
     ...verifiedMarkers({ waiting, verified }),
+    ...suppressionsMarkers(suppressions?.record),
   ].join('\n');
 }
 
@@ -602,10 +610,10 @@ export function deskBody(
  */
 export async function writeDesk(
   gh: SweepGh,
-  { desk, stateComment = null, overdue, fixed, labelled = { needsHuman: [], hold: [] }, linked = [], waiting = null, verified = null, now = Date.now(), comments = true }: {
+  { desk, stateComment = null, overdue, fixed, labelled = { needsHuman: [], hold: [] }, linked = [], waiting = null, verified = null, suppressions = null, now = Date.now(), comments = true }: {
     desk: WorkItem | null; stateComment?: { id: string | number; body?: string | null } | null; overdue: Pick<Overdue, 'section' | 'key' | 'line'>[];
     fixed: string[]; labelled?: Labelled; linked?: string[];
-    waiting?: Record<Key, Waiting> | null; verified?: Verified | null; now?: number; comments?: boolean;
+    waiting?: Record<Key, Waiting> | null; verified?: Verified | null; suppressions?: Pick<Suppressions, 'stalls' | 'record'> | null; now?: number; comments?: boolean;
   },
 ): Promise<Counters> {
   const stored = deskState(desk, stateComment);
@@ -622,7 +630,7 @@ export async function writeDesk(
   const recent = Object.fromEntries(Object.entries<string>(read(RECENT, '{}')).filter(([, at]) => hoursSince(at, now) < REMEMBER_HOURS));
   const fresh = overdue.filter((o) => ANNOUNCED.has(o.key.split(':')[0]!) && !seen.includes(o.key) && !(o.key in recent));
   for (const o of overdue) recent[o.key] = new Date(now).toISOString();
-  const body = deskBody(overdue, now, counters, { comments, linked, recent, waiting, verified });
+  const body = deskBody(overdue, now, counters, { comments, linked, recent, waiting, verified, suppressions });
   // On a work item the markers go in a comment of their own; a GitHub issue keeps them in its body.
   const workItem = Boolean(gh.findIssue);
   const lines = body.split('\n');
@@ -675,6 +683,8 @@ export function sweepMetrics(
     reg.set('swarm_verified_behind', {}, result.verified.behind);
     for (const why of ['not walked', 'failed', 'fix not walked'] as const) reg.set('swarm_verified_held_by', { why }, result.verified.counts?.[why] ?? 0);
   }
+  // Each rule's lint suppressions; nothing where the repository has no file, or it couldn't be read.
+  for (const [rule, total] of Object.entries(result.suppressions?.totals ?? {})) reg.set('swarm_eslint_suppressions', { rule }, total);
   // increase() reads nothing from a series that first appears at 1, so each
   // agent this run saw (and '', an item with nobody on it) has its counters
   // out at 0 before anything is counted under it. Only an agent first seen in
@@ -719,6 +729,7 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
   for (const m of result.merges) console.log(`auto-merge: ${m}`);
   for (const f of result.followed) console.log(`followed: ${f}`);
   for (const v of result.verifiedLines) console.log(`verified: ${v}`);
+  for (const l of result.suppressions.lines) console.log(`suppressions: ${l}`);
   for (const o of result.overdue) console.log(`overdue: ${o.line}`);
   // DESK_COMMENTS=false: the desk's body is still rewritten, but nothing is commented.
   const counters = await writeDesk(gh, { ...result, comments: process.env.DESK_COMMENTS !== 'false' });

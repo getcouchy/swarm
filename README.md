@@ -126,6 +126,7 @@ two can't disagree.
 | `uiReview.verdicts` | the label group in Linear whose labels are the `ui-review` function's verdict on a merged work item: `qa-verdict`, holding `pass`, `partial`, `fail` and `not-judged` |
 | `tick` | a tick's limit and ceiling, in minutes |
 | `sweep` | when the sweep frees a lock and reports what is overdue |
+| `suppressions` | the home repository's lint suppressions `file`, which the sweep reports per rule (`swarm_eslint_suppressions`, [docs/metrics.md](docs/metrics.md)); the `escapeLabel` a pull request carries to keep a suppressed file's count; and `stallDays`, how long a rule's total stays flat, while such pull requests merge, before the desk says it stalls. With no file, nothing is read |
 | `bots` | the prefix of each agent's GitHub App, its org, and the first word of its sandbox's variables |
 | `host` | where the pull requests are: `github`, the one code host there is |
 | `tracker`, `linear` | where the work items are; for Linear, each repository's team, the state names and the label groups |

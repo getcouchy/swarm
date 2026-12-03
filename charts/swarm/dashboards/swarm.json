@@ -1885,13 +1885,88 @@
       "id": 39
     },
     {
+      "type": "timeseries",
+      "title": "Lint suppressions by rule",
+      "description": "The lint suppressions on the base branch, summed per rule (swarm_eslint_suppressions), and their total. A rule flat for weeks while pull requests merge with the escape label is listed on the Agent desk under \"Lint suppressions that stall\". Empty for a repository without the file.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${prometheus}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 0
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "total"
+            },
+            "properties": [
+              {
+                "id": "custom.lineWidth",
+                "value": 3
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull"
+          ],
+          "sortBy": "Last *",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prometheus}"
+          },
+          "expr": "sum(max by (rule) (swarm_eslint_suppressions{repository=\"$repository\"}))",
+          "legendFormat": "total"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prometheus}"
+          },
+          "expr": "max by (rule) (swarm_eslint_suppressions{repository=\"$repository\"})",
+          "legendFormat": "{{rule}}"
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 103,
+        "w": 24,
+        "h": 8
+      },
+      "id": 40
+    },
+    {
       "id": 29,
       "type": "row",
       "title": "Runner",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 103,
+        "y": 111,
         "w": 24,
         "h": 1
       }
@@ -1937,7 +2012,7 @@
       "description": "Runs each agent's tick runner finished, by how they ended (getcouchy/agent-runner's tick_runs_total).",
       "gridPos": {
         "x": 0,
-        "y": 104,
+        "y": 112,
         "w": 12,
         "h": 7
       },
@@ -2005,7 +2080,7 @@
       "description": "Running from the runner's start push until its end push. One left running past the timeout is a run whose container died.",
       "gridPos": {
         "x": 12,
-        "y": 104,
+        "y": 112,
         "w": 4,
         "h": 7
       },
@@ -2048,7 +2123,7 @@
       ],
       "gridPos": {
         "x": 16,
-        "y": 104,
+        "y": 112,
         "w": 8,
         "h": 7
       },
@@ -2061,7 +2136,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 111,
+        "y": 119,
         "w": 24,
         "h": 1
       }
@@ -2093,7 +2168,7 @@
       ],
       "gridPos": {
         "x": 0,
-        "y": 112,
+        "y": 120,
         "w": 24,
         "h": 12
       },

@@ -25,6 +25,7 @@ export const METRICS: Record<string, MetricDef> = {
   swarm_sweep_fixed: gauge('What the last sweep fixed by itself.', ['action']),
   swarm_verified_behind: gauge("How many merges the base branch's head is past the verified commit."),
   swarm_verified_held_by: gauge('Merged work items that hold the verified commit, by why.', ['why']),
+  swarm_eslint_suppressions: gauge("The home repository's lint suppressions on its base branch, summed per rule.", ['rule']),
   swarm_needs_human_total: counter('Times a work item went to Needs Human or swarm/needs-human went onto a pull request.', ['type', 'agent']),
   swarm_hold_total: counter('Times swarm/hold went onto a pull request.', ['agent']),
   swarm_reviewed_pulls: gauge('1 for each open pull request, by the `reviewed` status of its head.', ['number', 'state']),
@@ -86,7 +87,13 @@ export async function push(reg: Registry, {
   job, repository, url = process.env.SWARM_PUSHGATEWAY_URL, dryRun = process.env.DRY_RUN === 'true',
   fetchImpl = fetch, log = console.error, timeoutMs = 5000,
 }: PushOptions): Promise<boolean> {
-  if (!url || dryRun) return false;
+  if (dryRun) {
+    // What would have been pushed, to read: nothing goes out on a dry run.
+    const text = reg.render();
+    if (text) log(`metrics (dry run, not pushed):\n${text.trimEnd()}`);
+    return false;
+  }
+  if (!url) return false;
   // The repository holds a slash, which a path segment can't; the Pushgateway reads `@base64` values.
   const target = `${url.replace(/\/+$/, '')}/metrics/job/${encodeURIComponent(job)}/repository@base64/${Buffer.from(repository).toString('base64url')}`;
   // A timer of its own: AbortSignal.timeout's doesn't keep the process alive while it waits.

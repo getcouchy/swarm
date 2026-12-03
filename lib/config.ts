@@ -28,7 +28,7 @@ export const toolsRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 export { LABEL_NAMES };
 const PREFIXES = ['agent', 'needs'];
 
-export type { Defaults, LabelKey, RoleConfig, RoleSettings, Scope, Settings, SwarmConfig, SweepSettings, TickTimes } from './settings.ts';
+export type { Defaults, LabelKey, RoleConfig, RoleSettings, Scope, Settings, SuppressionsSettings, SwarmConfig, SweepSettings, TickTimes } from './settings.ts';
 
 export const DEFAULTS: Defaults = {
   // What a page calls this swarm ("<name> needs you").
@@ -67,6 +67,10 @@ export const DEFAULTS: Defaults = {
   tick: { minutes: 20, ceiling: 45 },
   // When the sweep frees a lock (minutes) and reports what is overdue (hours).
   sweep: { claimMinutes: 90, readyHours: 4, reviewHours: 4, uiReviewHours: 12, fixHours: 2, holdHours: 24, heartbeatHours: 8 },
+  // The lint suppressions file the sweep reports per rule (swarm_eslint_suppressions), read from the home
+  // repository's base branch; the label that lets a pull request keep a suppressed file's count; and how
+  // many days a rule's total stays flat, with such merges, before the desk says it stalls. No file, no report.
+  suppressions: { file: null, escapeLabel: null, stallDays: 21 },
   // A GitHub App per agent (bots.mjs): apps are named <prefix><agent>, in `org`, and a sandbox's
   // variables start with `env` (SWARM_BOT_KEY). With no prefix no bot's review counts as an agent's.
   bots: { prefix: null, org: null, env: 'SWARM' },
@@ -188,6 +192,9 @@ function check(cfg: Raw): void {
   for (const key of Object.keys(cfg.tick)) number(cfg.tick[key], `tick.${key}`);
   if (cfg.tick.ceiling < cfg.tick.minutes) fail('tick.ceiling must not be below tick.minutes');
   for (const key of Object.keys(cfg.sweep)) number(cfg.sweep[key], `sweep.${key}`);
+  string(cfg.suppressions.file, 'suppressions.file', { nullable: true });
+  string(cfg.suppressions.escapeLabel, 'suppressions.escapeLabel', { nullable: true });
+  number(cfg.suppressions.stallDays, 'suppressions.stallDays');
   if (cfg.bots.prefix !== null && !/^[a-z0-9][a-z0-9-]*-$/.test(cfg.bots.prefix)) fail('bots.prefix must be lower-case letters, digits and hyphens, ending with a hyphen ("acme-")');
   string(cfg.bots.org, 'bots.org', { nullable: true });
   if (!/^[A-Z][A-Z0-9_]*$/.test(cfg.bots.env ?? '')) fail('bots.env must be upper-case letters, digits and underscores ("SWARM")');

@@ -54,6 +54,9 @@ export interface SweepSettings {
   fixHours: number; holdHours: number; heartbeatHours: number;
 }
 
+/** The home repository's lint suppressions file, the label that lets a PR keep a suppressed file's count, and the days a flat total stalls after. */
+export interface SuppressionsSettings { file: string | null; escapeLabel: string | null; stallDays: number }
+
 /** Every setting, as the defaults and a checked file both have it. */
 export interface Settings {
   name: string;
@@ -74,6 +77,7 @@ export interface Settings {
   uiReview: { verdicts: string };
   tick: TickTimes;
   sweep: SweepSettings;
+  suppressions: SuppressionsSettings;
   bots: { prefix: string | null; org: string | null; env: string };
   host: string;
   tracker: string;
