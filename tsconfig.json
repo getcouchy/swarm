@@ -1,0 +1,18 @@
+{
+  // The tools are TypeScript that Node runs as it is: tsc only checks them (docs/specs/2026-11-30-typescript.md).
+  "compilerOptions": {
+    "target": "es2023",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "resolveJsonModule": true,
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "types": ["node"],
+    "skipLibCheck": true
+  },
+  "include": ["*.ts", "lib/**/*.ts"]
+}

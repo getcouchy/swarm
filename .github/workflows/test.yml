@@ -20,5 +20,22 @@ jobs:
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v4.2.0
+      # Only the type check needs these; npm test and the tools run without node_modules.
+      - run: npm ci
+      - run: npm run typecheck
       - run: npm test
       - run: helm lint charts/swarm --set github.repository=acme/app
+
+  # The oldest Node the tools run on (engines in package.json): it must strip
+  # types and know import.meta.main. Its own job, so the `test` check keeps its name.
+  oldest-node:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.18.0
+      - run: node agent.mjs roles
+        env:
+          AGENT_NO_SYNC: '1'
+      - run: npm test

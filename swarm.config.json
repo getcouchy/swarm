@@ -27,6 +27,7 @@
   "sweep": { "claimMinutes": 90, "readyHours": 4, "reviewHours": 4, "uiReviewHours": 12, "fixHours": 2, "holdHours": 24, "heartbeatHours": 8 },
   "suppressions": { "file": "app/eslint-suppressions.json", "escapeLabel": "suppressions/keep", "stallDays": 21 },
   "bots": { "prefix": "couchy-", "org": "getcouchy", "env": "COUCHY" },
+  "host": "github",
   "tracker": "linear",
   "linear": {
     "teams": {
