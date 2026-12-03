@@ -1,0 +1,144 @@
+// Posts the `reviewed` commit status on pull request heads (see PROTOCOL.md,
+// "Merging", and docs/ci.md, "Reviewed check"): success once every gating
+// function's latest verdict is `ok` (today the review's; lib/functions/,
+// `gate`), failure on a `changes`, pending while one hasn't given one or
+// while `swarm/needs-human` or `swarm/hold` is on the PR. It gates
+// the agents' PRs and people's PRs marked `swarm/review-only`. Made a
+// required check on main, it is what lets auto-merge go on when a PR opens.
+//
+//   node ../swarm/reviewed.mjs          every open pull request
+//   node ../swarm/reviewed.mjs 123      one
+//
+// Once the tools keep auto-merge right (the settings' `merge.keptBy`), it also
+// keeps each PR's as it posts the status (lib/automerge.ts), so a PR set to
+// merge waits minutes, not the sweep's ten; that needs a token that may merge.
+//
+// Needs GITHUB_TOKEN (statuses write, pull requests read) and GITHUB_REPOSITORY;
+// REVIEWED_CREATOR is optional (see status). A run over every pull request
+// ends by pushing each one's status as a Prometheus metric (docs/metrics.md)
+// when SWARM_PUSHGATEWAY_URL is set.
+
+import { hostFromEnv } from './lib/hosts/index.ts';
+import { pushRun } from './lib/metrics.ts';
+import { REVIEWED, checkToWaitFor, isReviewable, isSwarmPull, reviewedStatus } from './lib/rules.ts';
+import { autoMergeWanted, keepAutoMerge, toolsKeepAutoMerge } from './lib/automerge.ts';
+import { rolesFrom } from './lib/roles/index.ts';
+import type { Roles } from './lib/roles/index.ts';
+import type { CodeHost, PullRequest, Review } from './lib/hosts/types.ts';
+import type { Registry } from './lib/metrics.ts';
+import { isEntry } from './lib/entry.ts';
+
+/** What status() may be told instead of reading the environment and the settings. */
+export interface StatusOptions { creator?: string; keepMerge?: boolean; gates?: ReturnType<Roles['gates']> }
+
+/**
+ * Posts the status for one PR unless its head already carries the same one. Returns { line, state }:
+ * the line to log and the status's state.
+ * `creator` (REVIEWED_CREATOR, e.g. `acme-swarm[bot]`) counts only that account's statuses as
+ * already there: a ruleset that requires `reviewed` from one app ignores the same status from another,
+ * so one GitHub Actions left behind must not stop this app writing its own.
+ */
+export async function status(
+  gh: CodeHost,
+  pr: PullRequest,
+  { creator = process.env.REVIEWED_CREATOR || '', keepMerge = toolsKeepAutoMerge(), gates = rolesFrom().gates() }: StatusOptions = {},
+): Promise<{ line: string; state: string }> {
+  const reviews = await gh.reviews(pr.number);
+  // Every function some role runs that gates a merge has its part: today the review's verdict.
+  let want = reviewedStatus(pr, reviews, gates);
+  if (want.state === 'success' && isReviewable(pr)) {
+    const required = await gh.requiredChecks(pr.base?.ref);
+    const wait = required.length ? checkToWaitFor(required, await gh.allChecks(pr.head.sha)) : null;
+    if (wait) want = { state: 'pending', description: `Reviewed ok. ${wait}` };
+  }
+  // Statuses come newest first; GitHub keeps at most 1000 per commit and context, so don't repeat one.
+  const have = (await gh.statuses(pr.head.sha)).find((s) => s.context === REVIEWED && (!creator || s.creator?.login === creator));
+  let line = `#${pr.number}: ${want.state} (${want.description})`;
+  if (have?.state === want.state && have.description === want.description) line += ', unchanged';
+  else await gh.setStatus(pr.head.sha, { ...want, context: REVIEWED, target_url: pr.html_url });
+  if (keepMerge) line += await mergeLine(gh, pr, reviews);
+  return { line, state: want.state };
+}
+
+/**
+ * Keep a swarm PR's auto-merge right, once the tools do (automerge.ts), and
+ * say what changed for its line; '' when nothing did. A draft is looked at
+ * only with auto-merge on. Checks are read only for a PR that would be set to
+ * merge without them, since a failed check can only stop one that would; and
+ * where `reviewed` is required, GitHub waits for them itself. Nothing here
+ * fails the PR's status, which is posted already: an error is said on its line.
+ */
+async function mergeLine(gh: CodeHost, pr: PullRequest, reviews: Review[]): Promise<string> {
+  if (!isSwarmPull(pr) || (pr.draft && !pr.auto_merge)) return '';
+  try {
+    const gated = (await gh.requiredChecks(pr.base?.ref)).includes(REVIEWED);
+    const ready = !gated && !pr.auto_merge && autoMergeWanted(pr, { reviews, checks: [], gated })?.want === 'on';
+    const checks = ready ? await gh.checks(pr.head.sha) : [];
+    const kept = await keepAutoMerge(gh, pr, { reviews, checks, gated });
+    if (!kept) return '';
+    return kept.did ? `; auto-merge ${kept.did}` : `; auto-merge not turned ${kept.failed}: ${kept.error}`;
+  } catch (e) {
+    return `; auto-merge not looked at: ${(e as Error).message.split('\n')[0]}`;
+  }
+}
+
+/**
+ * status() for every open one of `pulls`. One that can't be worked out gets no
+ * status and is named in `failed`; the rest get theirs, so one unreadable
+ * author never holds up every merge.
+ */
+export async function reportAll(
+  gh: CodeHost,
+  pulls: PullRequest[],
+  { log = console.log, error = console.error, ...opts }: StatusOptions & { log?: (line: string) => void; error?: (line: string) => void } = {},
+): Promise<{ posted: { number: number; state: string }[]; failed: number[] }> {
+  const posted: { number: number; state: string }[] = [];
+  const failed: number[] = [];
+  for (const pr of pulls.filter((p) => p.state === 'open')) {
+    try {
+      const { line, state } = await status(gh, pr, opts);
+      log(line);
+      posted.push({ number: pr.number, state });
+    } catch (e) {
+      error(`#${pr.number}: ${(e as Error).message}`);
+      failed.push(pr.number);
+    }
+  }
+  return { posted, failed };
+}
+
+/** status(), for callers that want only the line to log. */
+export const report = async (gh: CodeHost, pr: PullRequest, opts?: StatusOptions) => (await status(gh, pr, opts)).line;
+
+/** The command line: what the .mjs shim and a direct run call. `self` is the file the caller ran. */
+export async function main(argv: string[], { self }: { self: URL } = { self: new URL(import.meta.url) }) {
+  const startedAt = Date.now();
+  // Settings the roles don't agree with stop this job, as they stop every agent.mjs command and the
+  // sweep: never left running alone, deciding who merges from what's left of them.
+  try {
+    rolesFrom();
+  } catch (e) {
+    console.error((e as Error).message);
+    process.exit(2);
+  }
+  const gh = await hostFromEnv();
+  const number = Number(argv[0] || process.env.PR_NUMBER);
+  const pulls = number ? [await gh.pull(number)] : await gh.openPulls();
+  const { posted, failed } = await reportAll(gh, pulls);
+  if (failed.length) process.exitCode = 1; // the job shows as failed, with every other status posted
+  // The statuses are all posted before a metric is touched: nothing about the
+  // metrics may keep a pull request from its status. A push replaces everything
+  // this job pushed before, so a run for one pull request doesn't push: it
+  // would drop every other one's series.
+  const fill = (reg: Registry) => {
+    for (const p of posted) reg.set('swarm_reviewed_pulls', { number: String(p.number), state: p.state }, 1);
+    reg.set('swarm_job_last_success_timestamp_seconds', {}, Date.now() / 1000);
+    reg.set('swarm_job_duration_seconds', {}, (Date.now() - startedAt) / 1000);
+    const left = gh.rateLimitRemaining();
+    if (left !== null) reg.set('swarm_github_rate_limit_remaining', {}, left);
+  };
+  // Nor does a run with a failure: the last success it pushed before stays, and ages.
+  if (!number && !failed.length && await pushRun({ fill, job: 'swarm_reviewed', repository: gh.repo })) console.log('Pushed metrics.');
+}
+
+if (isEntry(import.meta)) await main(process.argv.slice(2), { self: new URL(import.meta.url) });

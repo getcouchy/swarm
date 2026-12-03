@@ -16,10 +16,19 @@ works in.
 The scripts at the top are the ones run by path: `agent.mjs` and `sweep.mjs`
 run the protocol, `reviewed.mjs` writes the `reviewed` status, `page.mjs`
 pages a person, and `bots.mjs` gives each agent a GitHub identity of its own.
-What they share is in `lib/`: the settings (`config.mjs`), the protocol's rules
-and tick (`rules.mjs`, `tick.mjs`), the work items in Linear (`linear.mjs`, behind `workitems.mjs`)
-and the pull requests on GitHub (`github.mjs`). Tests are in `test/`:
+What they share is in `lib/`: the settings (`config.ts`), the protocol's rules
+(`rules.ts`), the roles and the tick every role runs (`roles/`), what each kind of
+work does (`functions/`), the work items in a tracker (`trackers/`: Linear's in
+`trackers/linear/`), the pull requests on a code host (`hosts/`: GitHub's in
+`hosts/github/`), and the client that joins the two (`client.ts`). Tests are in `test/`:
 `npm test` (`node --test`, no dependencies).
+
+The tools are TypeScript, which Node 22.18 and later runs as it is: there is
+no build. Each script is a `.ts` file (`agent.ts`) behind a `.mjs` of the same
+name, which checks the Node version and runs it; callers still run the `.mjs`
+until the shims come out ([the spec](docs/specs/2026-11-30-typescript.md),
+"Taking the shims out"). `npm run typecheck` checks the types, after `npm ci`;
+nothing else needs `node_modules`.
 
 ## Using it in a tick
 
@@ -47,8 +56,11 @@ work is"). `DRY_RUN=true` logs writes without making
 them. Linear allows an OAuth app 5,000 requests an hour; the tools wait out
 the limit rather than fail.
 
-`WORK_ITEMS` picks the tracker (else the settings' `tracker`). Another tracker is a
-provider that implements the interface in `lib/workitems.mjs`, registered there.
+`WORK_ITEMS` picks the tracker (else the settings' `tracker`), and `CODE_HOST` the code
+host (else the settings' `host`). Another tracker is a provider that implements the
+interface in `lib/trackers/types.ts`, registered in `lib/trackers/index.ts`; another code
+host implements `lib/hosts/types.ts`, registered in `lib/hosts/index.ts`, and passes the
+contract in `test/hosts.test.ts`.
 
 `moved.json` (the settings' `moved`) maps what items were called before the move to Linear (an old
 Plane key, `COUCHYUX-12`, or `owner/name#n` for the GitHub issue one was
@@ -95,7 +107,7 @@ touches a required check.
 ## Settings
 
 [`swarm.config.json`](swarm.config.json) is this deployment's settings, and
-[`lib/config.mjs`](lib/config.mjs) lists every one with its default. The rules
+[`lib/config.ts`](lib/config.ts) lists every one with its default. The rules
 and every tool read their names and numbers from it, and the documents an agent
 reads (`PROTOCOL.md`, `TICK.md`, `ARCHITECT.md`) are rendered from it, so the
 two can't disagree.
@@ -114,7 +126,9 @@ two can't disagree.
 | `uiReview.verdicts` | the label group in Linear whose labels are the `ui-review` function's verdict on a merged work item: `qa-verdict`, holding `pass`, `partial`, `fail` and `not-judged` |
 | `tick` | a tick's limit and ceiling, in minutes |
 | `sweep` | when the sweep frees a lock and reports what is overdue |
+| `suppressions` | the home repository's lint suppressions `file`, which the sweep reports per rule (`swarm_eslint_suppressions`, [docs/metrics.md](docs/metrics.md)); the `escapeLabel` a pull request carries to keep a suppressed file's count; and `stallDays`, how long a rule's total stays flat, while such pull requests merge, before the desk says it stalls. With no file, nothing is read |
 | `bots` | the prefix of each agent's GitHub App, its org, and the first word of its sandbox's variables |
+| `host` | where the pull requests are: `github`, the one code host there is |
 | `tracker`, `linear` | where the work items are; for Linear, each repository's team, the state names and the label groups |
 | `moved`, `notes` | a file of what moved work items used to be called, and a directory of this deployment's own paragraphs for the documents |
 | `roles` | the roles a tick runs as (`AGENT_ROLE`), each the functions in `lib/functions/` it runs, in order, with its `scope` (`all` or `focus`), whether it leaves a `heartbeat`, its own `tick` times, and the `aliases` it had before; `general` is the role when none is named, and `node agent.mjs roles` prints them |
@@ -136,7 +150,7 @@ wins.
 function's section (the steps of a tick, a pm's and an architect's work), and
 `notes/` holds what only this deployment says (its repositories, where its
 sweep runs). The roles in the settings put the sections together: the Roles
-table, each role's steps and every step's number (`lib/render.mjs` lists the
+table, each role's steps and every step's number (`lib/render.ts` lists the
 directives). After changing a template, a note or the settings:
 
 ```sh
@@ -276,7 +290,7 @@ couchy-codex**.
 ### How the agent tools treat bots
 
 A review from `couchy-<name>[bot]` counts as that agent's review
-(`independentReviews` in `lib/rules.mjs`), the same as a person's: an unmarked one
+(`independentReviews` in `lib/rules.ts`), the same as a person's: an unmarked one
 counts only when it isn't the PR author's own bot. Reviews from other bots
 (cubic) still never count.
 
