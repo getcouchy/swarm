@@ -6,6 +6,9 @@
 // A work item that came back from QA comes before any of those, in focus or
 // not (verified.ts, cameBack): what shipped is on the base branch and failed
 // there, and it holds the verified commit until its fix is walked.
+//
+// A role that has gone beyond focus (a `focus-first` role with nothing in
+// focus it can take: roles/role.ts) starts work outside it too, in the same order.
 
 import { READY_STAGES, hoursSince, isReady, labelNames, openParents, providers, refText, whyNotClaimable } from '../rules.ts';
 import { PASSED, age, board, isSweeps, partOf, passedOver, returnedFrom, startOrder, url } from '../work.ts';
@@ -31,7 +34,8 @@ export default {
     const rules = { can: ctx.can, linked, parents: openParents(issues) };
     const skipped = [];
     const candidates = [];
-    for (const issue of open.filter((i) => isReady(i) && (focused.of(i) || back(i)))) {
+    const beyond = ctx.scope === 'beyond';
+    for (const issue of open.filter((i) => isReady(i) && (beyond || focused.of(i) || back(i)))) {
       const why = whyNotClaimable(issue, rules);
       if (why) {
         // One somebody holds is theirs, not something this agent couldn't take.
@@ -66,7 +70,7 @@ export default {
   },
 
 
-  idle: (ctx) => `nothing in focus is claimable${ctx.skip.size ? ' but what you passed over' : ''}`,
+  idle: (ctx) => `${ctx.scope === 'beyond' ? 'nothing in focus or outside it' : 'nothing in focus'} is claimable${ctx.skip.size ? ' but what you passed over' : ''}`,
 
   /**
    * The queue: ready, unblocked, in focus or back from QA, and nobody has taken

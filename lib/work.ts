@@ -7,10 +7,11 @@ import { isKey } from './trackers/index.ts';
 import { snapshot } from './snapshot.ts';
 import {
   BASE_BRANCH, FOCUS, REVIEWED, blockGraph, canonical, closingIssues, downstream, handsOff, isReviewable, linkedPulls,
-  partOfIssues, priorityRank, providers, refsOf, splitFrom, uiVerdictIn,
+  partOfIssues, priorityRank, providers, refsOf, splitFrom, uiVerdictIn, workItemOf,
 } from './rules.ts';
 import type { Item } from './rules.ts';
 import type { ClientReads } from './client.ts';
+import type { Asked } from './functions/types.ts';
 import type { CheckRun, PullRequest, Review } from './hosts/types.ts';
 import type { Ref } from './refs.ts';
 import type { Snapshot } from './snapshot.ts';
@@ -55,7 +56,8 @@ export interface Board {
   detail(pr: PullRequest): Promise<PullDetail>;
   gated(): Promise<boolean>;
   pullFocus(pr: PullRequest): Promise<Ref | null>;
-  seen(o: { me: string; scope?: 'all' | 'focus' }): Promise<SeenPull[]>;
+  itemHandsOff(pr: PullRequest): Promise<boolean>;
+  seen(o: { me: string; scope?: Asked }): Promise<SeenPull[]>;
 }
 
 const BOARDS = new WeakMap<object, Board>();
@@ -106,12 +108,20 @@ export function board(given: ClientReads): Board {
       }
       return null;
     },
+    /** Whether the work item a PR is for (rules.ts, workItemOf) is one the owner marked hands-off. */
+    itemHandsOff: async (pr) => {
+      const ref = workItemOf(pr.body);
+      return ref !== null && (await b.issues()).some((i) => handsOff(i) && refsOf(i).includes(ref));
+    },
     /**
      * The PRs the pull request functions look at, with their checks, reviews
      * and when they were last pushed: those with `me`'s lock first (a lock left
      * from a tick that died is work to pick back up), then oldest first. With
      * scope `focus`, only those in focus: a builder leaves the rest to the
-     * other ticks, and doesn't read them.
+     * other ticks while it has work in focus, and doesn't read them. With
+     * `beyond` (a focus-first role with nothing in focus to take), those
+     * outside focus too, but for one whose work item is hands-off: the
+     * owner's pause on an item holds the whole job there, its PR included.
      */
     seen: (() => {
       const memo = new Map<string, Promise<SeenPull[]>>();
@@ -123,7 +133,8 @@ export function board(given: ClientReads): Board {
             const order = [...pulls.filter((p) => providers(p).includes(me)), ...pulls.filter((p) => !providers(p).includes(me))];
             const out: SeenPull[] = [];
             for (const pr of order) {
-              if (scope === 'focus' && (await b.pullFocus(pr)) == null) continue;
+              const outside = scope !== 'all' && (await b.pullFocus(pr)) == null;
+              if (outside && (scope === 'focus' || await b.itemHandsOff(pr))) continue;
               out.push({ pr, ...await b.detail(pr) });
             }
             return out;

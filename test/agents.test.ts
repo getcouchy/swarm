@@ -276,6 +276,17 @@ test('claim: taken, won, and lost to a simultaneous claim', async () => {
   assert.deepEqual(gh.log, ['add 1 swarm/agent/grok', 'remove 1 swarm/agent/grok']);
   gh = fake({ issues: [issue(1)], onAdd: (i) => i.labels.some((l) => l.name === 'swarm/agent/grok') || i.labels.push({ name: 'swarm/agent/grok' }) });
   assert.equal(await claim(gh, 1, 'codex'), true, 'the winner of the same race keeps its label');
+
+  // A draft is its work item's work in progress: while another agent holds the item, the draft's lock is lost and comes back off.
+  const draftFor = (labels) => fake({ issues: [issue(1, labels)], pulls: [pull(20, ['swarm/pr'], { draft: true, body: 'Closes #1' })] });
+  gh = draftFor(['couchy-ux/approved', 'swarm/agent/grok']);
+  assert.equal(await claim(gh, 20, 'codex'), false);
+  assert.deepEqual(gh.log, ['add 20 swarm/agent/codex', 'remove 20 swarm/agent/codex']);
+  assert.equal(await claim(draftFor(['couchy-ux/approved', 'swarm/agent/codex']), 20, 'codex'), true, 'my own lock on the item is no one else\'s');
+  assert.equal(await claim(draftFor(['couchy-ux/approved']), 20, 'codex'), true);
+  // A PR that is no draft is its author's turn or a reviewer's, whoever is on the item: fix and review are unchanged.
+  gh = fake({ issues: [issue(1, ['couchy-ux/approved', 'swarm/agent/grok'])], pulls: [pull(20, ['swarm/pr'], { body: 'Closes #1' })] });
+  assert.equal(await claim(gh, 20, 'codex'), true);
 });
 
 test('next: a label is a lock on work in progress, and any agent carries the swarm\'s work on', async () => {
@@ -1108,7 +1119,7 @@ test('a claim under both the old name and today\'s is one holder; stale tools ar
   assert.equal(toolsStale(git(false)), false);
 });
 
-test('a builder tick builds what is in focus and nothing else; other ticks review focus first', async () => {
+test('a builder tick builds what is in focus first, and the rest when none of it is left; other ticks review focus first', async () => {
   const seq = issue(1412, ['swarm/focus'], { stage: 'backlog' });
   const issues = () => [issue(3, ['couchy-ux/approved']), seq, issue(1223, ['couchy-ux/approved']), issue(1224, ['couchy-ux/approved', 'swarm/agent/grok'])];
   const subIssues = { 1412: [1223, 1224] };
@@ -1120,15 +1131,96 @@ test('a builder tick builds what is in focus and nothing else; other ticks revie
   let job = await next(gh, { me: 'codex-focus-1', role: 'builder' });
   assert.deepEqual([job.job, job.issue, job.focus], ['implement', 1223, 1412]);
   assert.deepEqual(gh.log, ['add 1223 swarm/agent/codex-focus-1']);
-  // With nothing in focus left to take it stops, though #3 is free.
-  job = await next(fake({ issues: [issue(3, ['couchy-ux/approved']), seq], pulls: [theirs] }), { me: 'codex-focus-1', role: 'builder' });
-  assert.deepEqual([job.job, job.why], ['none', 'nothing in focus is claimable']);
-  // A PR in focus that needs work comes first, whoever opened it; one outside focus is not a builder's.
+  // With nothing in focus left to take, it takes #3, which is free and outside focus.
+  gh = fake({ issues: [issue(3, ['couchy-ux/approved']), seq], pulls: [theirs] });
+  job = await next(gh, { me: 'codex-focus-1', role: 'builder' });
+  assert.deepEqual([job.job, job.issue, job.focus], ['implement', 3, null]);
+  assert.deepEqual(gh.log, ['add 3 swarm/agent/codex-focus-1']);
+  // A PR in focus that needs work comes first, whoever opened it.
   const mine = pull(62, ['swarm/pr'], { body: 'Closes #1223' });
-  job = await next(fake({ issues: issues(), subIssues, pulls: [mine], checks: { sha62: [{ name: 'check', conclusion: 'failure' }] } }), { me: 'codex-focus-1', role: 'builder' });
+  const red = (n) => ({ [`sha${n}`]: [{ name: 'check', conclusion: 'failure' }] });
+  job = await next(fake({ issues: issues(), subIssues, pulls: [mine], checks: red(62) }), { me: 'codex-focus-1', role: 'builder' });
   assert.deepEqual([job.job, job.pull], ['fix', 62]);
-  job = await next(fake({ issues: [seq], subIssues, pulls: [theirs], checks: { sha60: [{ name: 'check', conclusion: 'failure' }] } }), { me: 'codex-focus-1', role: 'builder' });
-  assert.equal(job.job, 'none');
+  // Work in focus comes before any outside it, whatever the step: a new item in focus before a failing PR that isn't.
+  job = await next(fake({ issues: issues(), subIssues, pulls: [theirs], checks: red(60) }), { me: 'codex-focus-1', role: 'builder', doClaim: false });
+  assert.deepEqual([job.job, job.issue], ['implement', 1223]);
+  // With none in focus left, that failing PR is its to fix, before it starts anything new outside focus.
+  job = await next(fake({ issues: [issue(3, ['couchy-ux/approved']), seq], subIssues, pulls: [theirs], checks: red(60) }), { me: 'codex-focus-1', role: 'builder' });
+  assert.deepEqual([job.job, job.pull], ['fix', 60]);
+  // A draft outside focus is carried on then too, when its work item is open to agents; then new work.
+  const draft = (n, closes) => pull(n, ['swarm/pr'], { body: `Closes #${closes}`, draft: true });
+  const outside = (extra = []) => [issue(3, ['couchy-ux/approved']), issue(4, ['couchy-ux/approved', ...extra])];
+  job = await next(fake({ issues: outside(), pulls: [draft(63, 4)] }), { me: 'codex-focus-1', role: 'builder', doClaim: false });
+  assert.deepEqual([job.job, job.pull, job.issue, job.resumed], ['implement', 63, 4, true]);
+  job = await next(fake({ issues: outside(['swarm/hands-off']), pulls: [draft(63, 4)] }), { me: 'codex-focus-1', role: 'builder', doClaim: false });
+  assert.deepEqual([job.job, job.issue, job.resumed], ['implement', 3, undefined], 'the owner keeps a draft paused with swarm/hands-off on its work item');
+  // An ordinary tick still leaves both where they are: a draft and a new item outside focus wait.
+  job = await next(fake({ issues: outside(), pulls: [draft(63, 4)] }), { me: 'codex', doClaim: false });
+  assert.deepEqual([job.job, job.why], ['none', 'nothing in focus is claimable']);
+  // A draft outside focus is carried on only when its work item is ready to build and nothing hands either to a person.
+  const builds = { me: 'codex-focus-1', role: 'builder', doClaim: false };
+  const waits = async (why, item, labels = ['swarm/pr'], opts = {}) => {
+    const d = pull(63, labels, { body: 'Closes #4', draft: true });
+    job = await next(fake({ issues: [issue(3, ['couchy-ux/approved']), item], pulls: [d] }), { ...builds, ...opts });
+    return [job.job, job.issue, job.resumed, why];
+  };
+  const four = (labels = [], extra = {}) => issue(4, ['couchy-ux/approved', ...labels], extra);
+  for (const [why, item, labels] of [
+    ['in Needs Human', four([], { stage: 'needs-human' })],
+    ['in Backlog', four([], { stage: 'backlog' })],
+    ['waiting for a design', four(['swarm/design'])],
+    ['waiting for a task breakdown', four(['swarm/task-breakdown'])],
+    ['handed to a person', four(['swarm/needs-human'])],
+    ['needing what this sandbox lacks', four(['swarm/needs/ios-sim'])],
+    ['its PR handed to a person', four(), ['swarm/pr', 'swarm/needs-human']],
+  ] as Untyped[]) assert.deepEqual(await waits(why, item, labels), ['implement', 3, undefined, why]);
+  assert.deepEqual(await waits('with what it needs', four(['swarm/needs/ios-sim']), ['swarm/pr'], { can: new Set(['ios-sim']) }), ['implement', 4, true, 'with what it needs']);
+  // The same for an item a dead tick left its lock on: outside focus it is picked back up only when it is ready to build.
+  const left = (extra = {}) => fake({ issues: [issue(4, ['couchy-ux/approved', 'swarm/agent/codex-focus-1'], extra)] });
+  job = await next(left(), builds);
+  assert.deepEqual([job.job, job.issue, job.resumed, job.claimed], ['implement', 4, true, true]);
+  job = await next(left({ stage: 'needs-human' }), builds);
+  assert.deepEqual([job.job, job.why], ['none', 'nothing in focus or outside it is claimable'], 'an unanswered handoff stays paused');
+  // A draft whose work item another agent holds is that agent's: it holds the item's lock while it opens the draft.
+  job = await next(fake({ issues: [issue(3, ['couchy-ux/approved']), four(['swarm/agent/grok'])], pulls: [draft(63, 4)] }), builds);
+  assert.deepEqual([job.job, job.issue, job.resumed], ['implement', 3, undefined]);
+  job = await next(fake({ issues: [issue(4, ['couchy-ux/approved', 'swarm/focus', 'swarm/agent/grok'])], pulls: [draft(63, 4)] }), { me: 'codex', doClaim: false });
+  assert.deepEqual([job.job, job.why], ['none', 'nothing in focus is claimable'], 'in focus too, for any tick');
+  // When the other agent takes the item between the look and the claim, the claim is lost: the draft's lock comes back off, and it looks again.
+  const raced = [four(), issue(3, ['couchy-ux/approved'])];
+  gh = fake({ issues: raced, pulls: [draft(63, 4)], onAdd: (i) => i.number === 63 && raced[0].labels.push({ name: 'swarm/agent/grok' }) });
+  job = await next(gh, { me: 'codex-focus-1', role: 'builder' });
+  assert.deepEqual([job.job, job.issue, job.resumed], ['implement', 3, undefined]);
+  assert.deepEqual(gh.log, ['add 63 swarm/agent/codex-focus-1', 'remove 63 swarm/agent/codex-focus-1', 'add 3 swarm/agent/codex-focus-1']);
+  // The owner's hands-off on a work item holds its PR too outside focus: a builder doesn't fix it there.
+  const paused = () => fake({ issues: [issue(9, ['couchy-ux/approved', 'swarm/hands-off'])], pulls: [pull(60, ['swarm/pr'], { body: 'Closes #9' })], checks: red(60) });
+  job = await next(paused(), builds);
+  assert.deepEqual([job.job, job.why], ['none', 'nothing in focus or outside it is claimable']);
+  job = await next(paused(), { me: 'codex', doClaim: false });
+  assert.deepEqual([job.job, job.pull], ['fix', 60], 'a general tick fixes PRs in or out of focus, as before');
+  // Nothing in focus and nothing outside it: it stops, and says it looked at both.
+  job = await next(fake({ issues: [seq] }), { me: 'codex-focus-1', role: 'builder' });
+  assert.deepEqual([job.job, job.why], ['none', 'nothing in focus or outside it is claimable']);
+  // What it couldn't take is named once, not once for each look.
+  job = await next(fake({ issues: [issue(5, ['couchy-ux/approved'], { body: 'Blocked by #6.' }), issue(6, ['couchy-ux/approved', 'swarm/agent/grok'])], blockers: { 5: [6] } }), { me: 'codex-focus-1', role: 'builder' });
+  assert.deepEqual(job.skipped.map((s) => s.issue), [5]);
+
+  // A role scoped to `focus` goes no further: with nothing in focus it stops, though #3 is free and PR 60 is failing.
+  config.roles.strict = { functions: ['fix', 'resume', 'start'], scope: 'focus', heartbeat: true, aliases: [] };
+  try {
+    job = await next(fake({ issues: [issue(3, ['couchy-ux/approved']), seq], pulls: [theirs], checks: red(60) }), { me: 'codex-focus-1', role: 'strict' });
+    assert.deepEqual([job.job, job.why], ['none', 'nothing in focus is claimable']);
+  } finally {
+    delete config.roles.strict;
+  }
+  // Across repositories: work in focus in the second comes before work outside focus in the first.
+  const first = () => fake({ issues: [issue(3, ['couchy-ux/approved'])] });
+  job = await nextAcross([first(), fake({ repo: 'getcouchy/couchy-agent', issues: [issue(12)] })], { me: 'codex-focus-1', role: 'builder', doClaim: false });
+  assert.deepEqual([job.repo, job.issue], ['getcouchy/couchy-agent', 12]);
+  job = await nextAcross([first(), fake({ repo: 'getcouchy/couchy-agent' })], { me: 'codex-focus-1', role: 'builder', doClaim: false });
+  assert.deepEqual([job.repo, job.issue, job.focus], ['getcouchy/couchy', 3, null]);
+  job = await nextAcross([fake(), fake({ repo: 'getcouchy/couchy-agent' })], { me: 'codex-focus-1', role: 'builder', doClaim: false });
+  assert.deepEqual([job.job, job.why], ['none', 'getcouchy/couchy: nothing in focus or outside it is claimable; getcouchy/couchy-agent: nothing in focus or outside it is claimable']);
   // It turns auto-merge on for a PR in focus where reviewed is required, and leaves the others.
   job = await next(fake({ issues: issues(), subIssues, pulls: [theirs, mine], required: ['reviewed'] }), { me: 'codex-focus-1', role: 'builder' });
   assert.deepEqual([job.job, job.pull], ['merge', 62]);
@@ -1165,9 +1257,9 @@ const NO_QUEUE = { queue: { size: 0, items: [] }, rank: null };
 // What a general tick's functions could take besides the job offered: nothing.
 const READY0 = { fix: 0, 'auto-merge': 0, review: 0, resume: 0, start: 0 };
 /** Run an agent.mjs command on fake clients and read back the one line it wrote to TICK_EVENTS_FILE, less its time. */
-async function tickEvent(clients, cmd, args = []) {
+async function tickEvent(clients, cmd, args = [], role = 'general') {
   const file = join(mkdtempSync(join(tmpdir(), 'tick-events-')), 'events.jsonl');
-  const { out, event } = await run(cmd, args, { clients, me: 'codex', can: new Set(), role: 'general', ceiling: 45, minutes: 20, entry: 'agent.mjs' });
+  const { out, event } = await run(cmd, args, { clients, me: 'codex', can: new Set(), role, ceiling: 45, minutes: 20, entry: 'agent.mjs' });
   await writeEvent(file, event);
   const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
   assert.equal(lines.length, 1);
@@ -1208,6 +1300,24 @@ test('TICK_EVENTS_FILE: next writes the job it offered, with its title, and what
   ({ out, line } = await tickEvent([fake({ issues: [issue(4, ['couchy-ux/approved', 'swarm/focus', 'swarm/needs/design'])] }), fake({ repo: agent })], 'next'));
   assert.deepEqual(line, { v: 1, cmd: 'next', role: 'general', job: 'none', claimed: [], why: out.why, skipped: [{ repo: home, issue: 4, why: out.repos[0].skipped[0].why }], ...NO_QUEUE, ready: READY0, rateLimitRemaining: null });
   assert.match(line.skipped[0].why, /needs design/);
+});
+
+test('TICK_EVENTS_FILE: ready counts what the choice read last, under the scope it was made in', async () => {
+  // A builder's one item in focus goes to alice the moment it claims it; it looks again, and takes work outside focus.
+  const outside = (n) => issue(n, ['couchy-ux/approved']);
+  const gh = fake({
+    issues: [issue(1), outside(40), outside(41), outside(42)],
+    onAdd: (i) => i.number === 1 && !i.labels.some((l) => l.name === 'swarm/agent/alice') && i.labels.push({ name: 'swarm/agent/alice' }),
+  });
+  // Each read is a copy, as a tracker's is: the first look's snapshot still has item 1 free.
+  const read = gh.openIssues;
+  gh.openIssues = async (labels) => structuredClone(await read(labels));
+  const { out, line } = await tickEvent([gh], 'next', [], 'builder');
+  assert.deepEqual([out.job, out.issue, out.focus], ['implement', 40, null]);
+  assert.deepEqual(gh.log, ['add 1 swarm/agent/codex', 'remove 1 swarm/agent/codex', 'add 40 swarm/agent/codex']);
+  assert.equal(line.ready.start, 2, 'the two others outside focus: not item 1, which the first look saw free');
+  // The queue stays what is in focus, read through the same last look: nothing is left there.
+  assert.deepEqual([line.queue.size, line.rank], [0, null]);
 });
 
 test('more --skip passes over a job, whatever its kind, and offers the next', async () => {

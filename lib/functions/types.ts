@@ -14,6 +14,12 @@ import type { Offer } from './jobs.ts';
 export const FUNCTION_NAMES = ['fix', 'auto-merge', 'review', 'resume', 'start', 'breakdown', 'tech-design', 'ui-review'] as const;
 export type FunctionName = (typeof FUNCTION_NAMES)[number];
 
+/**
+ * What a role's functions are asked for at one time: a `focus-first` role's are asked for `focus`,
+ * then, when none of them can take any, for `beyond`: the work outside focus too (roles/role.ts, passesOf).
+ */
+export type Asked = Exclude<Scope, 'focus-first'> | 'beyond';
+
 /** What a role passes every function, for one repository. */
 export interface Ctx {
   repo: RepoName;
@@ -21,7 +27,7 @@ export interface Ctx {
   can: ReadonlySet<string>;        // AGENT_CAN
   wrote: ReadonlySet<number>;      // PRs of this repository this session opened or pushed to
   skip: ReadonlySet<string>;       // keys and owner/name#number this session passed over
-  scope: Scope;
+  scope: Asked;
 }
 
 interface CandidateBase {
@@ -72,6 +78,12 @@ export interface SwarmFunction<TOffer extends Offer = Offer> {
   locks: boolean;
   passable: boolean;
   queues?: boolean;
+  /**
+   * Its work is neither in focus nor outside it (merged work has left the queue focus orders), so it
+   * offers the same whatever it is asked for. A `focus-first` role can't put focus first among such
+   * work, so it may not run one: resolveRoles() refuses (roles/index.ts).
+   */
+  unfocused?: boolean;
   holds?: readonly Stage[];
   wants?(item: Issue): boolean;
   /** Everything it could act on in one repository: those it can take first, best first, then those it can't and why. */

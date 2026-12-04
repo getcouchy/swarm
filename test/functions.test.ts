@@ -11,7 +11,7 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveRoles, rolesFrom } from '../lib/roles/index.ts';
-import { nextAcross, next as nextIn, run, runnerOf } from './runner.ts';
+import { nextAcross, next as nextIn, roleNamed, run, runnerOf } from './runner.ts';
 import { run as tick } from '../lib/roles/tick.ts';
 import { config, loadConfig } from '../lib/config.ts';
 import { snapshot } from '../lib/snapshot.ts';
@@ -148,7 +148,7 @@ test('every role names functions that exist, each once: these settings and the d
   rolesFrom(deployment, {});
   const check = (settings, { file = null, keptBy = config.merge.keptBy }: Untyped = {}) => resolveRoles(settings, { file, keptBy, env: {} });
   for (const role of Object.keys(config.roles)) assert.ok(roles.get(role)!.functions.every(Boolean), role);
-  assert.equal(roles.get('focus')!.scope, 'focus', 'under a name it had before');
+  assert.equal(roles.get('focus')!.scope, 'focus-first', 'under a name it had before');
   assert.equal(roles.get('architekt'), null, 'a role that isn\'t one');
   assert.equal(roles.default.name, 'general', 'the role when AGENT_ROLE is unset');
   assert.throws(() => check({ qa: { functions: ['ui-reveiw'] } }, { file: 'x.json' }), /x\.json: roles\.qa\.functions: no such function ui-reveiw \(there are fix, auto-merge/);
@@ -161,6 +161,10 @@ test('every role names functions that exist, each once: these settings and the d
   assert.throws(() => check({ general: { functions: ['fix', 'automerge'] } }), /no such function automerge/);
   // The general role is the one a tick runs with AGENT_ROLE unset, so the settings must have one.
   assert.throws(() => check({ pm: { functions: ['breakdown', 'auto-merge'] } }), /no general role/);
+  // A role can't put focus first among work that is neither in focus nor outside it.
+  const walks = (scope) => ({ ...config.roles, qa: { functions: ['ui-review', 'start'], scope } });
+  assert.throws(() => check(walks('focus-first'), { file: 'x.json' }), /x\.json: roles\.qa\.scope is focus-first, yet the work of ui-review is neither in focus nor outside it/);
+  assert.doesNotThrow(() => check(walks('all')));
 });
 
 test('a role may have its own tick times, under the environment\'s', () => {
@@ -208,14 +212,47 @@ test('every role runs a whole tick through the loop: next, its jobs, and finish'
   }
 });
 
-test('a role runs its functions in order, and a builder only what is in focus', async () => {
+test('a role runs its functions in order, and a builder what is in focus first', async () => {
   const roleJobs = async (role, over?) => (await nextIn(board(over), { me: 'codex', role, doClaim: false })).job;
   assert.equal(await roleJobs('general'), 'fix');
   assert.equal(await roleJobs('pm'), 'task-breakdown');
   assert.equal((await nextIn(board(), { me: 'codex', role: 'architect', doClaim: false })).kind, 'tech-design');
-  // PR 20 closes #9, which isn't in focus: a builder leaves it, and its merge, to the others.
+  // PR 20 closes #9, which isn't in focus: a builder leaves it, and its merge, to the others while it has work in focus.
   assert.equal(await roleJobs('builder'), 'implement');
   assert.equal((await nextIn(board(), { me: 'codex', role: 'builder', doClaim: false })).pull, 23);
+});
+
+test('a focus-first role takes no request outside focus, not even one it holds, while work in focus is left', async () => {
+  config.roles.shaper = { functions: ['breakdown', 'start'], scope: 'focus-first', heartbeat: true, aliases: [] };
+  try {
+    // #6 waits for task breakdown outside focus with codex's lock on it; #1 is ready in focus.
+    const held = issue(6, ['swarm/task-breakdown', 'swarm/agent/codex'], { stage: 'backlog' });
+    let job = await nextIn(repo({ issues: [issue(1), held] }), { me: 'codex', role: 'shaper', doClaim: false });
+    assert.deepEqual([job.job, job.issue], ['implement', 1]);
+    job = await nextIn(repo({ issues: [held] }), { me: 'codex', role: 'shaper', doClaim: false });
+    assert.deepEqual([job.job, job.issue, job.resumed], ['task-breakdown', 6, true], 'with nothing in focus left, it picks it back up');
+  } finally {
+    delete config.roles.shaper;
+  }
+});
+
+// A line's `ready`: the role's choice over these repositories, then ready() over what it reported it chose from.
+async function readyCounts(clients: Untyped[], { role, me, except = null }: Untyped): Promise<Untyped> {
+  const r = roleNamed(role);
+  const opts = { me, can: new Set<string>(), wrote: new Map(), skip: new Set<string>() };
+  let from: Untyped;
+  await r.choose(clients.map((c) => snapshot(c)), { ...opts, doClaim: false, onChoice: (f) => { from = f; } });
+  return r.ready(from.views, { ...opts, asked: from.asked, except });
+}
+
+test('what a builder chose from is counted in focus while any is left there, and beyond it only then', async () => {
+  const outside = (n) => issue(n, []);
+  const mixed = [repo({ issues: [issue(1), outside(40), outside(41)] })];
+  assert.equal((await readyCounts(mixed, { me: 'codex', role: 'builder' })).start, 1, 'the one in focus: the rest was not on offer');
+  const dry = () => [repo({ issues: [outside(40), outside(41)] })];
+  assert.equal((await readyCounts(dry(), { me: 'codex', role: 'builder' })).start, 2);
+  assert.equal((await readyCounts(dry(), { me: 'codex', role: 'builder', except: { repo: 'getcouchy/couchy', refs: [40] } })).start, 1, 'besides the job it was offered');
+  assert.equal((await readyCounts(dry(), { me: 'codex', role: 'general' })).start, 0, 'a general tick starts nothing outside focus');
 });
 
 test('a new function and role need nothing of the engine', async () => {

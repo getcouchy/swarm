@@ -56,8 +56,10 @@ export function requestFunction({ name, summary, kinds, holds, idle, commands = 
     async candidates(view, ctx) {
       const b = board(view);
       const passed = passedOver(view, ctx.skip);
-      const open = await b.open();
-      const mine = open.find((i) => wanted(i) && providers(i).includes(ctx.me) && !passed(i));
+      const [open, focused] = await Promise.all([b.open(), b.focused()]);
+      // A role scoped to focus takes nothing outside it, as every function does: not even what it holds already.
+      const inScope = (i: WorkItem) => ctx.scope !== 'focus' || focused.of(i) != null;
+      const mine = open.find((i) => wanted(i) && providers(i).includes(ctx.me) && !passed(i) && inScope(i));
       if (mine) return [{ ref: mine.number, why: null, focus: null, weight: 2, mine: true, lock: mine.number, offer: () => job(mine, { resumed: true }) }];
       const skipped: Skipped[] = [];
       const candidates: WorkItem[] = [];
@@ -66,10 +68,8 @@ export function requestFunction({ name, summary, kinds, holds, idle, commands = 
         if (why) skipped.push({ ref: issue.number, why, focus: null });
         else candidates.push(issue);
       }
-      const focused = await b.focused();
       const inFocus = candidates.filter((i) => focused.of(i));
-      // A role scoped to focus takes nothing outside it, as every function does.
-      const rest = ctx.scope === 'focus' ? [] : candidates.filter((i) => !focused.of(i));
+      const rest = candidates.filter((i) => !focused.of(i) && inScope(i));
       const offer = (issue: WorkItem): Takeable<BreakdownOffer> => {
         const focus = focused.of(issue);
         return { ref: issue.number, why: null, focus, weight: focus ? 1 : 0, lock: issue.number, offer: () => job(issue, focus ? { focus } : {}) };

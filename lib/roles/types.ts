@@ -5,7 +5,7 @@
 
 import type { Scope, TickTimes } from '../settings.ts';
 import type { Issue, View } from '../client.ts';
-import type { FunctionName, SwarmFunction } from '../functions/types.ts';
+import type { Asked, FunctionName, SwarmFunction } from '../functions/types.ts';
 import type { Job } from '../functions/jobs.ts';
 import type { Ref, RepoName } from '../refs.ts';
 
@@ -16,7 +16,15 @@ export interface ChooseOptions {
   wrote: ReadonlyMap<RepoName, ReadonlySet<number>>;
   skip: ReadonlySet<string>;                         // keys and owner/name#number
   onClaim?(repo: RepoName, job: Job): void;
+  onChoice?(from: ChosenFrom): void;
 }
+
+/**
+ * What an answer was chosen from: the views it read last (fresh ones after a
+ * lost claim), and what the role's functions were asked for then (`beyond`
+ * once a focus-first role found nothing in focus to take).
+ */
+export interface ChosenFrom { views: readonly View[]; asked: Asked }
 
 /** A candidate a role passed over in one repository, and why. */
 export interface SkippedLine { issue: Ref; why: string }
@@ -44,10 +52,13 @@ export interface Role {
 
   /** Which job comes next across the repositories, the home one first. The loop (tick.ts) calls it. */
   choose(views: readonly View[], opts: ChooseOptions): Promise<Chosen | Idle>;
-  /** How many candidates each of its functions could take now, besides the job's own: an event line's `ready`. */
+  /**
+   * How many candidates each of its functions could take now, besides the job's own: an event line's `ready`.
+   * `views` and `asked` are what choose() reported it chose from (onChoice), so the count is of what the choice saw.
+   */
   ready(
     views: readonly View[],
-    opts: Omit<ChooseOptions, 'doClaim' | 'onClaim'> & { except?: { repo: RepoName; refs: Ref[] } | null },
+    opts: Pick<ChooseOptions, 'me' | 'can' | 'wrote' | 'skip'> & { asked: Asked; except?: { repo: RepoName; refs: Ref[] } | null },
   ): Promise<Partial<Record<FunctionName, number>>>;
 }
 

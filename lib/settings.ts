@@ -28,7 +28,8 @@ export const LABEL_NAMES = {
 };
 
 export type LabelKey = keyof typeof LABEL_NAMES;
-export type Scope = 'all' | 'focus';
+/** What a role takes: everything its functions offer, only the work in focus, or the work in focus and, when none of it can be taken, the rest. */
+export type Scope = 'all' | 'focus' | 'focus-first';
 export interface TickTimes { minutes: number; ceiling: number }
 
 /** A role as swarm.config.json writes it. */

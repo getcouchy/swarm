@@ -9,14 +9,14 @@ import { FUNCTIONS } from '../functions/index.ts';
 import { snapshot } from '../snapshot.ts';
 import { byRank, focusOf, isSweeps, rankCandidates } from '../work.ts';
 import { cameBack } from '../verified.ts';
-import type { Client, View } from '../client.ts';
+import type { Client } from '../client.ts';
 import type { CommandLine, EventItem } from '../events.ts';
 import type { FunctionName } from '../functions/types.ts';
 import type { PullRequest } from '../hosts/types.ts';
 import type { Key, Ref, RepoName } from '../refs.ts';
 import type { Priority, WorkItem } from '../trackers/types.ts';
 import type { Ranked } from '../work.ts';
-import type { IdleRepo, Role } from './types.ts';
+import type { ChosenFrom, IdleRepo, Role } from './types.ts';
 
 /**
  * What a line reads of a job, whichever function's: each field is there on
@@ -169,12 +169,14 @@ const QUEUE_KEPT = 20; // items of the queue a line carries
  * work items, `queue` too: the size of the queue of items it could start, its
  * first items, and where the job offered stood in it (null for a job that
  * starts no new item); the runner's refill reads its size. Each is left out
- * when it can't be read: never the line's cost. Read through the same
- * snapshots as the choice.
+ * when it can't be read: never the line's cost. Read through the snapshots
+ * the choice read last (`from`, as choose() reported it: fresh ones after a
+ * lost claim), and counted under what its functions were asked for then, so
+ * the line never counts what the choice no longer saw.
  */
 export async function chosenFrom(
   role: Role,
-  views: readonly View[],
+  { views, asked }: ChosenFrom,
   out: JobFields,
   { me, can, wrote, skip }: { me: string; can: ReadonlySet<string>; wrote: ReadonlyMap<RepoName, ReadonlySet<number>>; skip: ReadonlySet<string> },
 ): Promise<Pick<CommandLine, 'queue' | 'rank' | 'ready'>> {
@@ -190,7 +192,7 @@ export async function chosenFrom(
   }
   try {
     const except = out.repo ? { repo: out.repo, refs: [out.lock, out.pull, out.issue].filter((r): r is Ref => r != null) } : null;
-    fields.ready = await role.ready(views, { me, can, wrote, skip, except });
+    fields.ready = await role.ready(views, { me, can, wrote, skip, asked, except });
   } catch (e) {
     console.error(`events: ready: ${(e as Error).message}`);
   }

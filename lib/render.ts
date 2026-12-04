@@ -17,6 +17,7 @@
 //   {{step:name}}                 a function's number among the general tick's steps; {{step:end}} the one after
 //   {{step-range:a:b}}            "steps 1 to 3" from a's to b's, or "steps 1 and 2", or "step 1"
 //   {{#if role.name}}…{{/if}}     kept when the settings have that role
+//   {{#if role.name.focusFirst}}  kept when that role goes on to work outside focus once none in focus is left
 //   {{roles}}                     the Roles table
 //   {{role-phrases}}              what a prompt says for each role, for TICK.md
 // A step's number is never written out: it comes from where its function is in the general role.
@@ -96,7 +97,11 @@ export function vars(cfg: SwarmConfig): Record<string, Value> {
   };
   const values: Record<string, Value> = out;
   // Each role the settings have, for {{#if role.<name>}}.
-  for (const name of Object.keys(cfg.roles)) values[`role.${name}`] = true;
+  // And whether it goes on to work outside focus when none in focus is left, for {{#if role.<name>.focusFirst}}.
+  for (const [name, r] of Object.entries(cfg.roles)) {
+    values[`role.${name}`] = true;
+    values[`role.${name}.focusFirst`] = r.scope === 'focus-first' ? true : null;
+  }
   for (const k of Object.keys(LABEL_NAMES) as LabelKey[]) {
     values[`l.${k}`] = cfg.label[k]; // swarm/needs-human
     values[`c.${k}`] = cfg.label[k].slice(ns.length); // needs-human: what Linear calls it inside its group
@@ -159,7 +164,8 @@ export function roleParts(cfg: SwarmConfig, root = toolsRoot, protocol = '') {
     brief: (name: string) => {
       const r = role(name);
       // The scope is said once per step, unless its title says it already.
-      const scoped = (f: string) => (r.scope === 'focus' && !/\bin focus\b/.test(title(f)) ? ', for work in focus only' : '');
+      const said = r.scope === 'focus' ? ', for work in focus only' : r.scope === 'focus-first' ? ', for work in focus first' : '';
+      const scoped = (f: string) => (said && !/\bin focus\b/.test(title(f)) ? said : '');
       return r.functions.map((f, i) => `${i + 1}. **${title(f)}**${general.includes(f) ? ` (step ${step(f)})` : ''}${scoped(f)}.`).join('\n');
     },
     roles: () => [
@@ -167,7 +173,7 @@ export function roleParts(cfg: SwarmConfig, root = toolsRoot, protocol = '') {
       '| --- | --- | --- | --- |',
       ...Object.entries(cfg.roles).map(([name, r]) => {
         const names = (name === main.name ? `unset or ${code(name)}` : code(name)) + (r.aliases.length ? ` (once ${and(r.aliases.map(code), 'or')})` : '');
-        const does = and(r.functions.map((f) => FUNCTIONS[f]?.summary ?? f)) + (r.scope === 'focus' ? ', only for work in focus' : '');
+        const does = and(r.functions.map((f) => FUNCTIONS[f]?.summary ?? f)) + (r.scope === 'focus' ? ', only for work in focus' : r.scope === 'focus-first' ? ', for work in focus first' : '');
         return `| **${display(name)}** | ${names} | ${prompt(name)} | ${does}${hasSection(name) ? ` ("${section(name)}")` : ''} |`;
       }),
     ].join('\n'),

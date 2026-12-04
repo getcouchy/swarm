@@ -317,6 +317,9 @@ export function partOfIssues(body: string | null | undefined): AnyRef[] {
   return [...unlinked(body).matchAll(new RegExp(String.raw`\bpart of (#\d+|${KEY_RE})`, 'gi'))].map((m) => refsIn(m[1]!)[0]).filter((r): r is AnyRef => r != null);
 }
 
+/** The work item a pull request is for: the first its body closes, else the first it is part of; null when it names none. */
+export const workItemOf = (body: string | null | undefined): AnyRef | null => closingIssues(body)[0] ?? partOfIssues(body)[0] ?? null;
+
 /**
  * reference -> open PRs for it: those whose body closes it, or says it is
  * part of it (a large item lands as several "Part of" PRs). While one is open
@@ -375,6 +378,15 @@ export function whyNotClaimable(issue: Item, ctx: { parents?: Set<string>; linke
   if (missing.length) return `needs ${missing.join(', ')}`;
   return null;
 }
+
+/**
+ * Why work already begun on an item waits, or null when an agent may carry it
+ * on: what whyNotClaimable() says of the item itself (its state, a request it
+ * waits for, a handoff to a person, what this sandbox lacks). Who holds it,
+ * and the PR open for it, are the caller's to read: they are how it was begun.
+ */
+export const whyNotResumable = (item: Item, ctx: { can?: { has(n: string): boolean } }): string | null =>
+  whyNotClaimable({ ...item, labels: (item.labels ?? []).filter((l) => !providers({ labels: [l] }).length) }, { can: ctx.can });
 
 const REQUEST_LABEL: Record<RequestKind, string> = { 'tech-design': TECH_DESIGN, design: DESIGN, 'task-breakdown': TASK_BREAKDOWN };
 

@@ -1,16 +1,21 @@
 // One role: how it chooses a job (docs/specs/2026-11-30-typescript.md, "Roles").
-// choose() and ready() are what engine.ts's nextAcross() and readyCounts() were,
-// unchanged. A role is its functions in order. choose() asks each function for
+// choose() and ready() are what engine.ts's nextAcross() and readyCounts() were.
+// A role is its functions in order. choose() asks each function for
 // its candidates, in order, and offers the first that can be taken, claiming
 // its lock when the function locks; it knows no function by name. Over several
 // repositories, each function comes before the next whatever the repository:
 // of each repository's first candidate, the one with the highest weight, the
 // earlier repository on a tie.
+//
+// A `focus-first` role goes through its whole order twice (passesOf): for the
+// work in focus, then, only when none of its functions can take any in any
+// repository, for the work beyond it. So work in focus anywhere comes before
+// work outside it anywhere.
 
 import { FUNCTIONS } from '../functions/index.ts';
 import { claim } from '../locks.ts';
 import type { Issue, View } from '../client.ts';
-import type { Candidate, Ctx, FunctionName, SwarmFunction, Takeable } from '../functions/types.ts';
+import type { Asked, Candidate, Ctx, FunctionName, SwarmFunction, Takeable } from '../functions/types.ts';
 import type { Job } from '../functions/jobs.ts';
 import type { RepoName } from '../refs.ts';
 import type { RoleConfig, Scope, TickTimes } from '../settings.ts';
@@ -35,6 +40,14 @@ const canTake = (c: Candidate): c is Takeable => c.why === null;
 const idleOf = (functions: readonly SwarmFunction[], ctx: Ctx) => functions.findLast((f) => f.idle)?.idle!(ctx) ?? 'nothing to do';
 
 /**
+ * What a role's functions are asked for, in order. A `focus-first` role asks
+ * for the work in focus, and only when none of its functions can take any, in
+ * any repository, for the work beyond it: the functions read `beyond` as leave
+ * to take what is outside focus (fix, resume, start).
+ */
+export const passesOf = (scope: Scope): readonly [Asked, ...Asked[]] => (scope === 'focus-first' ? ['focus', 'beyond'] : [scope]);
+
+/**
  * The job for a candidate that can be taken: its own offer, with what only the
  * role adds. The candidate's `lock` goes on the job, so a job carries its lock
  * by construction; `claimed` when the lock was taken now, or was mine already.
@@ -47,8 +60,9 @@ async function jobOf(fn: SwarmFunction, c: Takeable, claimed: boolean): Promise<
 export function makeRole(name: string, r: RoleConfig, times: TickTimes): Role {
   const functions = r.functions.map(fnOf);
   const scope: Scope = r.scope ?? 'all';
-  const ctxFor = (view: { repo: RepoName }, { me, can, wrote, skip }: Omit<ChooseOptions, 'doClaim' | 'onClaim'>): Ctx =>
-    ({ me, can, wrote: wrote.get(view.repo) ?? new Set(), skip, scope, repo: view.repo });
+  const passes = passesOf(scope);
+  const ctxFor = (view: { repo: RepoName }, { me, can, wrote, skip }: Pick<ChooseOptions, 'me' | 'can' | 'wrote' | 'skip'>, asked: Asked): Ctx =>
+    ({ me, can, wrote: wrote.get(view.repo) ?? new Set(), skip, scope: asked, repo: view.repo });
 
   return {
     name,
@@ -65,41 +79,51 @@ export function makeRole(name: string, r: RoleConfig, times: TickTimes): Role {
      * this token can't read is skipped and named. A lost claim reads every
      * repository again, three times at most. onClaim(repo, job) is called when
      * the job comes with my lock on it: taken now, or left from an earlier tick
-     * and picked back up.
+     * and picked back up. onChoice({ views, asked }) is called with what the
+     * answer was chosen from: the views it read last, and what the functions
+     * were asked for then, so ready() counts what the choice saw.
      */
-    async choose(given, { doClaim, onClaim, ...opts }) {
+    async choose(given, { doClaim, onClaim, onChoice, ...opts }) {
       let views = [...given];
+      let asked: Asked = passes[0];
       for (let attempt = 0; attempt < 3; attempt++, views = views.map((v) => v.fresh())) {
-        const unreadable = new Map<RepoName, string>(); // repo -> why
-        const skipped = new Map<RepoName, SkippedLine[]>(views.map((v) => [v.repo, []]));
+        let unreadable = new Map<RepoName, string>(); // repo -> why
+        let skipped = new Map<RepoName, SkippedLine[]>();
         type Best = { view: View; ctx: Ctx; c: Takeable };
         let found: (Best & { fn: SwarmFunction }) | null = null;
-        for (const fn of functions) {
-          let best: Best | null = null;
-          for (const view of views) {
-            if (unreadable.has(view.repo)) continue;
-            const ctx = ctxFor(view, opts);
-            let candidates: Candidate[];
-            try {
-              candidates = await fn.candidates(view, ctx);
-            } catch (e) {
-              if (statusOf(e) !== 403 && statusOf(e) !== 404) throw e;
-              unreadable.set(view.repo, `can't read it (${statusOf(e)})`);
-              continue;
+        // The role's whole order under each scope in turn: work in focus anywhere comes before work beyond it anywhere.
+        for (asked of passes) {
+          unreadable = new Map();
+          skipped = new Map(views.map((v) => [v.repo, []])); // a later pass looks at all an earlier one did, and names it again
+          for (const fn of functions) {
+            let best: Best | null = null;
+            for (const view of views) {
+              if (unreadable.has(view.repo)) continue;
+              const ctx = ctxFor(view, opts, asked);
+              let candidates: Candidate[];
+              try {
+                candidates = await fn.candidates(view, ctx);
+              } catch (e) {
+                if (statusOf(e) !== 403 && statusOf(e) !== 404) throw e;
+                unreadable.set(view.repo, `can't read it (${statusOf(e)})`);
+                continue;
+              }
+              skipped.get(view.repo)!.push(...skippedOf(candidates));
+              const first = candidates.find(canTake);
+              if (first && (!best || (first.weight ?? 0) > (best.c.weight ?? 0))) best = { view, ctx, c: first };
             }
-            skipped.get(view.repo)!.push(...skippedOf(candidates));
-            const first = candidates.find(canTake);
-            if (first && (!best || (first.weight ?? 0) > (best.c.weight ?? 0))) best = { view, ctx, c: first };
+            if (best) {
+              found = { fn, ...best };
+              break;
+            }
           }
-          if (best) {
-            found = { fn, ...best };
-            break;
-          }
+          if (found) break;
         }
         if (!found) {
           const idle: IdleRepo[] = views.map((v) => (unreadable.has(v.repo)
             ? { repo: v.repo, why: unreadable.get(v.repo)!, skipped: undefined }
-            : { repo: v.repo, why: idleOf(functions, ctxFor(v, opts)), skipped: skipped.get(v.repo) }));
+            : { repo: v.repo, why: idleOf(functions, ctxFor(v, opts, asked)), skipped: skipped.get(v.repo) }));
+          onChoice?.({ views, asked });
           return { job: 'none', why: idle.map((i) => `${i.repo}: ${i.why}`).join('; '), repos: idle } satisfies Idle;
         }
         const { fn, view, c } = found;
@@ -110,24 +134,29 @@ export function makeRole(name: string, r: RoleConfig, times: TickTimes): Role {
         }
         const job = await jobOf(fn, c, claimed);
         if (job.claimed) onClaim?.(view.repo, job);
+        onChoice?.({ views, asked });
         return { repo: view.repo, ...job };
       }
+      onChoice?.({ views, asked }); // what the last look was asked for, over views nothing has read yet
       return { job: 'none', why: 'lost three claims in a row to other agents' };
     },
 
     /**
      * How many candidates each of its functions could take now, across the
      * repositories, besides the item of the job offered (`except`: { repo, refs }),
-     * for the record of what a run chose from. Read through the snapshots the
-     * choice used, so it costs little; a repository this token can't read counts nothing.
+     * for the record of what a run chose from. Counted under what the choice
+     * asked its functions for (`asked`, from choose()'s onChoice): a
+     * focus-first role's is beyond focus only when nothing in focus could be
+     * taken. Read through the snapshots the choice used, so it costs little; a
+     * repository this token can't read counts nothing.
      */
-    async ready(views, { except = null, ...opts }) {
+    async ready(views, { except = null, asked, ...opts }) {
       const ready: Partial<Record<FunctionName, number>> = {};
       for (const fn of functions) {
         let count = 0;
         for (const view of views) {
           try {
-            const candidates = await fn.candidates(view, ctxFor(view, opts));
+            const candidates = await fn.candidates(view, ctxFor(view, opts, asked));
             const theJob = (c: Candidate) => except?.repo === view.repo && except.refs.includes(c.ref);
             count += candidates.filter((c) => c.why === null && !theJob(c)).length;
           } catch (e) {

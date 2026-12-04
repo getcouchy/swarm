@@ -135,7 +135,7 @@ test('config: the tools read another deployment\'s settings', () => {
 
 test('config: roles are the settings\', checked, and a file\'s replace the defaults whole', () => {
   const cfg = resolveConfig();
-  assert.deepEqual(cfg.roles.builder, { functions: ['fix', 'auto-merge', 'resume', 'start'], scope: 'focus', heartbeat: true, aliases: ['focus'] });
+  assert.deepEqual(cfg.roles.builder, { functions: ['fix', 'auto-merge', 'resume', 'start'], scope: 'focus-first', heartbeat: true, aliases: ['focus'] });
   assert.deepEqual(cfg.roles.architect, { functions: ['tech-design'], scope: 'all', heartbeat: true, aliases: [] }, 'what a role leaves out is filled in');
   const given = { roles: { general: { functions: ['fix', 'review'] }, qa: { functions: ['review'], heartbeat: false, tick: { minutes: 10 } } } };
   const own = resolveConfig(given);
@@ -146,7 +146,7 @@ test('config: roles are the settings\', checked, and a file\'s replace the defau
   bad({ builder: { functions: ['start'] } }, /roles must have a `general` role/);
   bad({ general: { functions: [] } }, /roles\.general\.functions must be a list/);
   bad({ general: { functions: ['fix', 'fix'] } }, /roles\.general\.functions names fix twice/);
-  bad({ general: { functions: ['fix'], scope: 'sprint' } }, /roles\.general\.scope must be all or focus/);
+  bad({ general: { functions: ['fix'], scope: 'sprint' } }, /roles\.general\.scope must be all, focus or focus-first/);
   bad({ general: { functions: ['fix'], heartbeat: 'no' } }, /roles\.general\.heartbeat must be true or false/);
   bad({ general: { functions: ['fix'], focus: true } }, /roles\.general\.focus: no such setting/);
   bad({ general: { functions: ['fix'], tick: { minutes: 50 } } }, /roles\.general\.tick: its ceiling must not be below its minutes/);
@@ -255,6 +255,32 @@ test('render: the steps, their numbers and the Roles table come from the roles',
   assert.equal(out('{{steps:constructor}}{{brief:toString}}'), '');
   assert.equal(out('{{#if role.builder}}has a builder{{/if}}{{#if role.architect}}, and an architect{{/if}}'), 'has a builder');
   assert.throws(() => render('{{roles}}', vars(cfg)), /needs the roles/);
+  // A role that goes on to work outside focus says so, and a document can ask whether it does.
+  const first = resolveConfig({ roles: { general: { functions: ['fix', 'review', 'start'] }, builder: { functions: ['fix', 'start'], scope: 'focus-first' } } });
+  const firstOut = (t) => render(t, vars(first), () => '', roleParts(first, root, '\n## Builder ticks\n'));
+  assert.equal(firstOut('{{brief:builder}}'), '1. **Fix a pull request that needs it** (step 1), for work in focus first.\n2. **Start one new work item in focus** (step 3).');
+  assert.match(firstOut('{{roles}}'), /fixes pull requests that need it and starts new work items, for work in focus first \("Builder ticks"\)/);
+  const asks = '{{#if role.builder.focusFirst}}goes on{{/if}}{{#unless role.builder.focusFirst}}stops{{/unless}}{{#unless role.general.focusFirst}}; general does not{{/unless}}{{#unless role.architect.focusFirst}}, nor does a role there isn\'t{{/unless}}';
+  assert.equal(firstOut(asks), 'goes on; general does not, nor does a role there isn\'t');
+  assert.equal(out(asks), 'stops; general does not, nor does a role there isn\'t');
+});
+
+test('render: the protocol says what a builder does when nothing in focus is left, by its scope', () => {
+  const withScope = (scope) => {
+    const roles = structuredClone(DEFAULTS.roles);
+    roles.builder.scope = scope;
+    return renderDocument('PROTOCOL.md', resolveConfig({ ...acme, roles }), root);
+  };
+  const first = withScope('focus-first');
+  assert.match(first, /\*\*When nothing in focus is left for it, a builder takes work outside focus\.\*\*/);
+  assert.match(first, /A builder is the exception: with nothing in focus left for it\s+to do, it takes work outside focus/);
+  assert.match(first, /A builder with nothing left to do in focus starts work\s+outside it too/);
+  assert.match(first, /or until a builder with nothing left to do in focus\s+carries it on/);
+  assert.ok(!/When none of them applies, it stops\.|\{\{/.test(first));
+  const only = withScope('focus');
+  assert.match(only, /Some scheduled tasks exist only to build what is in focus\. /);
+  assert.match(only, /\nWhen none of them applies, it stops\.\n\nWhat sets a builder apart is that it reviews nothing, and fixes and merges only\nPRs in focus\. The other ticks do/);
+  assert.ok(!/takes work outside focus|outside it too|carries it on \(see|\{\{/.test(only), 'nothing of the other scope, and nothing left unfilled');
 });
 
 test('render: who keeps auto-merge right follows the roles, and the steps renumber when it leaves them', () => {

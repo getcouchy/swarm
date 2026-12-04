@@ -3,17 +3,35 @@
 // (roles/index.ts); `agent.mjs claim`, `release` and `finish` do it by hand.
 
 import { LabelGroupTaken, isKey } from './trackers/index.ts';
-import { AGENT_PREFIX, claimWinner, providers, requestKind } from './rules.ts';
+import { AGENT_PREFIX, claimWinner, freeFor, providers, requestKind, workItemOf } from './rules.ts';
 import type { LabelLike } from './rules.ts';
 import type { Client } from './client.ts';
+import type { HostIssue } from './hosts/types.ts';
 import type { Ref } from './refs.ts';
 import type { WorkItem } from './trackers/types.ts';
+
+/**
+ * Whether another agent is on the work item a draft pull request is for. A
+ * draft is its item's work in progress: an agent that starts an item holds the
+ * item's lock while it opens the draft, so the draft is not free while the
+ * item isn't. `resume` leaves such a draft out of what it offers; this reads
+ * the item again, as it is now, once the draft's own lock is won.
+ */
+async function draftItemHeld(gh: Client, pr: { draft?: boolean; body?: string | null }, me: string): Promise<boolean> {
+  const ref = pr.draft ? workItemOf(pr.body) : null;
+  if (ref === null) return false;
+  // A number names the GitHub issue a work item was copied from: the tracker finds the item, then it is read again by its key.
+  const key = isKey(ref) || !gh.findIssue ? ref : (await gh.findIssue(ref))?.number;
+  const item = key != null ? await gh.issue(key) : null;
+  return item != null && !freeFor(item, me);
+}
 
 /**
  * Add the provider's label, then read the issue back: if another provider
  * labelled it at the same moment, the alphabetically first keeps it. Where
  * the locks are a group that takes one label (Linear's `swarm-agent`), the
- * tracker refuses the second instead, and that agent has lost.
+ * tracker refuses the second instead, and that agent has lost. A draft pull
+ * request is lost too while another agent holds its work item (draftItemHeld).
  * Returns true when `me` holds the issue.
  */
 export async function claim(gh: Client, number: Ref, me: string): Promise<boolean> {
@@ -29,7 +47,7 @@ export async function claim(gh: Client, number: Ref, me: string): Promise<boolea
   }
   if (gh.dryRun) return true;
   const after = await gh.issue(number);
-  if (claimWinner(after!) === me) {
+  if (claimWinner(after!) === me && !(!isKey(number) && await draftItemHeld(gh, after as HostIssue, me))) {
     // The board shows a claimed work item as In Progress; breaking it down is not building it.
     if (isKey(number) && (after as WorkItem).stage === 'unstarted' && !requestKind(after!)) await gh.setStage(number, 'started');
     return true;

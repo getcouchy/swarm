@@ -35,6 +35,7 @@ export interface HostIssue {
   labels: Label[];
   state: 'open' | 'closed';
   pull_request?: { url: string };
+  draft?: boolean;                  // a pull request's, as the issue list has it too
   created_at: string;
   html_url: string;
 }

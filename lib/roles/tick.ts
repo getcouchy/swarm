@@ -25,7 +25,7 @@ import type { Checkout, LikelyWork } from '../preflight.ts';
 import type { Ref, RepoName } from '../refs.ts';
 import type { TickTimes } from '../settings.ts';
 import type { JobFields } from './lines.ts';
-import type { ChooseOptions, Chosen, Idle, Role } from './types.ts';
+import type { ChooseOptions, Chosen, ChosenFrom, Idle, Role } from './types.ts';
 
 /** Who is running: the same for every command of a tick, from the environment. */
 export interface Runner {
@@ -180,13 +180,16 @@ export async function begin(runner: Runner, checkout: Checkout | null, { look, n
     return { out: { job, progress: fresh() }, line: lineOf('next', runner, () => ({ ...offered(job), claimed: [] })) };
   }
   const claimed: EventItem[] = [];
-  const chosen = await runner.role.choose(views, { ...choosing(runner, fresh()), doClaim: !look, onClaim: (repo, j) => claimed.push(jobItem({ ...j, repo })) });
+  let from: ChosenFrom | undefined; // what the choice read last and was asked for: its line counts from the same
+  const chosen = await runner.role.choose(views, {
+    ...choosing(runner, fresh()), doClaim: !look, onClaim: (repo, j) => claimed.push(jobItem({ ...j, repo })), onChoice: (f) => { from = f; },
+  });
   // One job doesn't end the tick; say when it began so `more` can budget it.
   const progress = fresh();
   const job = chosen.job === 'none' ? chosen : carrying(chosen, runner, progress, { left: runner.role.times.ceiling, fit: false });
   return {
     out: { job, progress },
-    line: lineOf('next', runner, async () => ({ ...offered(job), claimed, ...await chosenFrom(runner.role, views, job, choosing(runner, progress)) })),
+    line: lineOf('next', runner, async () => ({ ...offered(job), claimed, ...(from ? await chosenFrom(runner.role, from, job, choosing(runner, progress)) : {}) })),
   };
 }
 
@@ -197,8 +200,9 @@ export async function advance(runner: Runner, progress: Progress): Promise<Step<
   // the label says someone is on the work now, and nobody is.
   const released = await releaseMine(runner, { soft: true });   // its writes
   const views = runner.clients.map((c) => snapshot(c));          // after them, so they read as released
+  let from: ChosenFrom | undefined; // as in begin(); there is none when the clock says stop
   const chosen: Offered = clock.ok
-    ? await runner.role.choose(views, { ...choosing(runner, progress), doClaim: false })
+    ? await runner.role.choose(views, { ...choosing(runner, progress), doClaim: false, onChoice: (f) => { from = f; } })
     : { job: 'none', why: clock.why! };
   if (released.length) (chosen as JobFields).released = named(released);
   const job = chosen.job === 'none' ? chosen : carrying(chosen, runner, progress, { left: clock.left, fit: true });
@@ -206,7 +210,7 @@ export async function advance(runner: Runner, progress: Progress): Promise<Step<
     out: { job, released },
     line: lineOf('more', runner, async () => ({
       ...offered(job), released, ...(progress.skip.size ? { passed: [...progress.skip] } : {}),
-      ...(clock.ok ? await chosenFrom(runner.role, views, job, choosing(runner, progress)) : {}),
+      ...(from ? await chosenFrom(runner.role, from, job, choosing(runner, progress)) : {}),
     })),
   };
 }

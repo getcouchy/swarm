@@ -95,12 +95,13 @@ export const DEFAULTS: Defaults = {
   notes: 'notes',
   // The roles a tick runs as (AGENT_ROLE; PROTOCOL.md, "Roles"), each the functions it runs in order
   // (lib/functions/, run by lib/roles/). `general` is the role when AGENT_ROLE is unset. A file's
-  // `roles` replaces these whole. A role's `scope` is `all`, or `focus` for only the work in focus;
+  // `roles` replaces these whole. A role's `scope` is `all`, `focus` for only the work in focus, or
+  // `focus-first` for the work in focus and, when none of it can be taken, the work outside it;
   // `heartbeat: false` leaves it off the Agent desk; `tick` is its own { minutes, ceiling }, under
   // AGENT_TICK_MINUTES and AGENT_TICK_CEILING; `aliases` are names it had before, which still work.
   roles: {
     general: { functions: ['fix', 'auto-merge', 'review', 'resume', 'start'], aliases: ['all', 'regular'] },
-    builder: { functions: ['fix', 'auto-merge', 'resume', 'start'], scope: 'focus', aliases: ['focus'] },
+    builder: { functions: ['fix', 'auto-merge', 'resume', 'start'], scope: 'focus-first', aliases: ['focus'] },
     pm: { functions: ['breakdown'], aliases: ['task-breakdown', 'shape', 'shaping'] },
     architect: { functions: ['tech-design'] },
   },
@@ -130,6 +131,7 @@ function merge(defaults: Raw, given: unknown, path: string, open: string[] = [])
 const OPEN = ['labels.names', 'labels.aliases', 'linear.teams', 'roles'];
 const NAME = /^[a-z][a-z0-9-]*$/;
 const ROLE_KEYS = ['functions', 'scope', 'heartbeat', 'tick', 'aliases'];
+export const SCOPES = ['all', 'focus', 'focus-first'];
 
 /** A role's settings with its defaults filled in. Which functions exist is resolveRoles()'s to check (roles/index.ts). */
 function checkRole(role: string, r: unknown, cfg: Raw, fail: (msg: string) => never, number: (v: unknown, at: string) => unknown): RoleConfig {
@@ -140,7 +142,7 @@ function checkRole(role: string, r: unknown, cfg: Raw, fail: (msg: string) => ne
   if (!Array.isArray(r.functions) || !r.functions.length || r.functions.some((f: unknown) => typeof f !== 'string' || !NAME.test(f))) fail(`${at}.functions must be a list of the functions it runs, in order`);
   const twice = r.functions.find((f: string, i: number) => r.functions.indexOf(f) !== i);
   if (twice) fail(`${at}.functions names ${twice} twice`);
-  if (r.scope !== undefined && !['all', 'focus'].includes(r.scope)) fail(`${at}.scope must be all or focus`);
+  if (r.scope !== undefined && !SCOPES.includes(r.scope)) fail(`${at}.scope must be all, focus or focus-first`);
   if (r.heartbeat !== undefined && typeof r.heartbeat !== 'boolean') fail(`${at}.heartbeat must be true or false`);
   if (r.aliases !== undefined && (!Array.isArray(r.aliases) || r.aliases.some((a: unknown) => typeof a !== 'string' || !NAME.test(a)))) fail(`${at}.aliases must be a list of names`);
   if (r.tick !== undefined) {

@@ -31,7 +31,10 @@ const fnOf = (name: string): SwarmFunction => FUNCTIONS[name]!;
  * Every role in `settings`, resolved. Throws unless every role runs only
  * functions that exist, there is a general role, and who keeps auto-merge
  * right (`merge.keptBy`) agrees with them: `ticks` needs a role that runs a
- * function with a `merge` job, and `tools` needs none to. The settings can't
+ * function with a `merge` job, and `tools` needs none to. A `focus-first` role
+ * may run only functions whose work is in focus or outside it: one that offers
+ * the same whatever it is asked for (`unfocused`) would hand it work outside
+ * focus before work in focus further down its order. The settings can't
  * check this themselves: which functions exist is code (functions/index.ts).
  * A role's times are its own `tick` over the settings', and the environment's
  * (AGENT_TICK_MINUTES, AGENT_TICK_CEILING) over both.
@@ -44,6 +47,10 @@ export function resolveRoles(
   for (const [role, r] of Object.entries(settings)) {
     const missing = r.functions.filter((name) => !Object.hasOwn(FUNCTIONS, name));
     if (missing.length) throw new Error(`${at}: roles.${role}.functions: no such function ${missing.join(', ')} (there are ${Object.keys(FUNCTIONS).join(', ')})`);
+  }
+  for (const [role, r] of Object.entries(settings)) {
+    const unfocused = r.scope === 'focus-first' ? r.functions.filter((name) => fnOf(name).unfocused) : [];
+    if (unfocused.length) throw new Error(`${at}: roles.${role}.scope is focus-first, yet the work of ${unfocused.join(', ')} is neither in focus nor outside it: give it a role of its own, or set the scope to all`);
   }
   const merging = Object.entries(settings).filter(([, r]) => r.functions.some((name) => (fnOf(name).jobs as readonly string[]).includes('merge'))).map(([role]) => role);
   if (keptBy === 'tools' && merging.length) throw new Error(`${at}: merge.keptBy is tools, yet ${merging.join(', ')} run auto-merge: take it out of them, or set keptBy to ticks`);

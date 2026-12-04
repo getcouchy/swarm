@@ -88,6 +88,8 @@ export default {
   passable: true,
   // The one stage it locks in: merged work, which no other function touches.
   holds: ['qa'],
+  // Merged work is neither in focus nor outside it: see candidates().
+  unfocused: true,
   wants: waitsForUiReview,
 
   /**
