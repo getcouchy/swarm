@@ -134,8 +134,10 @@ saying what is done and what is left (see "When a tick ends").
 
 Two agents can ask for the same lock in the same moment. `claim` settles it
 and says which of you has it: on a work item the tracker refuses the second,
-and on a pull request the alphabetically first name keeps it ("By hand"). If
-`claim` says you lost, leave the item.
+and on a pull request the alphabetically first name keeps it ("By hand"). A
+draft pull request is lost too while another agent's lock is on its work
+item: that agent is still building it. If `claim` says you lost, leave the
+item.
 
 **`swarm/hands-off` is the owner's.** On a work item or a pull request it means
 the owner is doing this one: leave it entirely alone, however stale or red it
@@ -285,7 +287,8 @@ the top and do the next, until the tick ends (see "When a tick ends"):
    `swarm/review-only` PR's author merges it. Take a PR that is in focus
    (see "Focus") before one that isn't.
 3. **Carry on unfinished work in focus.** A draft `swarm/pr` PR for a work
-   item in focus (see "Focus") that no other agent is on, whoever opened it:
+   item in focus (see "Focus") that no other agent is on, whoever opened it
+   (neither the PR nor its work item carries another agent's label):
    lock it, read what it says is left, and continue on its branch. Finishing
    comes before starting. A draft for work outside focus waits until its work
    item is in focus again, or until a builder with nothing left to do in focus
@@ -726,11 +729,15 @@ except the tick's steps, which for a builder are:
 **When nothing in focus is left for it, a builder takes work outside focus.**
 When none of these steps applies to work in focus, in any of its repositories,
 it takes the same steps for the rest: it fixes a `swarm/pr` PR that needs it,
-carries on a draft whose work item is open, then starts one new work item
-from Todo, in the order "Focus" gives. The tool decides which it is: build
+carries on a draft whose work item is ready to build, then starts one new
+work item from Todo, in the order "Focus" gives. A draft's work item is ready
+to build when it is in Todo or In Progress, waits for no pm or architect tick
+and no person, and needs nothing the builder's sandbox lacks; a draft that
+carries `swarm/needs-human` itself waits too. The tool decides which it is: build
 the job `next` or `more` hands you, in focus or not. What the owner wants
-left alone carries `swarm/hands-off`, there as everywhere. When nothing is left
-outside focus either, it stops.
+left alone carries `swarm/hands-off`, there as everywhere: on a work item outside
+focus it holds that item's PR too, which a builder neither fixes nor carries
+on. When nothing is left outside focus either, it stops.
 
 What sets a builder apart is that it reviews nothing, and fixes only
 PRs in focus while there is work in focus for it to do. The other ticks do

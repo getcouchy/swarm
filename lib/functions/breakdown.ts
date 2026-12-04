@@ -6,10 +6,10 @@
 
 import { USAGES, breakdownCommand } from '../breakdown.ts';
 import { requestFunction } from './requests.ts';
+import type { FunctionCommand } from '../args.ts';
 
-const own = (cmd, more = {}) => ({ usage: USAGES[cmd], run: (args, ctx) => breakdownCommand(cmd, args, ctx), ...more });
+const own = (cmd: keyof typeof USAGES, more: Partial<FunctionCommand> = {}): FunctionCommand => ({ usage: USAGES[cmd], run: (args, ctx) => breakdownCommand(cmd, args, ctx), ...more });
 
-/** @type {import('./index.ts').SwarmFunction} */
 export default requestFunction({
   name: 'breakdown',
   summary: 'breaks work down until an agent can build it',

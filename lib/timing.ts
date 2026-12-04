@@ -3,7 +3,6 @@
 // killed leaves nothing; its start line here has no end line.
 
 import { appendFileSync } from 'node:fs';
-import type { Untyped } from './untyped.ts';
 import type { TimingLine } from './events.ts';
 
 /**
@@ -12,7 +11,11 @@ import type { TimingLine } from './events.ts';
  * (origin/main's, or the same one after a pull) is the same command: the
  * environment says so, and it writes nothing.
  */
-export function timeCommand(file, cmd, { env = process.env, proc = process }: Untyped = {}) {
+export function timeCommand(
+  file: string | undefined,
+  cmd: string,
+  { env = process.env, proc = process }: { env?: NodeJS.ProcessEnv; proc?: { pid: number; on(event: 'exit', listener: (code: number) => void): unknown } } = {},
+): void {
   if (!file || env.AGENT_COMMAND_ID) return;
   const started = Date.now();
   const id = `${proc.pid}-${started}`;
@@ -21,7 +24,7 @@ export function timeCommand(file, cmd, { env = process.env, proc = process }: Un
     try {
       appendFileSync(file, `${JSON.stringify({ v: 1, at: new Date().toISOString(), ...line })}\n`);
     } catch (e) {
-      console.error(`events: ${e.message}`);
+      console.error(`events: ${(e as Error).message}`);
     }
   };
   write({ cmd: 'start', of: cmd, id });

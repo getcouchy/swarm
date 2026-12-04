@@ -37,7 +37,7 @@
 // function's own commands (lib/functions/): file-design and return-design are
 // breakdown's, and return-design hands a design back to tech-design.
 //
-// Work items are in the tracker (workitems.ts) and pull requests on GitHub (github.ts).
+// Work items are in the tracker (lib/trackers/) and pull requests on the code host (lib/hosts/).
 // A tick covers every repository in AGENT_REPOS (default: GITHUB_REPOSITORY and
 // the others the settings list), and each job names its `repo`. For a PR in another
 // repository than the first, write it with the repository:
@@ -58,7 +58,7 @@
 // ceiling, in minutes (PROTOCOL.md, "When a tick ends"; the role's `tick`,
 // else the settings' `tick`, when unset: 20 and 45 by default).
 // Needs GITHUB_TOKEN and GITHUB_REPOSITORY (else the settings' first repository), and
-// the work item tracker's credentials (Linear's: linear.ts).
+// the work item tracker's credentials (Linear's: lib/trackers/linear/).
 // TICK_EVENTS_FILE, when set, gets one JSON line per command that ran: the
 // job, the queue it came from, the locks taken and released, the handoff, the
 // GitHub requests left (commands.ts).
@@ -67,14 +67,15 @@ import { spawnSync } from 'node:child_process';
 import { relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { run, UsageError, writeEvent } from './lib/commands.ts';
-import { reposFromEnv } from './lib/github.ts';
-import { providerFromEnv, tracker } from './lib/workitems.ts';
+import { reposFromEnv } from './lib/hosts/index.ts';
+import { providerFromEnv } from './lib/trackers/index.ts';
+import { joinClient } from './lib/client.ts';
 import { syncHere, toolsCommit, toolsFromMain } from './lib/preflight.ts';
 import { config } from './lib/config.ts';
-import { ROLES, isValidProvider, roleOf } from './lib/rules.ts';
-import { checkRoles, tickTimes } from './lib/engine.ts';
+import { isValidProvider } from './lib/rules.ts';
+import { rolesFrom } from './lib/roles/index.ts';
+import type { Roles } from './lib/roles/index.ts';
 import { timeCommand } from './lib/timing.ts';
-import type { Untyped } from './lib/untyped.ts';
 import { isEntry } from './lib/entry.ts';
 
 /**
@@ -82,21 +83,22 @@ import { isEntry } from './lib/entry.ts';
  * ran (the .mjs shim while there is one), from where it ran it. A copy run from
  * origin/main is handed the original's path in SWARM_ENTRY.
  */
-export const entryOf = (self: URL, { cwd = process.cwd(), env = process.env }: Untyped = {}) =>
+export const entryOf = (self: URL, { cwd = process.cwd(), env = process.env }: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) =>
   env.SWARM_ENTRY || relative(cwd, fileURLToPath(self));
 
 /** The command line: what the .mjs shim and a direct run call. `self` is the file the caller ran. */
 export async function main(argv: string[], { self }: { self: URL } = { self: new URL(import.meta.url) }) {
   const [cmd, ...args] = argv;
+  let roles: Roles;
   try {
-    checkRoles(); // a role that runs a function there isn't stops every command
+    roles = rolesFrom(config, process.env); // a role that runs a function there isn't stops every command
   } catch (e) {
-    console.error(e.message);
+    console.error((e as Error).message);
     process.exit(2);
   }
   if (cmd === 'roles') {
     // The roles this clone's settings define, for an operator or a runner's check; needs no name or token.
-    console.log(JSON.stringify({ default: 'general', roles: config.roles }, null, 2));
+    console.log(JSON.stringify({ default: roles.default.name, roles: config.roles }, null, 2));
     process.exit(0);
   }
   const me = process.env.AGENT_NAME || process.env.AGENT_PROVIDER; // the old variable still works
@@ -106,16 +108,14 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
     process.exit(2);
   }
   // Before anything that reaches the network: the fetch below can hang too.
-  timeCommand(process.env.TICK_EVENTS_FILE, cmd);
+  timeCommand(process.env.TICK_EVENTS_FILE, cmd ?? ''); // with no command, the line says so, as the runner reads it
   const can = new Set((process.env.AGENT_CAN ?? '').split(',').map((s) => s.trim()).filter(Boolean));
-  const role = roleOf(process.env.AGENT_ROLE);
+  const role = process.env.AGENT_ROLE ? roles.get(process.env.AGENT_ROLE) : roles.default;
   if (!role) {
     // Not a quiet fall back to a general tick: an architect told to run as `architekt` would start building.
-    console.error(`AGENT_ROLE=${process.env.AGENT_ROLE}: no such role. Leave it unset for a general tick, or set one of: ${ROLES.join(', ')}.`);
+    console.error(`AGENT_ROLE=${process.env.AGENT_ROLE}: no such role. Leave it unset for a general tick, or set one of: ${roles.all().map((r) => r.name).join(', ')}.`);
     process.exit(2);
   }
-  const times = tickTimes(role);
-  const ceiling = Number(process.env.AGENT_TICK_CEILING) || times.ceiling;
   // How the agent ran this script, for the `then` commands it prints; a copy run
   // from origin/main is handed the original's path.
   const entry = entryOf(self);
@@ -127,7 +127,7 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
     try {
       current = toolsFromMain();
     } catch (e) {
-      console.error(`tools: ${e.message.split('\n')[0]}`); // not a git checkout, or no network: carry on with these
+      console.error(`tools: ${(e as Error).message.split('\n')[0]}`); // not a git checkout, or no network: carry on with these
     }
     if (current) {
       console.error("tools: this clone of the swarm's tools differs from origin/main's; running origin/main's. To run local edits to the tools, set AGENT_NO_SYNC=1.");
@@ -136,14 +136,14 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
     }
   }
 
-  const clients = await Promise.all(reposFromEnv().map(async (gh) => tracker(gh, await providerFromEnv(gh.repo))));
+  const clients = await Promise.all((await reposFromEnv()).map(async (gh) => joinClient(gh, await providerFromEnv(gh.repo))));
 
   let checkout = null;
   if (cmd === 'next' && !process.env.AGENT_NO_SYNC) {
     try {
       checkout = syncHere();
     } catch (e) {
-      console.error(`preflight: ${e.message.split('\n')[0]}`); // not a git checkout, or no network: carry on
+      console.error(`preflight: ${(e as Error).message.split('\n')[0]}`); // not a git checkout, or no network: carry on
     }
     if (checkout?.state === 'updated') {
       // The rules and this tool just changed under us: run the new copy.
@@ -154,7 +154,8 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
   }
   let result;
   try {
-    result = await run(cmd, args, { clients, me, can, role, ceiling, minutes: Number(process.env.AGENT_TICK_MINUTES) || times.minutes, entry, checkout, swarm: toolsCommit() });
+    // Only `verified` runs without a name, and it reads none.
+    result = await run(cmd ?? '', args, { clients, me: me ?? '', can, role, entry, checkout, swarm: toolsCommit() });
   } catch (e) {
     if (!(e instanceof UsageError)) throw e;
     console.error(e.message);

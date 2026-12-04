@@ -19,6 +19,8 @@ export interface PullRequest {
   auto_merge: { merge_method: MergeMethod } | null;
   created_at: string;
   merged_at: string | null;
+  merge_commit_sha?: string | null;
+  state: 'open' | 'closed';
   html_url: string;
 }
 
@@ -33,6 +35,7 @@ export interface HostIssue {
   labels: Label[];
   state: 'open' | 'closed';
   pull_request?: { url: string };
+  draft?: boolean;                  // a pull request's, as the issue list has it too
   created_at: string;
   html_url: string;
 }
@@ -53,7 +56,7 @@ export interface CheckRun {
   completed_at?: string | null;
 }
 
-export interface Commit { sha: string; commit: { committer: { date: string } } }
+export interface Commit { sha: string; parents: { sha: string }[]; commit: { committer: { date: string } } }
 
 export interface CommitStatus {
   state: 'success' | 'failure' | 'pending' | 'error';
@@ -61,6 +64,9 @@ export interface CommitStatus {
   description: string;
   target_url?: string;
 }
+
+/** A status as the host lists it: who posted it, too. */
+export interface PostedStatus extends CommitStatus { creator?: { login: string } | null }
 
 /** A comment on an issue or pull request, as the host has it. */
 export interface HostComment { id: number; body: string; user: { login: string } | null; created_at: string }
@@ -70,7 +76,7 @@ export interface HostEvent { event: string; label?: { name: string }; created_at
 
 /**
  * One repository on a code host: the interface a host's adapter implements. GitHub's is
- * client() in lib/github.ts (lib/hosts/github/ from step 6). It speaks GitHub's REST nouns
+ * client() in lib/hosts/github/client.ts, picked by HOSTS (hosts/index.ts). It speaks GitHub's REST nouns
  * where the code already does; another host maps into them.
  */
 export interface CodeHost {
@@ -86,14 +92,20 @@ export interface CodeHost {
   checks(sha: string): Promise<CheckRun[]>;
   allChecks(sha: string): Promise<CheckRun[]>;
   commit(sha: string): Promise<Commit>;
+  /** The commit at the head of `branch` (the base branch unless told). */
+  branchHead(branch?: string): Promise<string>;
+  /** A file's text at `ref` (the base branch unless told), or null where it has none. */
+  fileText(path: string, ref?: string): Promise<string | null>;
+  /** How many pull requests merged here since `since` (ISO) carried `label`. */
+  countMerged(query: { label: string; since: string }): Promise<number>;
   /** How `head` stands to `base`. A commit the host doesn't know is a 404. */
   compare(base: string, head: string): Promise<{ status: 'ahead' | 'behind' | 'identical' | 'diverged'; ahead_by: number; behind_by: number }>;
   contains(head: string, base: string): Promise<boolean>;
-  statuses(sha: string): Promise<CommitStatus[]>;
+  statuses(sha: string): Promise<PostedStatus[]>;
   setStatus(sha: string, status: CommitStatus): Promise<unknown>;
   requiredChecks(branch?: string): Promise<string[]>;
-  enableAutoMerge(pr: PullRequest, method?: MergeMethod): Promise<unknown>;   // by number once the adapter keeps ids (step 6)
-  disableAutoMerge(pr: PullRequest): Promise<unknown>;
+  enableAutoMerge(n: number, method?: MergeMethod): Promise<unknown>;   // by number: the adapter finds its own id
+  disableAutoMerge(n: number): Promise<unknown>;
   // Issues and their labels, comments and events: a PR is an issue here too
   openIssues(labels?: string[]): Promise<HostIssue[]>;
   labelled(label: string): Promise<HostIssue[]>;

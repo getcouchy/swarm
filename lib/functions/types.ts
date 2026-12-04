@@ -4,7 +4,7 @@
 // reach another's offer. The read-only methods get a ReadView.
 
 import type { Scope } from '../settings.ts';
-import type { PullRequest, Review } from '../hosts/types.ts';
+import type { Pull, ReviewLike } from '../rules.ts';
 import type { Issue, ReadView, View } from '../client.ts';
 import type { Ref, RepoName } from '../refs.ts';
 import type { Stage } from '../trackers/types.ts';
@@ -16,11 +16,11 @@ export type FunctionName = (typeof FUNCTION_NAMES)[number];
 
 /**
  * What a role's functions are asked for at one time: a `focus-first` role's are asked for `focus`,
- * then, when none of them can take any, for `beyond`: the work outside focus too (engine.ts, passesOf).
+ * then, when none of them can take any, for `beyond`: the work outside focus too (roles/role.ts, passesOf).
  */
 export type Asked = Exclude<Scope, 'focus-first'> | 'beyond';
 
-/** What the engine passes every function, for one repository. */
+/** What a role passes every function, for one repository. */
 export interface Ctx {
   repo: RepoName;
   me: string;
@@ -35,11 +35,11 @@ interface CandidateBase {
   focus: Ref | null;               // the item in focus that puts it in focus
 }
 
-/** Work the function can take now. The engine claims `lock`, when there is one, then calls offer(). */
+/** Work the function can take now. The role claims `lock`, when there is one, then calls offer(). */
 export interface Takeable<TOffer extends Offer = Offer> extends CandidateBase {
   why: null;
   weight?: number;                 // against other repositories' first candidates: higher first
-  lock?: Ref;                      // the engine claims it, and copies it onto the job
+  lock?: Ref;                      // the role claims it, and copies it onto the job
   mine?: boolean;                  // my lock is on it already: picked back up, not claimed again
   /** Builds its job from what candidates() read. Writes nothing. */
   offer(): Promise<TOffer>;
@@ -57,7 +57,7 @@ export const takeable = <T extends Offer>(c: Candidate<T>): c is Takeable<T> => 
 export interface Gate { state: 'success' | 'pending' | 'failure'; description: string }
 
 /** The sweep's limits, as sweep() takes them: `claim` in minutes, the rest in hours. */
-export interface Limits { claim: number; ready: number; review: number; fix: number; hold: number; heartbeat: number; [more: string]: number }
+export interface Limits { claim: number; ready: number; review: number; uiReview: number; fix: number; hold: number; heartbeat: number; [more: string]: number }
 
 /** A line of the sweep's Agent desk. `key` tells one line from another across runs (`review:57`). */
 export interface DeskLine {
@@ -78,12 +78,19 @@ export interface SwarmFunction<TOffer extends Offer = Offer> {
   locks: boolean;
   passable: boolean;
   queues?: boolean;
+  /**
+   * Its work is neither in focus nor outside it (merged work has left the queue focus orders), so it
+   * offers the same whatever it is asked for. A `focus-first` role can't put focus first among such
+   * work, so it may not run one: resolveRoles() refuses (roles/index.ts).
+   */
+  unfocused?: boolean;
   holds?: readonly Stage[];
   wants?(item: Issue): boolean;
   /** Everything it could act on in one repository: those it can take first, best first, then those it can't and why. */
   candidates(view: ReadView, ctx: Ctx): Promise<Candidate<TOffer>[]>;
   idle?(ctx: Ctx): string;
-  gate?(pr: PullRequest, reviews: Review[]): Gate | null;
+  /** Its part of the `reviewed` status, or null where it has none. It reads only what the rules read (rules.ts). */
+  gate?(pr: Pull, reviews: ReviewLike[]): Gate | null;
   /** `agent.mjs done <ref>`: what the tools write when its job is done (args.ts). */
   complete?: Completion;
   commands?: Record<string, FunctionCommand>;

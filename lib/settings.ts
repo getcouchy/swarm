@@ -41,7 +41,7 @@ export interface RoleSettings {
   aliases?: string[];
 }
 
-/** A role's settings once checkRole() has filled in their defaults. Still names: the engine turns them into functions. */
+/** A role's settings once checkRole() has filled in their defaults. Still names: resolveRoles() turns them into functions. */
 export interface RoleConfig {
   functions: string[];
   scope: Scope;
@@ -54,6 +54,9 @@ export interface SweepSettings {
   claimMinutes: number; readyHours: number; reviewHours: number; uiReviewHours: number;
   fixHours: number; holdHours: number; heartbeatHours: number;
 }
+
+/** The home repository's lint suppressions file, the label that lets a PR keep a suppressed file's count, and the days a flat total stalls after. */
+export interface SuppressionsSettings { file: string | null; escapeLabel: string | null; stallDays: number }
 
 /** Every setting, as the defaults and a checked file both have it. */
 export interface Settings {
@@ -75,7 +78,9 @@ export interface Settings {
   uiReview: { verdicts: string };
   tick: TickTimes;
   sweep: SweepSettings;
+  suppressions: SuppressionsSettings;
   bots: { prefix: string | null; org: string | null; env: string };
+  host: string;
   tracker: string;
   linear: {
     teams: Record<RepoName, string>;

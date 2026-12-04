@@ -16,20 +16,42 @@
 // Needs GITHUB_TOKEN (issues read), GITHUB_REPOSITORY and GITHUB_EVENT_PATH.
 
 import { readFileSync } from 'node:fs';
-import { fromEnv } from './lib/github.ts';
+import { hostFromEnv } from './lib/hosts/index.ts';
 import { config } from './lib/config.ts';
 import { NEEDS_HUMAN, canonical, labelNames } from './lib/rules.ts';
 import { isEntry } from './lib/entry.ts';
 
+import type { HostComment } from './lib/hosts/types.ts';
+
+/** What page.ts reads of the label event GitHub hands the workflow. */
+export interface LabelEvent {
+  action?: string;
+  label?: { name: string };
+  issue?: PagedItem;
+  pull_request?: PagedItem;
+}
+interface PagedItem { number: number; title: string; html_url: string; labels?: { name: string }[]; pull_request?: unknown }
+/** One page, as request() sends it. */
+export interface Page {
+  state: 'test' | 'waiting' | 'cleared';
+  title: string;
+  text: string;
+  priority: number;
+  tags: string;
+  open: number;
+  number?: number;
+  url?: string;
+}
+
 // What a page calls this swarm: the settings' `name`.
 const NAME = config.name;
 
-const clip = (s, n) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 
 /** The question an agent asked: the latest comment, without its HTML comments and trailer. */
-export function question(comments) {
+export function question(comments: Pick<HostComment, 'body'>[]): string {
   const last = comments.at(-1)?.body ?? '';
-  const text = last.replace(/<!--[\s\S]*?-->/g, '').split(/\n---\n/)[0].replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
+  const text = last.replace(/<!--[\s\S]*?-->/g, '').split(/\n---\n/)[0]!.replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
   return clip(text, 400);
 }
 
@@ -37,7 +59,7 @@ export function question(comments) {
  * What to send for one label event, or null for an event that isn't a page.
  * event: the GitHub event payload; open: items still labelled swarm/needs-human.
  */
-export function pageFor(event, { open, asked = '' }) {
+export function pageFor(event: LabelEvent, { open, asked = '' }: { open: number; asked?: string }): Page | null {
   const item = event.issue ?? event.pull_request;
   if (!item) return { state: 'test', title: `${NAME}: test page`, text: `This is a test. ${open} waiting on you.`, priority: 3, tags: 'test_tube', open };
   const mine = canonical(event.label?.name ?? '') === NEEDS_HUMAN; // under its old name too
@@ -61,8 +83,8 @@ export function pageFor(event, { open, asked = '' }) {
 }
 
 /** The HTTP request for a page: ntfy's shape by default, one JSON object with format 'json'. */
-export function request(page, { url, format = 'ntfy', token = '' }) {
-  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+export function request(page: Page, { url, format = 'ntfy', token = '' }: { url: string; format?: string; token?: string }): { url: string; init: { method: 'POST'; headers: Record<string, string>; body: string } } {
+  const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
   if (format === 'json') {
     return { url, init: { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(page) } };
   }
@@ -81,8 +103,8 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
     console.log('::notice::PAGE_URL is not set; no page sent.');
     process.exit(0);
   }
-  const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
-  const gh = fromEnv();
+  const event: LabelEvent = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH ?? '', 'utf8')); // the workflow sets it; '' fails as a missing file would
+  const gh = await hostFromEnv();
   const item = event.issue ?? event.pull_request;
   // The issues list holds pull requests too, which is what is wanted here.
   const open = (await gh.labelled(NEEDS_HUMAN)).length;

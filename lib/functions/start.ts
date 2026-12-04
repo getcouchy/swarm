@@ -8,7 +8,7 @@
 // there, and it holds the verified commit until its fix is walked.
 //
 // A role that has gone beyond focus (a `focus-first` role with nothing in
-// focus it can take: engine.ts) starts work outside it too, in the same order.
+// focus it can take: roles/role.ts) starts work outside it too, in the same order.
 
 import { READY_STAGES, hoursSince, isReady, labelNames, openParents, providers, refText, whyNotClaimable } from '../rules.ts';
 import { PASSED, age, board, isSweeps, partOf, passedOver, returnedFrom, startOrder, url } from '../work.ts';

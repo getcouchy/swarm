@@ -11,28 +11,31 @@
 // writes that come first are done (`more` releases its locks first) and take
 // `fresh()` to read again after a claim is lost.
 
-import type { Untyped } from './untyped.ts';
 
 const IS = Symbol('snapshot');
 
 // The reads a snapshot remembers, each with the key that tells its calls apart.
-const READS: Record<string, (...args: Untyped[]) => string> = {
+const READS = {
   openPulls: () => '',
-  openIssues: (labels = []) => labels.join('\n'),
+  openIssues: (labels: string[] = []) => labels.join('\n'),
   inQA: () => '',
-  subIssues: (ref, depth) => `${ref}|${depth ?? ''}`,
-  blockers: (item) => String(item.number),
-  blocking: (item) => String(item.number),
-  checks: (sha) => sha,
-  commit: (sha) => sha,
-  reviews: (number) => String(number),
-  requiredChecks: (branch) => branch ?? '',
-  links: (ref) => String(ref),
-  pull: (number) => String(number),
-};
+  subIssues: (ref: unknown, depth?: number) => `${ref}|${depth ?? ''}`,
+  blockers: (item: { number: unknown }) => String(item.number),
+  blocking: (item: { number: unknown }) => String(item.number),
+  checks: (sha: string) => sha,
+  commit: (sha: string) => sha,
+  reviews: (number: unknown) => String(number),
+  requiredChecks: (branch?: string) => branch ?? '',
+  links: (ref: unknown) => String(ref),
+  pull: (number: unknown) => String(number),
+} satisfies Record<string, (...args: never[]) => string>;
+
+/** A client with its reads remembered: the client's own methods, and the client itself. */
+export type Snapshot<C> = C & { readonly client: C; fresh(): Snapshot<C> };
+type Method = (...args: unknown[]) => unknown;
 
 /** Whether `gh` is a snapshot already. */
-export const isSnapshot = (gh) => Boolean(gh?.[IS]);
+export const isSnapshot = (gh: unknown): boolean => Boolean((gh as { [IS]?: true } | null | undefined)?.[IS]);
 
 /**
  * The client `gh` with its reads remembered for one command. Every other
@@ -43,17 +46,21 @@ export const isSnapshot = (gh) => Boolean(gh?.[IS]);
  * hands over the lists it changes in place, so the functions read them as
  * changed, a dry run included.
  */
-export function snapshot(gh, seed: Untyped = {}) {
-  if (isSnapshot(gh)) return gh;
-  const s = Object.create(gh);
-  const memo = new Map();
-  for (const [name, value] of Object.entries(seed)) memo.set(`${name}\n${READS[name]()}`, Promise.resolve(value));
-  for (const [name, key] of Object.entries(READS)) {
-    if (typeof gh[name] !== 'function') continue; // an optional read the client lacks stays missing
-    s[name] = (...args) => {
+export function snapshot<C extends object>(gh: C, seed: { openIssues?: unknown; openPulls?: unknown; inQA?: unknown } = {}): Snapshot<C> {
+  if (isSnapshot(gh)) return gh as Snapshot<C>;
+  // A snapshot wraps the client's reads by name: here, and only here, its methods are looked up as strings.
+  const own = gh as unknown as Record<string, Method | undefined>;
+  const s = Object.create(gh) as Record<string | symbol, unknown>;
+  const memo = new Map<string, Promise<unknown>>();
+  for (const [name, value] of Object.entries(seed)) memo.set(`${name}\n${READS[name as 'openIssues']()}`, Promise.resolve(value));
+  for (const [name, read] of Object.entries(READS)) {
+    const method = own[name];
+    if (typeof method !== 'function') continue; // an optional read the client lacks stays missing
+    const key = read as unknown as (...args: unknown[]) => string;
+    s[name] = (...args: unknown[]) => {
       const k = `${name}\n${key(...args)}`;
       if (!memo.has(k)) {
-        const p = Promise.resolve(gh[name](...args));
+        const p = Promise.resolve(method.apply(gh, args));
         memo.set(k, p);
         p.catch(() => memo.delete(k)); // a read that failed is asked again
       }
@@ -63,5 +70,5 @@ export function snapshot(gh, seed: Untyped = {}) {
   Object.defineProperty(s, IS, { value: true });
   s.client = gh;
   s.fresh = () => snapshot(gh);
-  return s;
+  return s as unknown as Snapshot<C>;
 }

@@ -1,6 +1,6 @@
 // The rules of the multi-provider agent protocol (see PROTOCOL.md), as pure
 // functions over the shapes the clients return: GitHub's REST shapes for pull
-// requests, and work items shaped like issues (workitems.ts), so agent.mjs
+// requests, and work items shaped like issues (lib/trackers/), so agent.mjs
 // (an agent's tick) and sweep.mjs (the regular check) decide the same way. No
 // network here.
 //
@@ -8,8 +8,51 @@
 // counts as an agent) are the deployment's, from config.ts.
 
 import { config } from './config.ts';
-import type { Untyped } from './untyped.ts';
+import type { LabelKey } from './settings.ts';
 import type { Gate } from './functions/types.ts';
+
+/** A label as the host and the trackers give it, or by name alone. */
+export type LabelLike = string | { name: string };
+/** A ref as the rules read one: a work item's key, a PR's number, or a moved item's old name. */
+type AnyRef = number | string;
+
+/**
+ * What the rules read of a work item, an issue or a pull request. Each rule takes only the
+ * fields it reads, so anything that has them will do: a WorkItem, a HostIssue, a PullRequest,
+ * or a test's fake.
+ */
+export interface Item {
+  number: AnyRef;
+  labels?: LabelLike[];
+  key?: string;
+  id?: string;
+  title?: string;
+  body?: string | null;
+  stage?: string;
+  state?: string;
+  aliases?: AnyRef[];
+  parent?: string | null;
+  priority?: string;
+  repo?: string;
+  user?: { login: string; type?: string } | null;
+  pull_request?: unknown;
+}
+/** What the rules read of a pull request. */
+export interface Pull extends Omit<Item, 'number'> {
+  number: number;
+  draft?: boolean;
+  base?: { ref: string };
+  auto_merge?: unknown;
+}
+/** What they read of a review. `trusted`: an author vouched for some other way (a person the tests name). */
+export interface ReviewLike { body?: string | null; state?: string; submitted_at: string; user?: { login: string; type?: string } | null; trusted?: boolean }
+/** What they read of a check run. */
+export interface CheckLike { name: string; conclusion: string | null; status?: string; started_at?: string | null; id?: number }
+/** What a PR's state rests on besides the PR. */
+export interface PullFacts { reviews?: ReviewLike[]; checks?: CheckLike[]; pushedAt?: string | null; gated?: boolean }
+/** Something a description says blocks it: a work item by key, or an issue by number in a repository. */
+export interface Blocker { key?: string; repo?: string | null; number?: number }
+type Labelled = { labels?: LabelLike[] };
 
 const { label } = config;
 
@@ -52,13 +95,13 @@ export const BASE_BRANCH = config.baseBranch;
 export const MERGE_METHOD = config.merge.method;
 
 /** Whether a work item is in a state an agent may take it from. */
-export const isReady = (item) => READY_STAGES.includes(item.stage);
+export const isReady = (item: Item) => (READY_STAGES as readonly string[]).includes(item.stage ?? '');
 
 /** How a line names an item: `ABC-12` for a work item, `#57` for a pull request. */
-export const refText = (ref) => (typeof ref === 'number' ? `#${ref}` : String(ref));
+export const refText = (ref: AnyRef) => (typeof ref === 'number' ? `#${ref}` : String(ref));
 
 /** Every reference that names an item: its own, and the GitHub issue a work item was copied from. */
-export const refsOf = (item) => [item.number, ...(item.aliases ?? [])];
+export const refsOf = (item: Pick<Item, 'number' | 'aliases'>): AnyRef[] => [item.number, ...(item.aliases ?? [])];
 
 // The names these labels had before (the deployment's `labels.aliases`: an
 // old name, or an old prefix ending in a slash, and the label it is now). They
@@ -66,18 +109,18 @@ export const refsOf = (item) => [item.number, ...(item.aliases ?? [])];
 // an agent labelled from an old checkout or from memory is understood until
 // the sweep renames it; nothing writes them any more.
 const aliases = Object.entries<string>(config.labels.aliases);
-const OLD_EXACT = Object.fromEntries(aliases.filter(([old]) => !old.endsWith('/')).map(([old, key]) => [old, label[key]]));
-const OLD_PREFIX = aliases.filter(([old]) => old.endsWith('/')).map(([old, key]) => [old, label[key]]);
+const OLD_EXACT: Record<string, string> = Object.fromEntries(aliases.filter(([old]) => !old.endsWith('/')).map(([old, key]) => [old, label[key as LabelKey]]));
+const OLD_PREFIX: [string, string][] = aliases.filter(([old]) => old.endsWith('/')).map(([old, key]) => [old, label[key as LabelKey]]);
 
 /** Today's name for a label, whichever name it was given under. */
-export function canonical(name) {
+export function canonical(name: string): string {
   if (OLD_EXACT[name]) return OLD_EXACT[name];
   const hit = OLD_PREFIX.find(([old]) => name.startsWith(old));
   return hit ? hit[1] + name.slice(hit[0].length) : name;
 }
 
 /** The name a swarm label had before the namespace, or null. */
-export function oldName(name) {
+export function oldName(name: string): string | null {
   const exact = Object.entries(OLD_EXACT).find(([, now]) => now === name);
   if (exact) return exact[0];
   const hit = OLD_PREFIX.find(([, now]) => name.startsWith(now));
@@ -86,7 +129,7 @@ export function oldName(name) {
 
 const HOUR = 3_600_000;
 
-export const labelNames = (item) => (item.labels ?? []).map((l) => canonical(typeof l === 'string' ? l : l.name));
+export const labelNames = (item: Labelled): string[] => (item.labels ?? []).map((l) => canonical(typeof l === 'string' ? l : l.name));
 
 /**
  * The agents working on an item right now, from its swarm/agent/<name>
@@ -94,7 +137,7 @@ export const labelNames = (item) => (item.labels ?? []).map((l) => canonical(typ
  * agent puts it on when it starts a job and takes it off when its tick ends,
  * and whoever ticks next may carry the work on.
  */
-export function providers(item) {
+export function providers(item: Labelled): string[] {
   // A set: an item can carry a claim under its old name and today's at once.
   return [...new Set(labelNames(item).filter((n) => n.startsWith(AGENT_PREFIX)).map((n) => n.slice(AGENT_PREFIX.length)))].sort();
 }
@@ -104,7 +147,7 @@ export function providers(item) {
  * it out of the agents' hands altogether, for as long as the label is on. No
  * agent starts, fixes, continues, reviews or merges it, and nothing lapses.
  */
-export const handsOff = (item) => labelNames(item).includes(HANDS_OFF);
+export const handsOff = (item: Labelled) => labelNames(item).includes(HANDS_OFF);
 
 /**
  * A PR its author keeps but wants the swarm to review: `swarm/review-only`.
@@ -113,7 +156,7 @@ export const handsOff = (item) => labelNames(item).includes(HANDS_OFF);
  * does. It wins over `swarm/pr` when a PR carries both, and `swarm/hands-off`
  * wins over it.
  */
-export const isReviewOnly = (pr) => !handsOff(pr) && labelNames(pr).includes(REVIEW_ONLY);
+export const isReviewOnly = (pr: Labelled) => !handsOff(pr) && labelNames(pr).includes(REVIEW_ONLY);
 
 /**
  * Whether a PR is the swarm's: it carries `swarm/pr`, which stays for the
@@ -121,13 +164,13 @@ export const isReviewOnly = (pr) => !handsOff(pr) && labelNames(pr).includes(REV
  * else is a person's PR: no agent fixes or merges it, and unless it is
  * review-only no agent reviews it and the `reviewed` gate lets it through.
  */
-export const isSwarmPull = (pr) => !handsOff(pr) && !isReviewOnly(pr) && (labelNames(pr).includes(SWARM_PR) || providers(pr).length > 0);
+export const isSwarmPull = (pr: Labelled) => !handsOff(pr) && !isReviewOnly(pr) && (labelNames(pr).includes(SWARM_PR) || providers(pr).length > 0);
 
 /** Whether agents review a PR: the swarm's own, or a person's marked review-only. */
-export const isReviewable = (pr) => isSwarmPull(pr) || isReviewOnly(pr);
+export const isReviewable = (pr: Labelled) => isSwarmPull(pr) || isReviewOnly(pr);
 
 /** Whether `me` may start work on an item: nobody else is on it now. */
-export const freeFor = (item, me) => providers(item).every((p) => p === me);
+export const freeFor = (item: Labelled, me: string) => providers(item).every((p) => p === me);
 
 /**
  * Who keeps an item two providers labelled at once. Adding a label is not
@@ -135,25 +178,25 @@ export const freeFor = (item, me) => providers(item).every((p) => p === me);
  * the other removes its label. The rule needs no timestamps, so an agent with
  * nothing but "read the labels" can follow it by hand.
  */
-export const claimWinner = (item) => providers(item)[0] ?? null;
+export const claimWinner = (item: Labelled) => providers(item)[0] ?? null;
 
-export const isValidProvider = (p) => /^[a-z0-9][a-z0-9-]*$/.test(p ?? '');
+export const isValidProvider = (p: string | null | undefined): p is string => /^[a-z0-9][a-z0-9-]*$/.test(p ?? '');
 
 // A work item's key (`ABC-12`, or the key it had in a tracker the work moved
 // from) or a GitHub number (`#1680`), as a pull request or a description
 // writes it. Numbers are what PRs opened before the work left GitHub issues,
 // and descriptions copied from GitHub, still say.
 const KEY_RE = String.raw`[A-Z][A-Z0-9]*-\d+`;
-const refsIn = (text) => [...(text ?? '').matchAll(new RegExp(String.raw`#(\d+)|\b(${KEY_RE})\b`, 'g'))].map((m) => (m[1] ? Number(m[1]) : m[2]));
+const refsIn = (text: string | null | undefined): AnyRef[] => [...(text ?? '').matchAll(new RegExp(String.raw`#(\d+)|\b(${KEY_RE})\b`, 'g'))].map((m) => (m[1] ? Number(m[1]) : m[2]!));
 
 // `[ABC-12](https://…)` reads as `ABC-12`.
-const unlinked = (body) => (body ?? '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1');
+const unlinked = (body: string | null | undefined) => (body ?? '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1');
 
 /** What a PR body says it closes ("Closes ABC-12", "fixes #3, resolves #4"): keys, and numbers for `#n`. */
-export function closingIssues(body) {
-  const out = new Set();
+export function closingIssues(body: string | null | undefined): AnyRef[] {
+  const out = new Set<AnyRef>();
   const re = new RegExp(String.raw`\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+((?:(?:#\d+|${KEY_RE})(?:\s*(?:,|and)\s*)?)+)`, 'gi');
-  for (const m of unlinked(body).matchAll(re)) for (const ref of refsIn(m[1])) out.add(ref);
+  for (const m of unlinked(body).matchAll(re)) for (const ref of refsIn(m[1]!)) out.add(ref);
   return [...out];
 }
 
@@ -163,11 +206,11 @@ export function closingIssues(body) {
  * acme/api#5"). Returns [{ key }] for work items and
  * [{ repo: 'owner/name' or null for this repo, number }] for GitHub issues.
  */
-export function bodyBlockers(body) {
-  const out = new Map<string, Untyped>();
+export function bodyBlockers(body: string | null | undefined): Blocker[] {
+  const out = new Map<string, Blocker>();
   for (const m of (body ?? '').matchAll(/blocked by:?([^\n]*)/gi)) {
     // The sentence ends at a full stop or at "Blocks", which lists the other direction.
-    const sentence = m[1].split(/\.(?:\s|$)|\bblocks\b/i)[0];
+    const sentence = m[1]!.split(/\.(?:\s|$)|\bblocks\b/i)[0]!;
     for (const ref of sentence.matchAll(new RegExp(String.raw`(?:([\w.-]+\/[\w.-]+))?#(\d+)|\b(${KEY_RE})\b`, 'g'))) {
       if (ref[3]) out.set(ref[3], { key: ref[3] });
       else out.set(`${ref[1] ?? ''}#${ref[2]}`, { repo: ref[1] ?? null, number: Number(ref[2]) });
@@ -191,7 +234,7 @@ const BACKEND_LABELS = config.qa.skipLabels;
  * owner walks the whole, not each part. An agent may add `swarm/qa`; nothing
  * takes an item out of Review but the owner, and a ui-review that fails it.
  */
-export function needsQA(item, open = []) {
+export function needsQA(item: Labelled & Pick<Item, 'parent'>, open: Item[] = []) {
   const names = labelNames(item);
   if (splitFrom(item, open)) return names.includes(QA);
   return names.includes(QA) || names.some((n) => UI_LABELS.includes(n)) || !names.some((n) => BACKEND_LABELS.includes(n));
@@ -201,11 +244,11 @@ export function needsQA(item, open = []) {
 // item (docs/specs/2026-11-30-ui-review-after-merge.md): a comment that ends
 // with its marker, and a label in the settings' `uiReview.verdicts` group,
 // which is what the tools read, since it costs no request.
-export const UI_VERDICTS = ['pass', 'partial', 'fail', 'not-judged'];
+export const UI_VERDICTS = ['pass', 'partial', 'fail', 'not-judged'] as const;
 /** The label that carries a ui-review's verdict on a work item: `qa-verdict/pass`. */
-export const uiVerdictLabel = (verdict) => `${config.uiReview.verdicts}/${verdict}`;
+export const uiVerdictLabel = (verdict: string) => `${config.uiReview.verdicts}/${verdict}`;
 /** The verdict labels a work item carries: one, unless a person added a second by hand. */
-export const uiVerdictLabels = (item) => labelNames(item).filter((n) => UI_VERDICTS.some((v) => n === uiVerdictLabel(v)));
+export const uiVerdictLabels = (item: Labelled) => labelNames(item).filter((n) => UI_VERDICTS.some((v) => n === uiVerdictLabel(v)));
 /**
  * The verdict that stands on a work item in Review: `pass`, `partial` or
  * `not-judged`, or null. A `fail` never stands there: it sent the item back to
@@ -213,27 +256,27 @@ export const uiVerdictLabels = (item) => labelNames(item).filter((n) => UI_VERDI
  * sweep takes a verdict's label off when another pull request for the item
  * merges, so a label describes what is on the base branch.
  */
-export const uiVerdict = (item) => UI_VERDICTS.find((v) => v !== 'fail' && uiVerdictLabels(item).includes(uiVerdictLabel(v))) ?? null;
+export const uiVerdict = (item: Labelled) => UI_VERDICTS.find((v) => v !== 'fail' && uiVerdictLabels(item).includes(uiVerdictLabel(v))) ?? null;
 /**
  * Whether a work item is merged work that waits for a ui-review: in Review,
  * with no verdict standing, and not a design waiting there for the owner's
  * merge (requestKind, below), nor one the owner keeps (`swarm/hands-off`).
  */
-export const waitsForUiReview = (item) => item.stage === 'qa' && !requestKind(item) && !handsOff(item) && !uiVerdict(item);
+export const waitsForUiReview = (item: Item) => item.stage === 'qa' && !requestKind(item) && !handsOff(item) && !uiVerdict(item);
 
 // `<!-- agent: claude-ui-1 ui-review: pass at 1a2b3c4 -->`: the verdict, and the commit that was walked.
 const UI_MARKER = /<!--\s*agent:\s*([a-z0-9-]+)\s+ui-review:\s*(pass|partial|fail|not-judged)\s+at\s+([0-9a-f]{7,40})\s*-->/;
 /** The marker a ui-review's comment on a work item ends with. */
-export const uiVerdictMarker = (me, verdict, at) => `<!-- agent: ${me} ui-review: ${verdict} at ${at} -->`;
+export const uiVerdictMarker = (me: string, verdict: string, at: string) => `<!-- agent: ${me} ui-review: ${verdict} at ${at} -->`;
 /** What a ui-review's marker in `body` says: { agent, verdict, at }, or null with none. */
-export function uiVerdictIn(body) {
+export function uiVerdictIn(body: string | null | undefined) {
   const m = UI_MARKER.exec(body ?? '');
-  return m ? { agent: m[1], verdict: m[2], at: m[3] } : null;
+  return m ? { agent: m[1]!, verdict: m[2]!, at: m[3]! } : null;
 }
 
-const PRIORITY_RANK = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 };
+const PRIORITY_RANK: Record<string, number> = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 };
 /** The tracker's priority as a rank, urgent first; an item without one ranks with `none`. */
-export const priorityRank = (item) => PRIORITY_RANK[item.priority] ?? PRIORITY_RANK.none;
+export const priorityRank = (item: { priority?: string }): number => PRIORITY_RANK[item.priority ?? 'none'] ?? 4;
 
 /**
  * Which open items each open item blocks, from the "Blocked by" lines of
@@ -241,27 +284,27 @@ export const priorityRank = (item) => PRIORITY_RANK[item.priority] ?? PRIORITY_R
  * on it. Read from the bodies already in hand, so it costs no request; the tracker's
  * relations are added per item by the caller (`downstream`'s `extra`).
  */
-export function blockGraph(issues) {
-  const byRef = new Map<Untyped, Untyped>(issues.flatMap((i) => refsOf(i).map((r) => [r, i])));
-  const resolve = (b) => byRef.get(b.key ?? (b.repo ? `${b.repo}#${b.number}` : b.number));
-  const blocks = new Map();
+export function blockGraph(issues: Item[]): Map<AnyRef, Set<AnyRef>> {
+  const byRef = new Map<AnyRef, Item>(issues.flatMap((i) => refsOf(i).map((r): [AnyRef, Item] => [r, i])));
+  const resolve = (b: Blocker) => byRef.get(b.key ?? (b.repo ? `${b.repo}#${b.number}` : b.number!)); // bodyBlockers gives a key, or a number
+  const blocks = new Map<AnyRef, Set<AnyRef>>();
   for (const issue of issues) {
     for (const ref of bodyBlockers(issue.body)) {
       const blocker = resolve(ref);
       if (!blocker || blocker.number === issue.number) continue;
       if (!blocks.has(blocker.number)) blocks.set(blocker.number, new Set());
-      blocks.get(blocker.number).add(issue.number);
+      blocks.get(blocker.number)!.add(issue.number);
     }
   }
   return blocks;
 }
 
 /** Every item waiting on `number`, directly or further down the chain, as a Set; `extra` adds direct ones. */
-export function downstream(blocks, number, extra = []) {
-  const seen = new Set();
+export function downstream(blocks: Map<AnyRef, Set<AnyRef>>, number: AnyRef, extra: AnyRef[] = []): Set<AnyRef> {
+  const seen = new Set<AnyRef>();
   const todo = [...(blocks.get(number) ?? []), ...extra];
   while (todo.length) {
-    const n = todo.pop();
+    const n = todo.pop()!;
     if (seen.has(n) || n === number) continue;
     seen.add(n);
     todo.push(...(blocks.get(n) ?? []));
@@ -270,17 +313,20 @@ export function downstream(blocks, number, extra = []) {
 }
 
 /** What a PR body says it is part of ("Part of ABC-12", "part of #763 (part 2 of 3)"). */
-export function partOfIssues(body) {
-  return [...unlinked(body).matchAll(new RegExp(String.raw`\bpart of (#\d+|${KEY_RE})`, 'gi'))].map((m) => refsIn(m[1])[0]).filter((r) => r != null);
+export function partOfIssues(body: string | null | undefined): AnyRef[] {
+  return [...unlinked(body).matchAll(new RegExp(String.raw`\bpart of (#\d+|${KEY_RE})`, 'gi'))].map((m) => refsIn(m[1]!)[0]).filter((r): r is AnyRef => r != null);
 }
+
+/** The work item a pull request is for: the first its body closes, else the first it is part of; null when it names none. */
+export const workItemOf = (body: string | null | undefined): AnyRef | null => closingIssues(body)[0] ?? partOfIssues(body)[0] ?? null;
 
 /**
  * reference -> open PRs for it: those whose body closes it, or says it is
  * part of it (a large item lands as several "Part of" PRs). While one is open
  * the item is in progress there, and is not offered as new work.
  */
-export function linkedPulls(pulls) {
-  const map = new Map();
+export function linkedPulls<P extends { number: number; body?: string | null }>(pulls: P[]): Map<AnyRef, P[]> {
+  const map = new Map<AnyRef, P[]>();
   for (const pr of pulls) {
     for (const n of new Set([...closingIssues(pr.body), ...partOfIssues(pr.body)])) map.set(n, [...(map.get(n) ?? []), pr]);
   }
@@ -288,22 +334,22 @@ export function linkedPulls(pulls) {
 }
 
 /** The open PRs for an item, under any reference to it. */
-export const linkedTo = (linked, issue) => [...new Set(refsOf(issue).flatMap((r) => linked?.get(r) ?? []))];
+export const linkedTo = <P>(linked: Map<AnyRef, P[]> | null | undefined, issue: Pick<Item, 'number' | 'aliases'>): P[] => [...new Set(refsOf(issue).flatMap((r) => linked?.get(r) ?? []))];
 
-const withPrefix = (item, prefix) => labelNames(item).filter((n) => n.startsWith(prefix));
+const withPrefix = (item: Labelled, prefix: string) => labelNames(item).filter((n) => n.startsWith(prefix));
 
 /**
  * The ids of the items that have an open child (the tracker's parent link):
  * an item split into slices is built through them, never itself.
  */
-export const openParents = (items) => new Set(items.filter((i) => i.state === 'open' && i.parent).map((i) => i.parent));
+export const openParents = (items: Item[]) => new Set(items.filter((i) => i.state === 'open' && i.parent).map((i) => i.parent as string));
 
 /**
  * The item `item` is a part of, or null: its parent, while that is In Progress
  * (PROTOCOL.md, "Splitting a work item"). A parent in any other state is a
  * grouping of the owner's, and its sub-issues are work of their own.
  */
-export const splitFrom = (item, open) => (item.parent && open.find((i) => i.id === item.parent && i.stage === 'started')) || null;
+export const splitFrom = <T extends Item>(item: Pick<Item, 'parent'>, open: T[]): T | null => (item.parent && open.find((i) => i.id === item.parent && i.stage === 'started')) || null;
 
 /**
  * Why `me` may not claim this work item, or null when it may.
@@ -313,49 +359,44 @@ export const splitFrom = (item, open) => (item.parent && open.find((i) => i.id =
  * says what part of the product an item is in, not that its work must queue.
  * A PR that falls behind main gets `conflicts-with-main` and its author fixes it.
  */
-export function whyNotClaimable(issue, ctx) {
+export function whyNotClaimable(issue: Item, ctx: { parents?: Set<string>; linked?: Map<AnyRef, { number: number }[]> | null; can?: { has(n: string): boolean } }): string | null {
   const names = labelNames(issue);
   if (issue.pull_request) return 'a pull request';
   if (issue.state && issue.state !== 'open') return 'closed';
   if (names.includes(DESK)) return 'the Agent desk';
   if (issue.stage === 'needs-human') return 'in Needs Human: waiting on a person';
   if (!isReady(issue)) return `not ready: in ${issue.stage ?? 'no'} state, not Todo or In Progress`;
-  if (requestKind(issue)) return `waiting for ${REQUEST_LABEL[requestKind(issue)]}`;
-  if (ctx.parents?.has(issue.id)) return 'split into sub-issues: take one of those';
+  const kind = requestKind(issue);
+  if (kind) return `waiting for ${REQUEST_LABEL[kind]}`;
+  if (ctx.parents?.has(issue.id ?? '')) return 'split into sub-issues: take one of those';
   if (names.includes(NEEDS_HUMAN)) return `${NEEDS_HUMAN}`;
   if (names.includes(HANDS_OFF)) return `${HANDS_OFF}`;
   if (providers(issue).length) return `held by ${providers(issue).join(', ')}`;
   const open = linkedTo(ctx.linked, issue);
-  if (open.length) return `PR #${open[0].number} is already open for it`;
+  if (open.length) return `PR #${open[0]!.number} is already open for it`;
   const missing = withPrefix(issue, NEEDS_PREFIX).map((n) => n.slice(NEEDS_PREFIX.length)).filter((n) => !ctx.can?.has(n));
   if (missing.length) return `needs ${missing.join(', ')}`;
   return null;
 }
 
-const REQUEST_LABEL = { 'tech-design': TECH_DESIGN, design: DESIGN, 'task-breakdown': TASK_BREAKDOWN };
-
 /**
- * The roles a tick runs as (PROTOCOL.md, "Roles"): the settings' `roles`, each
- * the functions it runs in order (lib/functions/, run by engine.ts). With the
- * defaults, `general` does every step; a `builder` only builds what is in
- * focus and reviews nothing; `pm` breaks work down and `architect` writes
- * technical designs, and neither builds. A run handed one work item (a bug
- * report) is not a role yet: it is a builder's rules for that item alone, and
- * its runner's to scope.
+ * Why work already begun on an item waits, or null when an agent may carry it
+ * on: what whyNotClaimable() says of the item itself (its state, a request it
+ * waits for, a handoff to a person, what this sandbox lacks). Who holds it,
+ * and the PR open for it, are the caller's to read: they are how it was begun.
  */
-export const ROLES = Object.keys(config.roles);
+export const whyNotResumable = (item: Item, ctx: { can?: { has(n: string): boolean } }): string | null =>
+  whyNotClaimable({ ...item, labels: (item.labels ?? []).filter((l) => !providers({ labels: [l] }).length) }, { can: ctx.can });
 
-/** The role a name asks for, under its name or one it had before (its `aliases`); `general` for none; null for one that isn't a role. */
-export function roleOf(name) {
-  if (!name) return 'general';
-  if (Object.hasOwn(config.roles, name)) return name;
-  return Object.keys(config.roles).find((r) => config.roles[r].aliases.includes(name)) ?? null;
-}
+const REQUEST_LABEL: Record<RequestKind, string> = { 'tech-design': TECH_DESIGN, design: DESIGN, 'task-breakdown': TASK_BREAKDOWN };
+
 /**
  * What a work item waits for before it can be built: 'tech-design' (an
  * architect's), 'design' (which breaks it down too), 'task-breakdown', or null.
  */
-export function requestKind(item) {
+/** What a work item waits for, by its label. */
+export type RequestKind = 'tech-design' | 'design' | 'task-breakdown';
+export function requestKind(item: Labelled): RequestKind | null {
   const names = labelNames(item);
   return names.includes(TECH_DESIGN) ? 'tech-design' : names.includes(DESIGN) ? 'design' : names.includes(TASK_BREAKDOWN) ? 'task-breakdown' : null;
 }
@@ -365,13 +406,13 @@ export function requestKind(item) {
  * owner labelled `swarm/task-breakdown` or `swarm/design`, in Backlog or Todo, that
  * nobody holds and nothing hands to a person.
  */
-export function whyNotBreakdown(item) {
+export function whyNotBreakdown(item: Item): string | null {
   const names = labelNames(item);
   if (item.pull_request) return 'a pull request';
   if (!requestKind(item)) return `not labelled ${TASK_BREAKDOWN}, ${DESIGN} or ${TECH_DESIGN}`;
   if (item.state && item.state !== 'open') return 'closed';
   if (item.stage === 'needs-human') return 'in Needs Human: waiting on a person';
-  if (!['backlog', 'unstarted'].includes(item.stage)) return `in ${item.stage}: task breakdown is for Backlog and Todo`;
+  if (!['backlog', 'unstarted'].includes(item.stage ?? '')) return `in ${item.stage}: task breakdown is for Backlog and Todo`;
   if (names.includes(DESK)) return 'the Agent desk';
   if (names.includes(NEEDS_HUMAN)) return `${NEEDS_HUMAN}`;
   if (names.includes(HANDS_OFF)) return `${HANDS_OFF}`;
@@ -385,7 +426,7 @@ export function whyNotBreakdown(item) {
 const BOT_LOGIN = config.bots.prefix ? new RegExp(String.raw`^${config.bots.prefix}([a-z0-9-]+)\[bot\]$`) : null;
 
 /** An agent's own bot login, `acme-codex[bot]` (see bots.mjs), → `codex`; null for any other login. */
-export function agentFromLogin(login) {
+export function agentFromLogin(login: string | null | undefined): string | null {
   return BOT_LOGIN?.exec(login ?? '')?.[1] ?? null;
 }
 
@@ -401,26 +442,26 @@ export const REVIEW = 'review';
  * function the verdict is for and both null for the bare marker on every
  * comment an agent leaves; null with no marker.
  */
-export function markerIn(body) {
+export function markerIn(body: string | null | undefined): { agent: string; fn: string | null; verdict: string | null } | null {
   const m = MARKER.exec(body ?? '');
   if (!m) return null;
-  return { agent: m[1], fn: m[2] ? (m[2] === 'verdict' ? REVIEW : m[2]) : null, verdict: m[3] ?? null };
+  return { agent: m[1]!, fn: m[2] ? (m[2] === 'verdict' ? REVIEW : m[2]) : null, verdict: m[3] ?? null };
 }
 
 /** The verdict an agent's marker in `body` gives, for whichever function, or null. */
-export const verdictIn = (body) => markerIn(body)?.verdict ?? null;
+export const verdictIn = (body: string | null | undefined) => markerIn(body)?.verdict ?? null;
 
 /** The marker an agent ends a verdict with, for `fn`: `verdict:` for the review, the function's name for any other. */
-export const verdictMarker = (me, fn, verdict) => `<!-- agent: ${me} ${fn === REVIEW ? 'verdict' : fn}: ${verdict} -->`;
+export const verdictMarker = (me: string, fn: string, verdict: string) => `<!-- agent: ${me} ${fn === REVIEW ? 'verdict' : fn}: ${verdict} -->`;
 
 /**
  * Whether a review's author may count: someone who may push here (`trusted`,
- * which github.ts asks GitHub), or an agent's App. Anyone can write the marker
+ * which the GitHub adapter asks GitHub), or an agent's App. Anyone can write the marker
  * on a public repository's PR, and `author_association` is no answer: a private
  * member reads as CONTRIBUTOR to a token that can't see the membership, and a
  * collaborator may have read access only.
  */
-export const trustedAuthor = (r) => r.trusted === true || Boolean(agentFromLogin(r.user?.login));
+export const trustedAuthor = (r: ReviewLike) => r.trusted === true || Boolean(agentFromLogin(r.user?.login));
 
 /**
  * What a review concluded for function `fn` (the review's, by default): 'ok'
@@ -430,7 +471,7 @@ export const trustedAuthor = (r) => r.trusted === true || Boolean(agentFromLogin
  * the verdict; a real approval or change request from another account counts
  * too, as the review's.
  */
-export function reviewVerdict(review, fn = REVIEW) {
+export function reviewVerdict(review: ReviewLike, fn: string = REVIEW): string | null {
   const m = markerIn(review.body);
   if (m?.verdict) return m.fn === fn ? m.verdict : null;
   if (fn !== REVIEW) return null;
@@ -440,7 +481,7 @@ export function reviewVerdict(review, fn = REVIEW) {
 }
 
 /** The latest review with a verdict for `fn`, among those that count, or null. */
-export function lastVerdict(pr, reviews, fn = REVIEW) {
+export function lastVerdict(pr: Pull, reviews: ReviewLike[], fn: string = REVIEW): { verdict: string | null; at: string } | null {
   const r = independentReviews(pr, reviews)
     .filter((x) => reviewVerdict(x, fn))
     .sort((a, b) => a.submitted_at.localeCompare(b.submitted_at))
@@ -449,11 +490,11 @@ export function lastVerdict(pr, reviews, fn = REVIEW) {
 }
 
 /** Every function a counted review gave a verdict for, the review's first. */
-export function verdictFunctions(pr, reviews) {
+export function verdictFunctions(pr: Pull, reviews: ReviewLike[]): string[] {
   const fns = new Set<string>(independentReviews(pr, reviews).map((r) => {
     const m = markerIn(r.body);
     return m?.verdict ? m.fn : reviewVerdict(r) ? REVIEW : null;
-  }).filter(Boolean));
+  }).filter((f): f is string => Boolean(f)));
   return [...fns].sort((a, b) => (a === REVIEW ? -1 : b === REVIEW ? 1 : a.localeCompare(b)));
 }
 
@@ -463,10 +504,10 @@ export function verdictFunctions(pr, reviews) {
  * 'changes' and the author has pushed since. A review that speaks for
  * another function doesn't count for this one.
  */
-export function needsReview(pr, reviews, pushedAt, fn = REVIEW) {
+export function needsReview(pr: Pull, reviews: ReviewLike[], pushedAt?: string | null, fn: string = REVIEW): boolean {
   if (!independentReviews(pr, reviews).some((r) => (markerIn(r.body)?.fn ?? REVIEW) === fn)) return true;
   const last = lastVerdict(pr, reviews, fn);
-  return last?.verdict === 'changes' && Boolean(pushedAt) && pushedAt > last.at;
+  return last?.verdict === 'changes' && !!pushedAt && pushedAt > last.at;
 }
 
 /**
@@ -474,11 +515,11 @@ export function needsReview(pr, reviews, pushedAt, fn = REVIEW) {
  * part of the `reviewed` status (functions/index.ts, gate), green on its
  * latest `ok`, red on `changes`, waiting until it gives one.
  */
-export function verdictGate(fn = REVIEW) {
+export function verdictGate(fn: string = REVIEW): (pr: Pull, reviews: ReviewLike[]) => Gate {
   const said = fn === REVIEW
     ? { ok: 'Reviewed ok', changes: 'The latest review asks for changes', none: 'Waiting for a review verdict' }
     : { ok: `${fn}: ok`, changes: `The latest ${fn} verdict asks for changes`, none: `Waiting for a ${fn} verdict` };
-  return (pr, reviews): Gate => {
+  return (pr: Pull, reviews: ReviewLike[]): Gate => {
     const last = lastVerdict(pr, reviews, fn)?.verdict;
     if (last === 'ok') return { state: 'success', description: said.ok };
     if (last === 'changes') return { state: 'failure', description: said.changes };
@@ -495,24 +536,24 @@ export function verdictGate(fn = REVIEW) {
  * the agents' work and for what a person asked the agents to review.
  *
  * `gates`: each gating function's part ((pr, reviews) => status or null when
- * it doesn't apply), from the functions some role runs (engine.ts,
- * gatesInUse); the review's alone by default. Red if any is red, else waiting
+ * it doesn't apply), from the functions some role runs (roles/index.ts,
+ * Roles.gates); the review's alone by default. Red if any is red, else waiting
  * if any waits, naming it; green when every one that applies is. With none
  * that applies it waits: no role reviewing is never a PR let through.
  */
-export function reviewedStatus(pr, reviews = [], gates = [verdictGate()]) {
+export function reviewedStatus(pr: Pull, reviews: ReviewLike[] = [], gates: readonly ((pr: Pull, reviews: ReviewLike[]) => Gate | null)[] = [verdictGate()]): Gate {
   const names = labelNames(pr);
   if (handsOff(pr)) return { state: 'success', description: `${HANDS_OFF}: the owner has this one` };
   if (!isReviewable(pr)) return { state: 'success', description: 'Not an agent\'s pull request' };
   if (names.includes(NEEDS_HUMAN)) return { state: 'pending', description: `Held: ${NEEDS_HUMAN}` };
   if (names.includes(HOLD)) return { state: 'pending', description: `Held: ${HOLD}` };
-  const parts = gates.map((gate) => gate(pr, reviews)).filter(Boolean);
+  const parts = gates.map((gate) => gate(pr, reviews)).filter((p): p is Gate => Boolean(p));
   if (!parts.length) return { state: 'pending', description: 'No role runs a function that reviews it' };
   return parts.find((p) => p.state === 'failure') ?? parts.find((p) => p.state === 'pending')
     ?? { state: 'success', description: parts.map((p) => p.description).join('; ') };
 }
 
-const intoMain = (pr) => (pr.base?.ref ?? BASE_BRANCH) === BASE_BRANCH;
+const intoMain = (pr: Pull) => (pr.base?.ref ?? BASE_BRANCH) === BASE_BRANCH;
 
 /**
  * Why `reviewed` waits for a required check, or null. GitHub counts a skipped
@@ -522,12 +563,12 @@ const intoMain = (pr) => (pr.base?.ref ?? BASE_BRANCH) === BASE_BRANCH;
  * A check with no such run is left to GitHub: a docs-only PR's only ever skips.
  * checks: every run on the head, not only the latest of each name.
  */
-export function checkToWaitFor(required, checks) {
-  const when = (c) => c.started_at ?? '9999';
+export function checkToWaitFor(required: string[], checks: CheckLike[]): string | null {
+  const when = (c: CheckLike) => c.started_at ?? '9999';
   for (const name of required.filter((n) => n !== REVIEWED)) {
-    const last = checks.filter((c) => c.name === name && !['skipped', 'cancelled'].includes(c.conclusion))
-      .sort((a, b) => when(a).localeCompare(when(b)) || a.id - b.id).at(-1);
-    if (!last || ['success', 'neutral'].includes(last.conclusion)) continue;
+    const last = checks.filter((c) => c.name === name && !['skipped', 'cancelled'].includes(c.conclusion ?? ''))
+      .sort((a, b) => when(a).localeCompare(when(b)) || (a.id ?? 0) - (b.id ?? 0)).at(-1);
+    if (!last || ['success', 'neutral'].includes(last.conclusion ?? '')) continue;
     return last.status === 'completed' ? `${name} failed` : `Waiting for ${name}`;
   }
   return null;
@@ -545,7 +586,7 @@ export function checkToWaitFor(required, checks) {
  * and nothing but being a draft keeps it off. A PR into another branch is
  * gated by nothing, whatever main requires.
  */
-export function whyNotMerge(pr, { reviews = [], checks = [], gated = false }: Untyped = {}) {
+export function whyNotMerge(pr: Pull, { reviews = [], checks = [], gated = false }: PullFacts = {}): { why: string; held: boolean } | null {
   const names = labelNames(pr);
   if (isReviewOnly(pr)) return { why: `\`${REVIEW_ONLY}\`: its author merges it`, held: false };
   if (pr.draft) return { why: 'a draft', held: true };
@@ -556,21 +597,21 @@ export function whyNotMerge(pr, { reviews = [], checks = [], gated = false }: Un
   if (asks) return { why: asks === REVIEW ? 'its latest review asks for changes' : `its latest ${asks} verdict asks for changes`, held: true };
   if (!lastVerdict(pr, reviews)) return { why: 'not reviewed yet', held: false };
   if (names.includes(CONFLICT)) return { why: `conflicts with ${BASE_BRANCH}`, held: false };
-  if (checks.some((c) => FAILED.has(c.conclusion))) return { why: 'a failed check', held: false };
+  if (checks.some((c) => FAILED.has(c.conclusion ?? ''))) return { why: 'a failed check', held: false };
   return null;
 }
 
 /** Whether a PR should have auto-merge turned on now. */
-export const mergeReady = (pr, ctx) => !whyNotMerge(pr, ctx);
+export const mergeReady = (pr: Pull, ctx?: PullFacts) => !whyNotMerge(pr, ctx);
 
 /** Why a PR with auto-merge on should have it turned off, or null. */
-export function mergeHeld(pr, ctx) {
+export function mergeHeld(pr: Pull, ctx?: PullFacts): string | null {
   const not = pr.auto_merge ? whyNotMerge(pr, ctx) : null;
   return not?.held ? not.why : null;
 }
 
 /** The agent a review speaks for, from its `<!-- agent: codex -->` marker. */
-export function reviewProvider(review) {
+export function reviewProvider(review: ReviewLike): string | null {
   return MARKER.exec(review.body ?? '')?.[1] ?? null;
 }
 
@@ -585,7 +626,7 @@ export function reviewProvider(review) {
  * like a person's; any other bot (a review bot such as cubic) never counts,
  * and neither does an outsider (trustedAuthor), whatever their review says.
  */
-export function independentReviews(pr, reviews) {
+export function independentReviews<R extends ReviewLike>(pr: Pull, reviews: R[]): R[] {
   return reviews.filter((r) => {
     if (r.state === 'PENDING' || r.state === 'DISMISSED') return false;
     if (!trustedAuthor(r)) return false;
@@ -594,7 +635,7 @@ export function independentReviews(pr, reviews) {
   });
 }
 
-export const FAILED = new Set(['failure', 'timed_out', 'startup_failure', 'action_required']);
+export const FAILED = new Set<string>(['failure', 'timed_out', 'startup_failure', 'action_required']);
 
 /**
  * Why a PR is its author's turn again: conflicts, a failed check, or changes
@@ -608,13 +649,13 @@ export const FAILED = new Set(['failure', 'timed_out', 'startup_failure', 'actio
  * A `changes` verdict still counts there, since a PR held for a second review
  * has to be able to act on that review.
  */
-export function fixReasons(pr, { checks = [], reviews = [], pushedAt = null }: Untyped = {}) {
+export function fixReasons(pr: Pull, { checks = [], reviews = [], pushedAt = null }: PullFacts = {}): string[] {
   const names = labelNames(pr);
   if (names.includes(NEEDS_HUMAN)) return [];
-  const reasons = [];
+  const reasons: string[] = [];
   if (!names.includes(HOLD)) {
     if (names.includes(CONFLICT)) reasons.push(`conflicts with ${BASE_BRANCH}`);
-    const failed = checks.filter((c) => FAILED.has(c.conclusion)).map((c) => c.name);
+    const failed = checks.filter((c) => FAILED.has(c.conclusion ?? '')).map((c) => c.name);
     if (failed.length) reasons.push(`failed checks: ${[...new Set(failed)].join(', ')}`);
   }
   // A `changes` verdict since the last push, from the review or any other function that gives one.
@@ -630,7 +671,7 @@ export function fixReasons(pr, { checks = [], reviews = [], pushedAt = null }: U
  * first of these that holds. A held PR reads `needs_human` or `hold` whatever
  * else is true of it, since nothing else moves until the label comes off.
  */
-export function pullState(pr, { reviews = [], checks = [], pushedAt = null, gated = false }: Untyped = {}) {
+export function pullState(pr: Pull, { reviews = [], checks = [], pushedAt = null, gated = false }: PullFacts = {}): string {
   const names = labelNames(pr);
   if (pr.draft) return 'draft';
   if (names.includes(NEEDS_HUMAN)) return 'needs_human';
@@ -643,23 +684,23 @@ export function pullState(pr, { reviews = [], checks = [], pushedAt = null, gate
 }
 
 /** The agent an item is with: whoever holds its lock, else the agent whose bot opened it, else ''. */
-export const agentOf = (item) => providers(item)[0] ?? agentFromLogin(item.user?.login) ?? '';
+export const agentOf = (item: Item): string => providers(item)[0] ?? agentFromLogin(item.user?.login) ?? '';
 
-export const hoursSince = (iso, now) => (now - Date.parse(iso)) / HOUR;
+export const hoursSince = (iso: string, now: number) => (now - Date.parse(iso)) / HOUR;
 
 /**
  * A lock lapses when it has been on for longer than a tick can last: its
  * agent crashed, ran out of quota or forgot to take it off. lockedAt: when
  * the label was last put on.
  */
-export function lockLapsed({ lockedAt, now, minutes }) {
+export function lockLapsed({ lockedAt, now, minutes }: { lockedAt?: string | null; now: number; minutes: number }): boolean {
   return !lockedAt || (now - Date.parse(lockedAt)) / 60_000 > minutes;
 }
 
-export function heartbeatMarker(id) {
+export function heartbeatMarker(id: string): string {
   return `<!-- agent-heartbeat: ${id} -->`;
 }
 
-export function heartbeatId(comment) {
+export function heartbeatId(comment: { body?: string | null }): string | null {
   return /<!--\s*agent-heartbeat:\s*([\w./-]+)\s*-->/.exec(comment.body ?? '')?.[1] ?? null;
 }

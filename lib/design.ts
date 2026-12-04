@@ -9,7 +9,6 @@
 // name and a check.
 
 import { titleWarnings } from './titles.ts';
-import type { Untyped } from './untyped.ts';
 
 /** The `####` headings every entry has, in the order the form gives them. */
 export const ENTRY_HEADINGS = ['Scope', 'Not in this item', 'Acceptance', 'Design', 'Verify'];
@@ -17,6 +16,44 @@ export const ENTRY_HEADINGS = ['Scope', 'Not in this item', 'Acceptance', 'Desig
 export const ENTRY_LINES = ['Labels', 'Waits on', 'Contracts'];
 /** The plan card's rows. */
 export const PLAN_ROWS = ['Packages', 'Pull requests expected', 'Shared pieces built first', 'Widest fan-out', 'New rules or checks', 'Changes to the API', 'What the spec costs most'];
+/** A part of the design cut at a heading: its name (null for what comes before the first), and where it is. */
+interface Part { name: string | null; at: number; bodyAt: number; text: string }
+
+/** One entry of the proposed issue sequence, as the rules and a pm tick read it. */
+export interface Entry {
+  where: string;                          // its heading, for a problem to name
+  at: number;                             // where it starts in the design
+  number: number | null;                  // "### <n>. <title>"'s n
+  title: string;
+  text: string;
+  lines: Record<string, string | null>;   // each `Name:` line before its first ####: '' when empty, null when missing
+  goal: string;
+  sections: { name: string; text: string }[];
+}
+
+/** The parts of a technical design the rules read (parseDesign). */
+export interface Design {
+  status: string | null;
+  top: Part[];
+  entries: Entry[];
+  length: number;
+  plan: Part | null;
+  rows: { name: string; value: string }[];
+  contracts: string[];
+  contractBlocks: { name: string; text: string }[];
+}
+
+/** Where a design shows a problem, and what is wrong there. */
+export interface Problem { where: string; at: number; why: string }
+
+/** One thing that stops a pm tick filing a design as written. */
+export interface DesignRule {
+  /** What the problem is called, so a comment can cite it. */
+  name: string;
+  /** Each place the design shows the problem, and what is wrong there. */
+  check(design: Design): Problem[];
+}
+
 /** Words that leave the cut to whoever files or builds an entry. */
 const OPEN_SPLIT = [/may be (?:filed|split|cut) (?:as|in|into) two/i, /may split in two/i, /if (?:this|it) is (?:more|bigger|longer) than a day/i];
 
@@ -25,25 +62,25 @@ const OPEN_SPLIT = [/may be (?:filed|split|cut) (?:as|in|into) two/i, /may split
  * the part before the first heading (name null), then one part per heading,
  * each with where its heading starts and where its body starts in the design.
  */
-function split(text, base, level) {
+function split(text: string, base: number, level: number): Part[] {
   const marker = `${'#'.repeat(level)} `;
-  const parts = [{ name: null, at: base, bodyAt: base, lines: [] }];
+  const parts: (Omit<Part, 'text'> & { lines: string[] })[] = [{ name: null, at: base, bodyAt: base, lines: [] }];
   let fence = false;
   let at = base;
   for (const line of text.split('\n')) {
     if (/^\s*(```|~~~)/.test(line)) fence = !fence;
     if (!fence && line.startsWith(marker)) parts.push({ name: line.slice(marker.length).trim(), at, bodyAt: at + line.length + 1, lines: [] });
-    else parts.at(-1).lines.push(line);
+    else parts.at(-1)!.lines.push(line);
     at += line.length + 1;
   }
   return parts.map(({ lines, ...p }) => ({ ...p, text: lines.join('\n') }));
 }
 
 /** A `Name: value` line before an entry's first `####` heading: its value, '' when empty, null when there is none. */
-const lineValue = (pre, name) => new RegExp(`^${name}:[ \\t]*(.*)$`, 'm').exec(pre)?.[1].trim() ?? null;
+const lineValue = (pre: string, name: string): string | null => new RegExp(`^${name}:[ \\t]*(.*)$`, 'm').exec(pre)?.[1]?.trim() ?? null;
 
 /** The plan card's rows as { name, value }, a `\|` inside a cell left whole. */
-function planRows(text) {
+function planRows(text: string): { name: string; value: string }[] {
   return text.split('\n').filter((l) => l.trim().startsWith('|')).flatMap((l) => {
     const cells = l.trim().split(/(?<!\\)\|/).slice(1, -1).map((c) => c.trim());
     const name = (cells[0] ?? '').replace(/\*\*/g, '');
@@ -52,24 +89,24 @@ function planRows(text) {
 }
 
 /** The parts of a technical design the rules read. */
-export function parseDesign(md) {
+export function parseDesign(md: string): Design {
   const front = /^---\n([\s\S]*?)\n---\n/.exec(md);
-  const status = front ? /^status:\s*"?([^"\n]*?)"?\s*$/m.exec(front[1])?.[1] ?? null : null;
+  const status = front ? /^status:\s*"?([^"\n]*?)"?\s*$/m.exec(front[1]!)?.[1] ?? null : null;
   const top = split(md, 0, 2).filter((s) => s.name !== null);
-  const section = (name) => top.find((s) => s.name === name) ?? null;
+  const section = (name: string) => top.find((s) => s.name === name) ?? null;
   const contracts = section('Contracts');
   const sequence = section('Proposed issue sequence');
-  const entries = sequence ? split(sequence.text, sequence.bodyAt, 3).filter((p) => p.name !== null).map((p) => {
+  const entries = sequence ? split(sequence.text, sequence.bodyAt, 3).filter((p): p is Part & { name: string } => p.name !== null).map((p): Entry => {
     const m = /^(\d+)\.\s+(.+)$/.exec(p.name);
-    const [pre, ...subs] = split(p.text, p.bodyAt, 4);
+    const [pre, ...subs] = split(p.text, p.bodyAt, 4) as [Part, ...Part[]]; // the part before its first #### is always there
     const goal = pre.text.split('\n').filter((l) => !ENTRY_LINES.some((n) => l.startsWith(`${n}:`))).join('\n').replace(/\n{3,}/g, '\n\n').trim();
     return {
-      where: p.name, at: p.at, number: m ? Number(m[1]) : null, title: m ? m[2] : p.name, text: p.text,
+      where: p.name, at: p.at, number: m ? Number(m[1]) : null, title: m ? m[2]! : p.name, text: p.text,
       lines: Object.fromEntries(ENTRY_LINES.map((n) => [n, lineValue(pre.text, n)])),
-      goal, sections: subs.map((s) => ({ name: s.name, text: s.text })),
+      goal, sections: subs.map((s) => ({ name: s.name ?? '', text: s.text })),
     };
   }) : [];
-  const contractBlocks = contracts ? split(contracts.text, contracts.bodyAt, 3).filter((p) => p.name !== null).map((p) => ({ name: p.name, text: p.text.trim() })) : [];
+  const contractBlocks = contracts ? split(contracts.text, contracts.bodyAt, 3).filter((p): p is Part & { name: string } => p.name !== null).map((p) => ({ name: p.name, text: p.text.trim() })) : [];
   return {
     status, top, entries, length: md.length,
     plan: section('Plan card'),
@@ -79,33 +116,34 @@ export function parseDesign(md) {
   };
 }
 
-const forEntries = (check) => (d) => d.entries.flatMap((e, i) => check(e, i, d).map((why) => ({ where: e.where, at: e.at, why })));
+const forEntries = (check: (e: Entry, i: number, d: Design) => string[]) => (d: Design): Problem[] => d.entries.flatMap((e, i) => check(e, i, d).map((why) => ({ where: e.where, at: e.at, why })));
 const FAN_OUT = /^Fan-out:/m;
 /** A contract's name as a reader matches it: backticks, spacing, a closing full stop and case aside. */
-const contractKey = (s) => s.replace(/`/g, '').replace(/\s+/g, ' ').trim().replace(/\.$/, '').toLowerCase();
+const contractKey = (s: string) => s.replace(/`/g, '').replace(/\s+/g, ' ').trim().replace(/\.$/, '').toLowerCase();
 
 /**
  * The contracts an entry's "Contracts:" line names: those under Contracts, as
  * their headings have them, and the names that match none. Commas or
  * semicolons separate names, and a heading with a comma in it still matches.
  */
-export function namedContracts(line, names) {
+export function namedContracts(line: string | null | undefined, names: string[]): { found: string[]; unknown: string[] } {
   if (!line || /^none\.?$/i.test(line)) return { found: [], unknown: [] };
   const byKey = new Map(names.map((n) => [contractKey(n), n]));
   const pieces = line.replace(/\.$/, '').split(/[,;]/).map((s) => s.trim()).filter(Boolean);
-  const found = [];
-  const unknown = [];
+  const found: string[] = [];
+  const unknown: string[] = [];
   for (let k = 0; k < pieces.length; k++) {
-    if (byKey.has(contractKey(pieces[k]))) { found.push(byKey.get(contractKey(pieces[k]))); continue; }
-    let joined = pieces[k];
+    const piece = pieces[k]!;
+    if (byKey.has(contractKey(piece))) { found.push(byKey.get(contractKey(piece))!); continue; }
+    let joined = piece;
     const end = pieces.findIndex((p, j) => j > k && byKey.has(contractKey((joined = `${joined}, ${p}`))));
-    if (end > k) { found.push(byKey.get(contractKey(joined))); k = end; } else unknown.push(pieces[k].replace(/`/g, ''));
+    if (end > k) { found.push(byKey.get(contractKey(joined))!); k = end; } else unknown.push(piece.replace(/`/g, ''));
   }
   return { found, unknown };
 }
 
 /** `features/<slug>/tech-design.md` and its spec, from wherever the design was read; null when the path isn't one. */
-export function designPaths(path) {
+export function designPaths(path: string | null | undefined): { design: string; spec: string } | null {
   const m = /(?:^|\/)(features\/[^/]+)\/tech-design\.md$/.exec(path ?? '');
   return m ? { design: `${m[1]}/tech-design.md`, spec: `${m[1]}/spec.md` } : null;
 }
@@ -117,14 +155,14 @@ export function designPaths(path) {
  * in full. With the labels its Labels line gives and what it waits on: earlier
  * entries by number, other work items by key.
  */
-export function entryWorkItem(design, entry, { path, repo = null }: Untyped = {}) {
+export function entryWorkItem(design: Design, entry: Entry, { path, repo = null }: { path: string; repo?: string | null }) {
   const at = designPaths(path);
   const where = at ? `\`${at.design}\`${repo ? ` in ${repo}` : ''}, entry ${entry.number}. Spec: \`${at.spec}\`.` : `\`${path}\`, entry ${entry.number}.`;
   const contracts = namedContracts(entry.lines.Contracts, design.contracts).found
-    .map((n) => design.contractBlocks.find((c) => c.name === n))
+    .map((n) => design.contractBlocks.find((c) => c.name === n)!) // found names only the headings under Contracts
     .map((c) => `#### ${c.name}\n\n${c.text}`);
   const sections = entry.sections.map((s) => [`### ${s.name}\n\n${s.text.trim()}`, ...(s.name === 'Design' ? contracts : [])].join('\n\n'));
-  const tokens = (line) => (line ?? '').split(/[,;]/).map((s) => s.trim()).filter(Boolean);
+  const tokens = (line: string | null | undefined) => (line ?? '').split(/[,;]/).map((s) => s.trim()).filter(Boolean);
   return {
     title: entry.title,
     body: [entry.goal, `Technical design: ${where}`, ...sections].join('\n\n'),
@@ -136,15 +174,7 @@ export function entryWorkItem(design, entry, { path, repo = null }: Untyped = {}
   };
 }
 
-/**
- * @typedef {object} DesignRule
- * @property {string} name What the problem is called, so a comment can cite it.
- * @property {(design: ReturnType<typeof parseDesign>) => {where: string, at: number, why: string}[]} check
- *   Each place the design shows the problem, and what is wrong there.
- */
-
-/** @type {DesignRule[]} */
-export const DESIGN_RULES = [
+export const DESIGN_RULES: DesignRule[] = [
   {
     name: 'Not ready',
     check: (d) => (d.status === 'Ready' ? [] : [{ where: 'frontmatter', at: 0, why: d.status ? `status is ${d.status}, not Ready` : 'no "status: Ready"' }]),
@@ -152,9 +182,10 @@ export const DESIGN_RULES = [
   {
     name: 'Plan card row missing',
     check: (d) => {
-      if (!d.plan) return [{ where: 'Plan card', at: 0, why: 'no "## Plan card"' }];
+      const { plan } = d;
+      if (!plan) return [{ where: 'Plan card', at: 0, why: 'no "## Plan card"' }];
       const have = new Set(d.rows.map((r) => r.name));
-      return PLAN_ROWS.filter((r) => !have.has(r)).map((r) => ({ where: 'Plan card', at: d.plan.at, why: `no "${r}" row` }));
+      return PLAN_ROWS.filter((r) => !have.has(r)).map((r) => ({ where: 'Plan card', at: plan.at, why: `no "${r}" row` }));
     },
   },
   {
@@ -162,7 +193,8 @@ export const DESIGN_RULES = [
     check: (d) => {
       const n = Number(/^(\d+)/.exec(d.rows.find((r) => r.name === 'Packages')?.value ?? '')?.[1]);
       if (!d.entries.length || !n || n === d.entries.length) return [];
-      return [{ where: 'Plan card', at: d.plan.at, why: `says ${n} packages; the issue sequence has ${d.entries.length} entries` }];
+      // A Packages row means there is a plan card.
+      return [{ where: 'Plan card', at: d.plan?.at ?? 0, why: `says ${n} packages; the issue sequence has ${d.entries.length} entries` }];
     },
   },
   {
@@ -225,9 +257,9 @@ export const DESIGN_RULES = [
     check: (d) => {
       const places = [
         ...d.entries.map((e) => ({ where: e.where, at: e.at, text: e.text })),
-        ...d.top.filter((s) => s.name === 'Decisions').map((s) => ({ where: s.name, at: s.at, text: s.text })),
+        ...d.top.filter((s) => s.name === 'Decisions').map((s) => ({ where: 'Decisions', at: s.at, text: s.text })),
       ];
-      return places.flatMap((p) => OPEN_SPLIT.map((re) => re.exec(p.text)).filter(Boolean)
+      return places.flatMap((p) => OPEN_SPLIT.map((re) => re.exec(p.text)).filter((m): m is RegExpExecArray => m !== null)
         .map((m) => ({ where: p.where, at: p.at, why: `"${m[0]}": cut it into entries now, or keep it whole and say so` })));
     },
   },
@@ -238,7 +270,7 @@ export const DESIGN_RULES = [
  * in the order the design reads; and its entries' titles that read poorly, as
  * { where, quirk, why }, which a pm tick still files as written.
  */
-export function checkDesign(md, rules = DESIGN_RULES) {
+export function checkDesign(md: string, rules: DesignRule[] = DESIGN_RULES) {
   const d = parseDesign(md);
   const problems = rules.flatMap((r) => r.check(d).map((p) => ({ rule: r.name, ...p })))
     .sort((a, b) => a.at - b.at)
@@ -248,7 +280,7 @@ export function checkDesign(md, rules = DESIGN_RULES) {
 }
 
 /** checkDesign's findings for the design at `path`, as text an agent reads, and whether it can be handed on. */
-export function reportDesign(path, md) {
+export function reportDesign(path: string, md: string) {
   const { problems, warnings } = checkDesign(md);
   const lines = problems.length
     ? [`${path} is not ready to hand on. A pm tick files each entry as written and stops on any of these (ARCHITECT.md, "Proposed issue sequence"):`,

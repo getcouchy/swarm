@@ -10,9 +10,21 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AGENT_PREFIX, BASE_BRANCH, isSwarmPull, linkedTo, providers, refText } from './rules.ts';
-import type { Untyped } from './untyped.ts';
+import type { Item, Pull } from './rules.ts';
 
-const run = (cwd) => (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+/** git in a directory: its output, trimmed, or a throw on a non-zero exit. */
+export type Git = (...args: string[]) => string;
+
+/** What preflight found in a checkout: it was current, it moved forward, or it was left alone (and why). */
+export type Checkout =
+  | { state: 'current'; branch: string }
+  | { state: 'updated'; branch: string; from: string; to: string }
+  | { state: 'left'; branch: string; dirty: string[]; behind: number; ahead?: number; why: string };
+
+/** What likelyWork() makes of a checkout that was left alone. */
+export interface LikelyWork { advice: string; pull?: number; title?: string; owner?: string | null; issues?: (number | string)[] }
+
+const run = (cwd: string): Git => (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
 /**
  * git: (...args) => stdout, throwing on a non-zero exit.
@@ -20,7 +32,7 @@ const run = (cwd) => (...args) => execFileSync('git', args, { cwd, encoding: 'ut
  *   updated: { from, to }  main moved forward; re-read the repository's AGENTS.md and re-run the tool
  *   left:    { dirty: [paths], behind, ahead?, why }  nothing was changed
  */
-export function sync(git, { main = BASE_BRANCH, remote = 'origin' }: Untyped = {}) {
+export function sync(git: Git, { main = BASE_BRANCH, remote = 'origin' }: { main?: string; remote?: string } = {}): Checkout {
   const head = git('rev-parse', '--abbrev-ref', 'HEAD');
   // A fresh worktree of origin/main (`git worktree add <path> origin/main`) has
   // a detached HEAD. It is as good a place to tick from as main itself.
@@ -54,9 +66,12 @@ export function sync(git, { main = BASE_BRANCH, remote = 'origin' }: Untyped = {
 /**
  * What a checkout that was left alone most likely holds, so the agent finishes
  * it instead of pulling over it: the open PR for its branch, else a work item
- * this agent holds that has no PR yet. pulls, issues: as from workitems.ts's tracker().
+ * this agent holds that has no PR yet. pulls, issues: as from joinClient() (client.ts).
  */
-export function likelyWork({ branch, dirty }, { me, pulls = [], issues = [], linked = new Map() }) {
+export function likelyWork(
+  { branch, dirty }: { branch: string; dirty: string[] },
+  { me, pulls = [], issues = [], linked = new Map() }: { me: string; pulls?: (Pull & { head?: { ref?: string } })[]; issues?: Item[]; linked?: Map<number | string, { number: number }[]> },
+): LikelyWork {
   const pr = pulls.find((p) => p.head?.ref === branch);
   if (pr) {
     const on = providers(pr).filter((p) => p !== me);
@@ -86,7 +101,7 @@ export function likelyWork({ branch, dirty }, { me, pulls = [], issues = [], lin
   };
 }
 
-export const syncHere = (cwd = process.cwd()) => sync(run(cwd));
+export const syncHere = (cwd: string = process.cwd()): Checkout => sync(run(cwd));
 
 /**
  * The tools live in their own repository, cloned beside the
@@ -98,7 +113,7 @@ export const syncHere = (cwd = process.cwd()) => sync(run(cwd));
  */
 export const toolsDir = dirname(fileURLToPath(import.meta.url));
 
-export function toolsStale(git, { main = 'main', remote = 'origin' }: Untyped = {}) {
+export function toolsStale(git: Git, { main = 'main', remote = 'origin' }: { main?: string; remote?: string } = {}): boolean {
   git('fetch', '--quiet', remote, main);
   try {
     git('diff', '--quiet', 'HEAD', `${remote}/${main}`);
@@ -109,7 +124,7 @@ export function toolsStale(git, { main = 'main', remote = 'origin' }: Untyped = 
 }
 
 /** The commit these tools are, twelve digits: a copy's is its directory's name (toolsFromMain). null when it can't be told. */
-export function toolsCommit(dir = toolsDir) {
+export function toolsCommit(dir: string = toolsDir): string | null {
   const copy = /swarm-tools-([0-9a-f]{12})(?:\/|$)/.exec(dir)?.[1];
   if (copy) return copy;
   try {
@@ -124,7 +139,7 @@ export function toolsCommit(dir = toolsDir) {
  * copy is stale; null when it is current. The clone itself is not touched.
  * Returns the path of the copy's agent.mjs.
  */
-export function toolsFromMain(cwd = toolsDir, { main = 'main', remote = 'origin' }: Untyped = {}) {
+export function toolsFromMain(cwd: string = toolsDir, { main = 'main', remote = 'origin' }: { main?: string; remote?: string } = {}): string | null {
   if (!toolsStale(run(cwd), { main, remote })) return null;
   const top = run(cwd)('rev-parse', '--show-toplevel');
   // One copy per commit of origin/main, reused by every command of the tick.

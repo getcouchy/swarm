@@ -43,10 +43,10 @@ export default {
       // Its author's turn since the latest of: the push, the failure, the review, the conflict.
       const since = [
         pushedAt,
-        ...checks.filter((c) => FAILED.has(c.conclusion)).map((c) => c.completed_at),
+        ...checks.filter((c) => FAILED.has(c.conclusion ?? '')).map((c) => c.completed_at),
         ...reviews.filter((r) => r.state === 'CHANGES_REQUESTED').map((r) => r.submitted_at),
         labelNames(pr).includes(CONFLICT) ? lastLabeled(await view.events(pr.number), (n) => n === CONFLICT) : null,
-      ].filter(Boolean).sort().at(-1);
+      ].filter((s): s is string => Boolean(s)).sort().at(-1)!; // pushedAt at least
       if (hoursSince(since, now) <= limits.fix) continue;
       const author = providers(pr)[0] ?? 'nobody on it';
       out.push({ section: 'Pull requests that need work', key: `fix:${pr.number}`, line: `${refText(pr.number)} (${author}): ${reasons.join('; ')}, and no push for ${age(hoursSince(since, now))}.`, number: pr.number, agent: agentOf(pr), since });

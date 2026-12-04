@@ -1,0 +1,13 @@
+{
+  "app/a.tsx": {
+    "no-restricted-syntax": { "count": 3 },
+    "react-hooks/refs": { "count": 2 }
+  },
+  "app/b.tsx": {
+    "no-restricted-syntax": { "count": 4 }
+  },
+  "app/c.tsx": {
+    "react-hooks/set-state-in-effect": { "count": 1 },
+    "react-hooks/refs": { "count": 5 }
+  }
+}

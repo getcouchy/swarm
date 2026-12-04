@@ -93,13 +93,13 @@ it is first:
 
 | | |
 | --- | --- |
-| Packages | how many, in build order |
+| Packages | how many, then the build order in a few phases; the issue sequence names each package |
 | Pull requests expected | a number, and the range |
 | Shared pieces built first | each in a line: what it is, how many places then use it |
 | Widest fan-out | the package that touches the most files, and the count |
 | New rules or checks | each in a line, or "none" |
 | Changes to the API | each in a line, or "none" |
-| What the spec costs most | the one part to cut if this is too big, and what cutting saves |
+| What the spec costs most | the most expensive part, and that the plan includes it. Then, in a sentence of its own that starts "If you cut it", what cutting saves and what the owner gives up. "Nothing stands out" when no part does |
 
 **Patterns.** Which of the repository's rules apply, by number ("app rule 7"),
 and for each new screen its model, its views and where it is registered.
@@ -157,13 +157,22 @@ in it waits for an answer.
 
 ### How it reads
 
-couchy-design's `AGENTS.md`, "Writing", holds for the whole design. Two parts
+couchy-design's `AGENTS.md`, "Writing", holds for the whole design. These parts
 of it matter most here:
 
 - **The owner reads the plan card, and was not in your run.** A package
   called "the dead parent" or "the open rule" tells them nothing. Name each
   package on the card by what changes, in words the spec or the app's screen
   already uses.
+- **Each cell of the card is read cold, in a few seconds.** Write it in
+  whole sentences, one fact to a sentence, with what the plan does before any
+  alternative. An option the owner could take is marked as one ("If you cut
+  the folder sweeps, …"), and never reads as what the plan does. Don't chain a
+  cost, an alternative and what it saves into one sentence with commas and a
+  semicolon: global-style-polish's card ended its costs row with "…and seven
+  PRs are saved", which read as though the plan saved seven PRs when it kept
+  them. A cell lists a few things at most; the detail goes in the issue
+  sequence.
 - **Each entry of the issue sequence is read alone.** A pm tick
   files it as a work item, and its builder sees that entry and the contracts
   it names: not "Patterns", and not the other entries. A term, a rule number

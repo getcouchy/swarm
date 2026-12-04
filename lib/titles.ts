@@ -7,12 +7,13 @@
 // Each quirk is one rule in TITLE_RULES. To add one, add an object with its
 // name and a check.
 
-/**
- * @typedef {object} TitleRule
- * @property {string} name The quirk's name in PROTOCOL.md's table, so a review can cite it.
- * @property {(title: string) => string | null} check What to do instead when the
- *   title shows the quirk, else null.
- */
+/** One quirk a title can show: its name, and what to do about it when the title shows it. */
+export interface TitleRule {
+  /** The quirk's name in PROTOCOL.md's table, so a review can cite it. */
+  name: string;
+  /** What to do instead when the title shows the quirk, else null. */
+  check(t: string): string | null;
+}
 
 /** Verbs a title starts with: the kinds of change a work item makes. */
 const INITIAL_VERBS = new Set(`
@@ -48,10 +49,9 @@ const LIMIT = 80;
 
 /** A prefix before ": ", as in "App: …" or "Presentation 43b2c: …". */
 const PREFIX = /^([^:]{1,40}):\s/;
-const prefixOf = (title) => PREFIX.exec(title)?.[1] ?? null;
+const prefixOf = (title: string) => PREFIX.exec(title)?.[1] ?? null;
 
-/** @type {TitleRule[]} */
-export const TITLE_RULES = [
+export const TITLE_RULES: TitleRule[] = [
   {
     name: 'Literary negation',
     check: (t) => {
@@ -142,7 +142,7 @@ export const TITLE_RULES = [
  * Each quirk the title shows, as { quirk, why }, in TITLE_RULES' order. Empty
  * for a plain title.
  */
-export function titleWarnings(title, rules = TITLE_RULES) {
+export function titleWarnings(title: string | null | undefined, rules: TitleRule[] = TITLE_RULES): { quirk: string; why: string }[] {
   const t = (title ?? '').trim();
   return rules.flatMap((rule) => {
     const why = rule.check(t);

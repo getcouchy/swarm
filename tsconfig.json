@@ -9,7 +9,8 @@
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
     "resolveJsonModule": true,
-    "strict": false,
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
     "types": ["node"],
     "skipLibCheck": true
   },

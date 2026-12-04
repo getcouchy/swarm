@@ -3,11 +3,14 @@
 // "Names and references"). The code tells a work item from a pull request by
 // the shape of its ref, so each call says which it takes.
 
-/** owner/name. */
-export type RepoName = `${string}/${string}`;
+/** owner/name. A string, for the reason Key is one: every name the tools read from settings or a URL would be a cast. */
+export type RepoName = string;
 
-/** A work item's key: ABC-12, or a moved item's old key. The regex in isKey is the real check. */
-export type Key = `${string}-${number}`;
+/**
+ * A work item's key: ABC-12, or a moved item's old key. A string: isKey's regex is the check,
+ * and a template type (`${string}-${number}`) would make every key the tools parse from text a cast.
+ */
+export type Key = string;
 
 /** A pull request's number in its repository. */
 export type PullNumber = number;

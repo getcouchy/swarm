@@ -99,13 +99,13 @@ design, and the architect's design is reviewed by another agent.
 
   | | |
   | --- | --- |
-  | Packages | how many, in build order |
+  | Packages | how many, then the build order in a few phases; the issue sequence names each package |
   | Pull requests expected | a number, and the range |
   | Shared pieces built first | each in a line: what it is, how many screens then use it |
   | Widest fan-out | the package that touches the most files, and the count |
   | New rules or checks | each in a line, or "none" |
   | Changes to the API | each in a line, or "none" |
-  | What the spec costs most | the one part to cut if this is too big, and what cutting saves |
+  | What the spec costs most | the most expensive part, and that the plan includes it. Then, in a sentence of its own that starts "If you cut it", what cutting saves and what the owner gives up. "Nothing stands out" when no part does |
 
 - **Then, for the agents:**
   - **Patterns.** Which of the repository's rules apply, by number
@@ -129,8 +129,8 @@ design, and the architect's design is reviewed by another agent.
     A question that is really the owner's is asked on the work item before the
     PR opens; the PR has none.
 - **The architect pushes back on cost** the way the design agent pushes back
-  on the idea: "this state costs 12 pull requests; without it, 3" goes in
-  "What the spec costs most". It does not change the spec. A spec it cannot
+  on the idea: "The plan includes this state, 12 pull requests. If you cut it,
+  3" goes in "What the spec costs most". It does not change the spec. A spec it cannot
   build as written goes back to stage 2 as a question.
 - **Gate:** the owner reads the plan card and merges the design's PR. The
   owner approves the size and the order, not the code. Before that, another

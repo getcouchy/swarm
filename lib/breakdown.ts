@@ -1,7 +1,7 @@
 // The commands a pm tick works a work item with (PROTOCOL.md,
 // "PM ticks"), the two any tick reads one with (`show` and `images`), and how any tick
 // splits one it is building (`create --sub` and `submit --split`: "Splitting a work item"). Each gets
-// the work item's tracker (workitems.ts) and returns what agent.mjs prints.
+// the work item's client (client.ts) and returns what agent.mjs prints.
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,6 +11,17 @@ import { designPaths, entryWorkItem, parseDesign, reportDesign } from './design.
 import { titleWarnings } from './titles.ts';
 import { AGENT_PREFIX, DESIGN, FOCUS, TASK_BREAKDOWN, TECH_DESIGN, NEEDS_PREFIX, NS, blockGraph, isReady, labelNames, providers, requestKind } from './rules.ts';
 import { inputs } from './args.ts';
+import type { CommandCtx, CommandOutput } from './args.ts';
+import type { Client } from './client.ts';
+import type { Priority, WorkItem } from './trackers/types.ts';
+
+type AnyRef = string | number;
+/** What a command here is given: the work item's tracker and the agent (CommandCtx), and where images go. */
+export interface BreakdownCtx extends CommandCtx {
+  writeFile?: (path: string, bytes: Uint8Array) => void;
+  mkdir?: (dir: string) => void;
+  dir?: string;
+}
 
 /** How each command here is run, for its usage line. */
 export const USAGES = {
@@ -44,7 +55,7 @@ export const SUBMIT = inputs({
   design: { kind: 'file', hint: 'tech-design.md' },
 });
 
-export const ITEM_COMMANDS = ['show', 'images', 'describe', 'create', 'blocked-by', 'labels', 'attach', 'submit'];
+export const ITEM_COMMANDS: (keyof typeof USAGES)[] = ['show', 'images', 'describe', 'create', 'blocked-by', 'labels', 'attach', 'submit'];
 
 export const BREAKDOWN_COMMANDS = Object.keys(USAGES);
 export const BREAKDOWN_USAGE = Object.values(USAGES).join(' | ');
@@ -52,27 +63,27 @@ export const BREAKDOWN_USAGE = Object.values(USAGES).join(' | ');
 /** A command line a pm tick's command can't run: commands.ts turns it into a UsageError. */
 export class BreakdownUsage extends Error {}
 
-const TYPES = {
+const TYPES: Record<string, string> = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
   '.svg': 'image/svg+xml', '.pdf': 'application/pdf', '.html': 'text/html', '.md': 'text/markdown', '.txt': 'text/plain',
 };
 const EXT = Object.fromEntries(Object.entries(TYPES).map(([e, t]) => [t, e]));
 const IMAGE = /!\[([^\]]*)\]\(([^)\s]+)\)/g;
 
-const opt = (args, name) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
-const positional = (args) => args.filter((a) => !a.startsWith('--'));
-const keys = (text) => (text ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+const opt = (args: string[], name: string) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
+const positional = (args: string[]) => args.filter((a) => !a.startsWith('--'));
+const keys = (text: string | null | undefined) => (text ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 
 /**
  * The title and body of a Markdown file: `--title`, else its first line when
  * that is a `# ` heading (which then leaves the body).
  */
-export function titled(md, title?) {
+export function titled(md: string, title?: string): { title: string; body: string } {
   const [first, ...rest] = md.split('\n');
   const h = /^#\s+(.+)$/.exec(first ?? '');
   if (title) return { title, body: md };
   if (!h) throw new BreakdownUsage('create needs --title, or a file whose first line is "# <title>".');
-  return { title: h[1].trim(), body: rest.join('\n').replace(/^\n+/, '') };
+  return { title: h[1]!.trim(), body: rest.join('\n').replace(/^\n+/, '') };
 }
 
 /**
@@ -80,7 +91,7 @@ export function titled(md, title?) {
  * work item", names, unless `--keep-title` says the agent read them and keeps
  * it as it is.
  */
-function checkTitle(title, args) {
+function checkTitle(title: string, args: string[]) {
   const found = titleWarnings(title);
   if (!found.length || args.includes('--keep-title')) return found;
   throw new BreakdownUsage([
@@ -91,9 +102,9 @@ function checkTitle(title, args) {
 }
 
 /** The tech-design.md at `--design`, or a BreakdownUsage that says what to pass. */
-function readDesign(path, readFile, { needs, from }) {
+function readDesign(path: string | undefined, readFile: (p: string, e: 'utf8') => string, { needs, from }: { needs: string; from: string }): string {
   if (!path) throw new BreakdownUsage(`${needs} takes --design=<path to tech-design.md>, ${from}.`);
-  let md;
+  let md: string | undefined;
   try {
     md = readFile(path, 'utf8');
   } catch {
@@ -108,13 +119,13 @@ function readDesign(path, readFile, { needs, from }) {
  * proposed issue sequence as written (design.mjs): once the owner merges it,
  * a missing part costs a round trip through the owner.
  */
-function checkDesignFile(path, readFile) {
+function checkDesignFile(path: string | undefined, readFile: (p: string, e: 'utf8') => string) {
   const md = readDesign(path, readFile, { needs: 'submit on a technical design', from: "the tech-design.md its pull request adds, in your design checkout on the pull request's branch" });
-  const report = reportDesign(path, md);
+  const report = reportDesign(path!, md); // readDesign threw without one
   if (!report.ok) throw new BreakdownUsage(`${report.text}\n\nFix each one, push the fix to the same pull request, then submit again.`);
 }
 
-const group = (label) => (label.includes('/') ? label.slice(0, label.lastIndexOf('/') + 1) : null);
+const group = (label: string) => (label.includes('/') ? label.slice(0, label.lastIndexOf('/') + 1) : null);
 
 /**
  * The labels of a slice of `item`: the item's own that
@@ -125,7 +136,7 @@ const group = (label) => (label.includes('/') ? label.slice(0, label.lastIndexOf
  * stays behind. The other swarm/ labels are about the item itself, and none
  * is the agent's to add.
  */
-export function sliceLabels(item, given = []) {
+export function sliceLabels(item: Pick<WorkItem, 'labels'>, given: string[] = []): string[] {
   const off = new Set(given.filter((l) => l.startsWith('-')).map((l) => l.slice(1)));
   const added = given.filter((l) => !l.startsWith('-') && !l.startsWith(NS));
   const groups = new Set(added.map(group).filter(Boolean));
@@ -139,16 +150,20 @@ export function sliceLabels(item, given = []) {
  * Reads the open work items that wait on one: by a "blocked by" relation, or
  * by naming it after "Blocked by" in their description.
  */
-async function waiters(client) {
+async function waiters(client: Pick<Client, 'openIssues' | 'blocking'>) {
   const named = blockGraph(await client.openIssues());
-  return async (item) => [...new Set([...await client.blocking(item), ...(named.get(item.number) ?? [])])];
+  return async (item: WorkItem): Promise<AnyRef[]> => [...new Set([...await client.blocking(item), ...(named.get(item.number) ?? [])])];
 }
 
 /**
  * Run one of BREAKDOWN_COMMANDS. ctx: { client (the work item's tracker), me,
  * readFile, writeFile, mkdir, dir (where images go) }.
  */
-export async function breakdownCommand(cmd, args, { client, me, readFile = readFileSync, writeFile = writeFileSync, mkdir = (d) => mkdirSync(d, { recursive: true }), dir = tmpdir() }) {
+export async function breakdownCommand(
+  cmd: string,
+  args: string[],
+  { client, me, readFile = readFileSync, writeFile = writeFileSync, mkdir = (d) => mkdirSync(d, { recursive: true }), dir = tmpdir() }: BreakdownCtx,
+): Promise<CommandOutput> {
   const [key, ...rest] = positional(args);
   if (!key) throw new BreakdownUsage(`Usage: agent.mjs ${BREAKDOWN_USAGE.split(' | ').find((u) => u.startsWith(cmd))}`);
   const item = await client.issue(key);
@@ -169,7 +184,7 @@ export async function breakdownCommand(cmd, args, { client, me, readFile = readF
   if (cmd === 'show') {
     const comments = await client.comments(key);
     const children = await client.subIssues(key, 1);
-    const parent = item.parent && (await client.openIssues()).find((i) => i.id === item.parent);
+    const parent = item.parent ? (await client.openIssues()).find((i) => i.id === item.parent) : undefined;
     return {
       key: item.key, title: item.title, url: item.html_url, stage: item.stage, priority: item.priority,
       labels: labelNames(item), parent: parent?.key ?? item.parent, blockers: await client.blockers(item),
@@ -185,29 +200,30 @@ export async function breakdownCommand(cmd, args, { client, me, readFile = readF
   if (cmd === 'images') {
     const to = opt(args, 'dir') ?? join(dir, 'swarm-images', key);
     mkdir(to);
-    const files = [];
-    const done = new Set();
-    const save = async (url, name, source) => {
+    const files: { from: string; source: string; path?: string; error?: string }[] = [];
+    const done = new Set<string>();
+    const save = async (url: string, name: string, source: string) => {
       if (done.has(url)) return;
       done.add(url);
       try {
         const { type, bytes } = await client.download(url);
-        const ext = extname(name) || EXT[type.split(';')[0]] || '';
+        const ext = extname(name) || EXT[type.split(';')[0]!] || '';
         const path = join(to, `${String(files.length + 1).padStart(2, '0')}-${basename(name, extname(name)).replace(/[^\w.-]+/g, '-')}${ext}`);
         writeFile(path, bytes);
         files.push({ from: url, source, path });
       } catch (e) {
-        files.push({ from: url, source, error: e.message });
+        files.push({ from: url, source, error: (e as Error).message });
       }
     };
     // An image's alt text is its file name when it has one (`![board.png](…)`), as an upload's is.
-    const nameOf = (alt, url) => (extname(alt) ? alt : basename(new URL(url, 'https://x/').pathname) || 'image');
-    for (const [, alt, url] of item.body.matchAll(IMAGE)) await save(url, nameOf(alt, url), 'description');
+    const nameOf = (alt: string, url: string) => (extname(alt) ? alt : basename(new URL(url, 'https://x/').pathname) || 'image');
+    for (const [, alt, url] of item.body.matchAll(IMAGE)) await save(url!, nameOf(alt!, url!), 'description');
     // The owner's feedback (a failed QA, say) often carries a screenshot.
     for (const c of await client.comments(key)) {
-      for (const [, alt, url] of (c.body ?? '').matchAll(IMAGE)) await save(url, nameOf(alt, url), `comment ${c.created_at}`);
+      for (const [, alt, url] of (c.body ?? '').matchAll(IMAGE)) await save(url!, nameOf(alt!, url!), `comment ${c.created_at}`);
     }
-    for (const a of await client.attachments(key)) await save(await client.attachmentUrl(key, a.id), a.name ?? a.id, 'attachment');
+    // An attachment with no address fails in download, and its entry says so.
+    for (const a of await client.attachments(key)) await save((await client.attachmentUrl(key, a.id)) as string, a.name ?? a.id, 'attachment');
     return { key, dir: to, files, then: 'Read each path to see it.' };
   }
 
@@ -239,7 +255,7 @@ export async function breakdownCommand(cmd, args, { client, me, readFile = readF
     // A sibling of the item, not its child (but with --sub): what it needs from the item, it is given here.
     const made = await client.createIssue(title, body, labels, {
       ...asPart,
-      priority: opt(args, 'priority') ?? item.priority ?? null,
+      priority: (opt(args, 'priority') as Priority | undefined) ?? item.priority ?? null,
       project: item.project ?? null,
       cycle: item.sprint ? item.cycle ?? null : null,
     });
@@ -277,7 +293,7 @@ export async function breakdownCommand(cmd, args, { client, me, readFile = readF
       if (!type) throw new BreakdownUsage(`${file}: attach takes ${Object.keys(TYPES).join(', ')}.`);
       attached.push(await client.attach(key, { name: basename(file), type, bytes: readFile(file) }));
     }
-    return { key, attached: attached.filter(Boolean).map((a) => a.name) };
+    return { key, attached: attached.filter((a) => a != null).map((a) => a.name) };
   }
 
   if (cmd === 'file-design') {
@@ -286,20 +302,20 @@ export async function breakdownCommand(cmd, args, { client, me, readFile = readF
     breakdownOnly();
     const path = opt(args, 'design');
     const md = readDesign(path, readFile, { needs: 'file-design', from: 'the tech-design.md the item names, in your design checkout on its default branch' });
-    const report = reportDesign(path, md);
+    const report = reportDesign(path!, md); // readDesign threw without one
     if (!report.ok) {
       throw new BreakdownUsage(`${report.text}\n\nFile nothing. Send the design back to the architect: agent.mjs return-design ${key} "<the entries, and what each lacks>".`);
     }
     const design = parseDesign(md);
     // A tick that stopped half way filed some already: those are found by title in the item's project, not filed again.
     const open = (await client.openIssues()).filter((i) => i.key !== item.key && (i.project ?? null) === (item.project ?? null));
-    const keyOf = new Map();
-    const entries = [];
+    const keyOf = new Map<number | null, string | null>();
+    const entries: { number: number | null; key: string | null; title: string; reused: boolean }[] = [];
     for (const entry of design.entries) {
-      const w = entryWorkItem(design, entry, { path, repo: config.designRepo });
-      const blockedBy = [...w.waitsOn.entries.map((n) => keyOf.get(n)), ...w.waitsOn.keys].filter(Boolean);
+      const w = entryWorkItem(design, entry, { path: path!, repo: config.designRepo });
+      const blockedBy = [...w.waitsOn.entries.map((n) => keyOf.get(n)), ...w.waitsOn.keys].filter((k): k is string => Boolean(k));
       const before = open.find((i) => i.title === w.title);
-      let made;
+      let made: string | null;
       if (before) {
         made = before.key;
         const have = new Set(await client.blockers(before));
@@ -319,10 +335,10 @@ export async function breakdownCommand(cmd, args, { client, me, readFile = readF
       keyOf.set(entry.number, made);
       entries.push({ number: entry.number, key: made, title: w.title, reused: Boolean(before) });
     }
-    const named = designPaths(path)?.design ?? path;
+    const named = designPaths(path!)?.design ?? path;
     const summary = `Filed the proposed issue sequence of \`${named}\`: ${entries.map((e) => `${e.number} ${e.key}`).join(', ')}.`;
     const filed = entries.map((e) => e.key).filter(Boolean);
-    const submitted = await breakdownCommand('submit', [key, summary, `--filed=${filed.join(',')}`], { client, me, readFile, writeFile, mkdir, dir });
+    const submitted: CommandOutput = await breakdownCommand('submit', [key, summary, `--filed=${filed.join(',')}`], { client, me, readFile, writeFile, mkdir, dir });
     return { ...submitted, entries, ...(report.warnings.length ? { titleWarnings: report.warnings } : {}) };
   }
 
@@ -359,7 +375,7 @@ export async function breakdownCommand(cmd, args, { client, me, readFile = readF
       if (others.length || !split.length) throw new BreakdownUsage(`${split.length ? `${others.join(', ')}: not a sub-issue of ${key}` : '--split needs the keys of its sub-issues'} (agent.mjs create ${key} <file.md> --sub makes one).`);
       await client.comment(key, `${text}\n\nSplit into ${split.join(', ')}.\n\n<!-- agent: ${me} -->`);
       // All of them at once, after the last is made: until then one in Backlog keeps the item from counting as finished.
-      for (const p of parts) if (p.stage === 'backlog') await client.setStage(p.key, 'unstarted');
+      for (const p of parts as WorkItem[]) if (p.stage === 'backlog') await client.setStage(p.key, 'unstarted'); // each a sub-issue, checked above
       await client.removeLabel(key, AGENT_PREFIX + me);
       return { key, submitted: true, split, released: [key], then: `Claim the part you build now, e.g. agent.mjs claim ${split[0]}; its PR says "Closes <its key> (part of ${key})".` };
     }
@@ -388,10 +404,10 @@ export async function breakdownCommand(cmd, args, { client, me, readFile = readF
     const missing = slices.filter((k, i) => !found[i]);
     if (missing.length) throw new BreakdownUsage(`${missing.join(', ')}: no such work item.`);
     const waitingOn = await waiters(client);
-    const last = [];
-    for (const slice of found) if (!(await waitingOn(slice)).some((k) => slices.includes(k))) last.push(slice.key);
+    const last: string[] = [];
+    for (const slice of found as WorkItem[]) if (!(await waitingOn(slice)).some((k) => (slices as AnyRef[]).includes(k))) last.push(slice.key); // none missing, checked above
     if (!last.length) throw new BreakdownUsage(`${slices.join(', ')} wait on each other in a circle: none of them finishes ${key}.`);
-    const waiting = (await waitingOn(item)).filter((k) => !slices.includes(k));
+    const waiting = (await waitingOn(item)).filter((k) => !(slices as AnyRef[]).includes(k));
     for (const k of waiting) await client.relate(k, 'blocked_by', last);
     const moved = waiting.length ? ` ${waiting.join(', ')} now wait${waiting.length === 1 ? 's' : ''} on ${last.join(', ')}.` : '';
     await client.comment(key, `${text}\n\n${filed.length ? `Filed: ${slices.join(', ')}.` : `Closed: ${slices.join(', ')} replace it.`}${moved}\n\n<!-- agent: ${me} -->`);

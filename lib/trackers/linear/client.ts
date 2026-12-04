@@ -1,4 +1,4 @@
-// The work item provider for Linear (workitems.ts has the interface). A
+// The work item provider for Linear (trackers/types.ts has the interface). A
 // team's issues are the work; a repository's are the team's issues it owns:
 // those of the first repository listed for the team, unless a label in the
 // `repo` group names another.
@@ -24,12 +24,12 @@
 import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { config } from './config.ts';
-import { AGENT_PREFIX, BLOCKED, DESIGN, DESK, FOCUS, TASK_BREAKDOWN, HANDS_OFF, HOLD, NEEDS_HUMAN, NEEDS_PREFIX, NS, QA, TECH_DESIGN } from './rules.ts';
-import { LabelGroupTaken, aliasesFor, closedStage, isKey, moved, parsePairs } from './workitems.ts';
-import type { Untyped } from './untyped.ts';
-import type { Key } from './refs.ts';
-import type { WorkItem } from './trackers/types.ts';
+import { config } from '../../config.ts';
+import { AGENT_PREFIX, BLOCKED, DESIGN, DESK, FOCUS, TASK_BREAKDOWN, HANDS_OFF, HOLD, NEEDS_HUMAN, NEEDS_PREFIX, NS, QA, TECH_DESIGN } from '../../rules.ts';
+import { LabelGroupTaken, aliasesFor, closedStage, isKey, moved, parsePairs } from '../index.ts';
+import type { Key } from '../../refs.ts';
+import type { Stage, WorkItem, WorkItemProvider } from '../types.ts';
+import type { MovedMap } from '../index.ts';
 
 export const API = 'https://api.linear.app/graphql';
 export const TOKEN_URL = 'https://api.linear.app/oauth/token';
@@ -39,12 +39,12 @@ const SCOPES = 'read,write';
 
 // Linear's priorities, by its numbers; 0 is none.
 const PRIORITY = ['none', 'urgent', 'high', 'medium', 'low'] as const;
-const STAGE_OF = { triage: 'backlog', backlog: 'backlog', unstarted: 'unstarted', started: 'started', completed: 'completed', canceled: 'cancelled', duplicate: 'cancelled' };
-const TYPE_OF = { backlog: 'backlog', unstarted: 'unstarted', started: 'started', completed: 'completed', cancelled: 'canceled' };
+const STAGE_OF: Record<string, Stage> = { triage: 'backlog', backlog: 'backlog', unstarted: 'unstarted', started: 'started', completed: 'completed', canceled: 'cancelled', duplicate: 'cancelled' };
+const TYPE_OF: Record<string, string> = { backlog: 'backlog', unstarted: 'unstarted', started: 'started', completed: 'completed', cancelled: 'canceled' };
 
 // Colours for the labels the tools create; anything else gets grey.
-const COLORS = [[AGENT_PREFIX, '#5319e7'], [NEEDS_HUMAN, '#d93f0b'], [HOLD, '#fbca04'], [FOCUS, '#b60205'], [HANDS_OFF, '#000000'], [DESK, '#bec2c8'], [BLOCKED, '#e99695'], [QA, '#0e8a16'], [TASK_BREAKDOWN, '#c5def5'], [DESIGN, '#d4c5f9'], [TECH_DESIGN, '#1d76db']];
-export const colorOf = (name) => COLORS.find(([p]) => name.startsWith(p))?.[1] ?? '#bec2c8';
+const COLORS: [string, string][] = [[AGENT_PREFIX, '#5319e7'], [NEEDS_HUMAN, '#d93f0b'], [HOLD, '#fbca04'], [FOCUS, '#b60205'], [HANDS_OFF, '#000000'], [DESK, '#bec2c8'], [BLOCKED, '#e99695'], [QA, '#0e8a16'], [TASK_BREAKDOWN, '#c5def5'], [DESIGN, '#d4c5f9'], [TECH_DESIGN, '#1d76db']];
+export const colorOf = (name: string) => COLORS.find(([p]) => name.startsWith(p))?.[1] ?? '#bec2c8';
 
 // The groups the protocol's labels live in, in Linear.
 export const AGENT_GROUP = config.linear.groups.agent;
@@ -62,7 +62,7 @@ const SWARM_OWN = new Set([NEEDS_HUMAN].map((n) => n.slice(NS.length)));
  * `platform/ios` stays that). A label in no group keeps its name. The group
  * and prefix names here are the defaults.
  */
-export function protocolName({ name, parent }) {
+export function protocolName({ name, parent }: { name: string; parent?: { name: string } | null }): string {
   const group = parent?.name;
   if (!group) return name;
   if (group === AGENT_GROUP) return AGENT_PREFIX + name;
@@ -71,7 +71,7 @@ export function protocolName({ name, parent }) {
 }
 
 /** Where protocolName's `name` goes in Linear: { group, child }, or null for a label in no group. */
-export function linearPlace(name) {
+export function linearPlace(name: string): { group: string; child: string } | null {
   if (name.startsWith(AGENT_PREFIX)) return { group: AGENT_GROUP, child: name.slice(AGENT_PREFIX.length) };
   if (name.startsWith(NEEDS_PREFIX)) return { group: SWARM_GROUP, child: `needs-${name.slice(NEEDS_PREFIX.length)}` };
   if (name.startsWith(NS)) return { group: SWARM_GROUP, child: name.slice(NS.length) };
@@ -79,7 +79,7 @@ export function linearPlace(name) {
   return at > 0 ? { group: name.slice(0, at), child: name.slice(at + 1) } : null;
 }
 
-const groupTaken = (e) => e.errors?.find((x) => /not exclusive/i.test(x.message ?? ''));
+const groupTaken = (e: LinearError) => e.errors?.find((x) => /not exclusive/i.test(x.message ?? ''));
 
 const ITEM = `id identifier title description priority url createdAt updatedAt
   state { id name type } labels(first: 20) { nodes { id name retiredAt parent { name } } } parent { id } cycle { id isActive } project { id }`;
@@ -112,13 +112,75 @@ interface GraphQLResult<T> {
 export interface LinearItem extends WorkItem { labelIds: string[] }
 
 /**
+ * A GraphQL answer's data, as the query that asked for it reads it. Linear's issues are typed
+ * (IssueNode); the other shapes each query reads (teams, labels, relations, attachments) are
+ * read where they are asked for, and this names that. The one loose type in the adapter.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Data = any;
+
+/** A label as Linear has it. */
+interface LabelNode { id: string; name: string; isGroup?: boolean; retiredAt?: string | null; parent?: { id?: string; name: string } | null; team?: { id: string } | null }
+interface StateNode { id: string; name: string; type: string; position: number }
+/** A team's states and labels, read once per command (context()). */
+interface TeamContext { teamId: string; states: StateNode[]; byName: Map<string, LabelNode>; groups: Map<string, LabelNode> }
+/** One item blocks another. */
+interface Relation { from: string; to: string }
+interface AttachmentNode { id: string; url: string; title: string; subtitle?: string | null; metadata?: { contentType?: string; size?: number } | null }
+
+/** How a client authenticates: a header's value, and a way to mint a new one after a 401 when it has one. */
+export interface LinearAuth { get(): Promise<string>; renew?(): Promise<string> }
+
+/** What every client of one team reads once, whichever repository it serves (sharedReads()). */
+export interface SharedReads {
+  ctx: Promise<TeamContext> | null;
+  urlKey: string | null;
+  list: LinearItem[] | null;
+  loading: Promise<void> | null;
+  relations: Relation[] | null;
+  reading: Promise<void> | null;
+  others: Map<string, Promise<LinearItem | null>>;
+  last: Map<string, LinearItem>;
+  requests: number | null;
+  complexity: number | null;
+  resetAt: number;
+}
+
+/** A Linear client: a work item provider, with its team and the reads it shares with that team's other clients. */
+export type LinearProvider = WorkItemProvider & { team: string; shared: SharedReads };
+
+/** What linearClient() takes. */
+export interface LinearOptions {
+  auth: LinearAuth;
+  team: string;
+  repo: string;
+  defaultRepo?: string;
+  qaState?: string;
+  humanState?: string;
+  map?: MovedMap;
+  apiUrl?: string;
+  dryRun?: boolean;
+  log?: (line: string) => void;
+  fetchImpl?: typeof fetch;
+  sleep?: (ms: number) => Promise<unknown>;
+  now?: () => number;
+  shared?: SharedReads;
+}
+
+/** An error from Linear: its status, and what the GraphQL answer said went wrong. */
+type LinearError = Error & { status?: number; errors?: { message: string; extensions?: { code?: string; userPresentableMessage?: string } }[] };
+
+/**
  * A client-credentials token for an OAuth app, cached in `file` (0600, in a
  * 0700 directory of the user's own) until a day before it expires, so the
  * ticks and the sweep share one rather than minting a token a command.
  */
-export function appToken({ clientId, clientSecret, file, fetchImpl = fetch, now = () => Date.now() }: Untyped) {
-  let token = null;
-  const read = () => {
+export function appToken({ clientId, clientSecret, file, fetchImpl = fetch, now = () => Date.now() }: {
+  clientId: string; clientSecret: string; file: string; fetchImpl?: typeof fetch; now?: () => number;
+}): { get(): Promise<string>; renew(): Promise<string> } {
+  type Token = { clientId: string; accessToken: string; expiresAt: number };
+  let token: Token | null = null;
+  const read = (): Token | null => {
     try {
       const dir = statSync(dirname(file));
       if (dir.uid !== process.getuid?.() || (dir.mode & 0o077) !== 0) return null;
@@ -128,7 +190,7 @@ export function appToken({ clientId, clientSecret, file, fetchImpl = fetch, now 
       return null;
     }
   };
-  const mint = async () => {
+  const mint = async (): Promise<Token> => {
     const res = await fetchImpl(TOKEN_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -161,7 +223,7 @@ export function appToken({ clientId, clientSecret, file, fetchImpl = fetch, now 
  * command runs in seconds.
  */
 /** What the clients of one team read once between them: a command has one for each repository. */
-export const sharedReads = () => ({ ctx: null, urlKey: null, list: null, loading: null, relations: null, reading: null, others: new Map(), last: new Map(), requests: null, complexity: null, resetAt: 0 });
+export const sharedReads = (): SharedReads => ({ ctx: null, urlKey: null, list: null, loading: null, relations: null, reading: null, others: new Map(), last: new Map(), requests: null, complexity: null, resetAt: 0 });
 
 // A refused request is asked again, for this long in all: the budget refills as it
 // goes, and an agent's command is killed at two minutes, with nothing to show.
@@ -173,20 +235,20 @@ const FINISHED = ['completed', 'canceled', 'duplicate'];
 export function linearClient({
   auth, team, repo, defaultRepo = repo, qaState = config.linear.states.qa, humanState = config.linear.states.needsHuman, map = moved(), apiUrl = API,
   dryRun = false, log = console.error, fetchImpl = fetch,
-  sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = () => Date.now(), shared = sharedReads(),
-}: Untyped) {
+  sleep = (ms: number) => new Promise((r) => setTimeout(r, ms)), now = () => Date.now(), shared = sharedReads(),
+}: LinearOptions): LinearProvider {
   const owner = repo.split('/')[0];
   const left = () => `${shared.complexity ?? 'an unknown part'} of its complexity budget and ${shared.requests ?? 'an unknown number of'} requests are left`;
   const spent = () => Object.assign(new Error(`Linear's budget is spent (${left()}): run this again in a few minutes. Nothing is wrong with what you asked.`), { status: 429, errors: [] });
 
-  async function gql(query: string, variables: Record<string, unknown> = {}, { write = false }: Untyped = {}): Promise<Untyped> {
+  async function gql(query: string, variables: Record<string, unknown> = {}, { write = false }: { write?: boolean } = {}): Promise<Data> {
     if (dryRun && write) {
       log(`[dry run] Linear ${query.trim().split(/[({\s]/).filter(Boolean).slice(0, 2).join(' ')} ${JSON.stringify(variables)}`);
       return null;
     }
     let renewed = false;
     let waited = 0;
-    const wait = async (ms, why?) => {
+    const wait = async (ms: number, why?: string) => {
       if (waited + ms > PATIENCE) throw spent();
       waited += ms;
       if (why) log(`${why}: ${left()}. Asking again in ${Math.ceil(ms / 1000)} s.`);
@@ -210,7 +272,7 @@ export function linearClient({
         await auth.renew();
         continue;
       }
-      const body: GraphQLResult<Untyped> = res.status === 204 ? {} : await res.json().catch(() => ({}));
+      const body: GraphQLResult<Data> = res.status === 204 ? {} : await res.json().catch(() => ({}));
       const limited = res.status === 429 || body.errors?.some((e) => e.extensions?.code === 'RATELIMITED');
       if (limited) {
         await wait(Number(res.headers?.get?.('retry-after')) * 1000 || ASK_AGAIN, 'Linear refused a request');
@@ -222,7 +284,7 @@ export function linearClient({
         continue;
       }
       if (!res.ok || body.errors?.length) {
-        const err: Untyped = new Error(`Linear: ${res.status} ${body.errors?.map((e) => e.message).join('; ') ?? ''}`.trim());
+        const err: LinearError = new Error(`Linear: ${res.status} ${body.errors?.map((e) => e.message).join('; ') ?? ''}`.trim());
         err.status = res.status;
         err.errors = body.errors ?? [];
         throw err;
@@ -232,9 +294,9 @@ export function linearClient({
   }
 
   /** Every node of a connection, page by page; `at` finds the connection in the result. */
-  async function pages(query, variables, at) {
-    const out = [];
-    for (let after = null; ;) {
+  async function pages<T>(query: string, variables: Record<string, unknown>, at: (data: Data) => { nodes: T[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } }): Promise<T[]> {
+    const out: T[] = [];
+    for (let after: string | null = null; ;) {
       const conn = at(await gql(query, { ...variables, after }));
       out.push(...conn.nodes);
       if (!conn.pageInfo.hasNextPage) return out;
@@ -251,7 +313,7 @@ export function linearClient({
     if (!found) throw new Error(`Linear has no team ${team}`);
     shared.urlKey = data.organization.urlKey; // the workspace's, for webUrl
     return { teamId: found.id, states: found.states.nodes, ...await labelsOf(found.id) };
-  })().catch((e) => {
+  })().catch((e: unknown) => {
     shared.ctx = null;
     throw e;
   }));
@@ -262,27 +324,27 @@ export function linearClient({
    * label in a group wins over one of the same name in none (`swarm/blocked`
    * from before the groups), and a team's own over a workspace label.
    */
-  async function labelsOf(teamId) {
-    const labels = await pages(`query($after: String) { issueLabels(first: 250, after: $after) {
+  async function labelsOf(teamId: string) {
+    const labels = await pages<LabelNode>(`query($after: String) { issueLabels(first: 250, after: $after) {
       nodes { id name isGroup retiredAt parent { id name } team { id } } pageInfo { hasNextPage endCursor } } }`, {}, (d) => d.issueLabels);
     const usable = labels.filter((l) => !l.retiredAt && (!l.team || l.team.id === teamId));
-    const rank = (l) => Number(Boolean(l.parent)) * 2 + Number(Boolean(l.team));
-    const byName = new Map();
+    const rank = (l: LabelNode) => Number(Boolean(l.parent)) * 2 + Number(Boolean(l.team));
+    const byName = new Map<string, LabelNode>();
     for (const l of usable.filter((x) => !x.isGroup).sort((a, b) => rank(a) - rank(b))) byName.set(protocolName(l), l);
-    const groups = new Map(usable.filter((l) => l.isGroup).sort((a, b) => rank(a) - rank(b)).map((l) => [l.name, l]));
+    const groups = new Map(usable.filter((l) => l.isGroup).sort((a, b) => rank(a) - rank(b)).map((l): [string, LabelNode] => [l.name, l]));
     return { byName, groups };
   }
 
-  const repoOf = (names) => {
+  const repoOf = (names: string[]) => {
     const tag = names.find((n) => n.startsWith(REPO_PREFIX));
     if (!tag) return defaultRepo;
     const name = tag.slice(REPO_PREFIX.length);
     return name.includes('/') ? name : `${owner}/${name}`;
   };
-  const stageOf = (state) => (state?.name === qaState ? 'qa' : state?.name === humanState ? 'needs-human' : STAGE_OF[state?.type] ?? 'backlog');
+  const stageOf = (state: { name: string; type: string } | null | undefined): Stage => (state?.name === qaState ? 'qa' : state?.name === humanState ? 'needs-human' : STAGE_OF[state?.type ?? ''] ?? 'backlog');
 
   // Work in Review has merged; a technical design there has not, so it still blocks.
-  const closed = (stage, names) => closedStage(stage) && !(stage === 'qa' && names.includes(TECH_DESIGN));
+  const closed = (stage: Stage, names: string[]) => closedStage(stage) && !(stage === 'qa' && names.includes(TECH_DESIGN));
 
   /** A Linear issue as the rules read a work item. */
   const shape = (raw: IssueNode): LinearItem => {
@@ -296,7 +358,7 @@ export function linearClient({
       title: raw.title,
       body: raw.description ?? '',
       // A label retired in Linear stays on the items that had it; `retired` says it can't be given to another.
-      labels: raw.labels.nodes.map((l, i) => ({ name: names[i], ...(l.retiredAt ? { retired: true } : {}) })),
+      labels: raw.labels.nodes.map((l, i) => ({ name: names[i]!, ...(l.retiredAt ? { retired: true as const } : {}) })),
       labelIds: raw.labels.nodes.map((l) => l.id),
       stage,
       priority: PRIORITY[raw.priority] ?? 'none',
@@ -324,48 +386,48 @@ export function linearClient({
   const all = async () => {
     if (!shared.list) {
       shared.loading ??= context().then(async ({ teamId }) => {
-        shared.list = (await pages(`query($filter: IssueFilter!, $after: String) {
+        shared.list = (await pages<IssueNode>(`query($filter: IssueFilter!, $after: String) {
           issues(first: 100, after: $after, filter: $filter) { nodes { ${ITEM} } pageInfo { hasNextPage endCursor } }
         }`, { filter: { team: { id: { eq: teamId } }, or: [...unfinished, ...unfinished.map((parent) => ({ parent: { null: false, ...parent } })), { labels: { name: { in: [BLOCKED, BLOCKED.slice(NS.length)] } } }] } }, (d) => d.issues)).map(shape);
       }).finally(() => { shared.loading = null; });
       await shared.loading;
     }
-    return shared.list;
+    return shared.list ?? [];
   };
   const { last } = shared; // key -> the item as it was last read or written
-  const remember = (item) => {
+  const remember = (item: LinearItem) => {
     if (shared.list) shared.list = [...shared.list.filter((i) => i.id !== item.id), item];
     last.set(item.key, item);
     return item;
   };
-  const fetchItem = async (key) => {
+  const fetchItem = async (key: string): Promise<LinearItem | null> => {
     try {
       return shape((await gql(`query($id: String!) { issue(id: $id) { ${ITEM} } }`, { id: key })).issue);
     } catch (e) {
-      if (e.errors?.some((x) => /not found|Entity not found/i.test(x.message))) return null;
+      if ((e as LinearError).errors?.some((x) => /not found|Entity not found/i.test(x.message))) return null;
       throw e;
     }
   };
-  const get = async (key) => {
+  const get = async (key: string) => {
     const item = await fetchItem(key);
     return item && remember(item);
   };
-  const known = async (key) => (await all()).find((i) => i.key === key) ?? last.get(key) ?? get(key);
-  const need = async (key) => {
+  const known = async (key: string): Promise<LinearItem | null> => (await all()).find((i) => i.key === key) ?? last.get(key) ?? get(key);
+  const need = async (key: string): Promise<LinearItem> => {
     const item = await known(key);
     if (!item) throw new Error(`Linear has no issue ${key}`);
     return item;
   };
 
   /** The id of the label the rules call `name`, made (in its group, when Linear has that group) if it is new. */
-  async function labelId(name) {
+  async function labelId(name: string): Promise<string | null> {
     const c = await context();
     const have = c.byName.get(name);
     if (have) return have.id;
     const place = linearPlace(name);
     const group = place && c.groups.get(place.group);
     const input = group ? { name: place.child, parentId: group.id, color: colorOf(name) } : { name, color: colorOf(name) };
-    let made;
+    let made: LabelNode | undefined;
     try {
       made = (await gql(`mutation($input: IssueLabelCreateInput!) { issueLabelCreate(input: $input) { issueLabel { id name } } }`,
         { input }, { write: true }))?.issueLabelCreate.issueLabel;
@@ -380,7 +442,7 @@ export function linearClient({
     return made.id;
   }
 
-  async function update(item, input) {
+  async function update(item: LinearItem, input: Record<string, unknown>): Promise<LinearItem> {
     const raw = (await gql(`mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { issue { ${ITEM} } } }`,
       { id: item.id, input }, { write: true }))?.issueUpdate.issue;
     return raw ? remember(shape(raw)) : item;
@@ -388,15 +450,15 @@ export function linearClient({
 
   // `qa` is the Review state, or Done in a team that has none; `needs-human` the Needs Human state, with no fallback;
   // otherwise the first state of the type, by Linear's order, that is neither.
-  const stateFor = (c, stage) => {
+  const stateFor = (c: TeamContext, stage: Stage | string): StateNode | undefined => {
     if (stage === 'needs-human') return c.states.find((s) => s.name === humanState);
     return (stage === 'qa' && c.states.find((s) => s.name === qaState))
       || c.states.filter((s) => s.type === TYPE_OF[stage === 'qa' ? 'completed' : stage] && ![qaState, humanState].includes(s.name))
         .sort((a, b) => a.position - b.position)[0];
   };
 
-  const commentIds = new Set();
-  const shapeComment = (raw) => {
+  const commentIds = new Set<string>();
+  const shapeComment = (raw: { id: string; body?: string | null; createdAt: string; updatedAt: string }) => {
     commentIds.add(raw.id);
     return { id: raw.id, body: raw.body ?? '', created_at: raw.createdAt, updated_at: raw.updatedAt };
   };
@@ -405,23 +467,23 @@ export function linearClient({
   // open item, and an item's own relations cost far more than its share of these.
   const links = async () => {
     if (!shared.relations) {
-      shared.reading ??= pages(`query($after: String) { issueRelations(first: 250, after: $after) {
+      shared.reading ??= pages<{ type: string; issue: { identifier: string }; relatedIssue: { identifier: string } }>(`query($after: String) { issueRelations(first: 250, after: $after) {
         nodes { type issue { identifier } relatedIssue { identifier } } pageInfo { hasNextPage endCursor } } }`, {}, (d) => d.issueRelations)
         .then((all) => { shared.relations = all.filter((r) => r.type === 'blocks').map((r) => ({ from: r.issue.identifier, to: r.relatedIssue.identifier })); })
         .finally(() => { shared.reading = null; });
       await shared.reading;
     }
-    return shared.relations;
+    return shared.relations ?? [];
   };
   // What isn't in the list is finished, or another team's.
-  const isOpen = async (key) => {
+  const isOpen = async (key: string): Promise<boolean> => {
     const listed = (await all()).find((i) => i.key === key);
     if (listed || key.startsWith(`${team}-`)) return listed?.state === 'open';
     if (!shared.others.has(key)) shared.others.set(key, fetchItem(key));
     return (await shared.others.get(key))?.state === 'open';
   };
-  const relations = async (key) => {
-    const named = (keys) => Promise.all(keys.map(async (k) => ({ key: k, open: await isOpen(k) })));
+  const relations = async (key: string) => {
+    const named = (keys: string[]) => Promise.all(keys.map(async (k) => ({ key: k, open: await isOpen(k) })));
     const every = await links();
     return {
       blocking: await named(every.filter((r) => r.from === key).map((r) => r.to)),
@@ -429,9 +491,9 @@ export function linearClient({
     };
   };
 
-  const attachmentsOf = async (item) => (await gql(`query($id: String!) { issue(id: $id) { attachments(first: 100) { nodes { id url title subtitle metadata } } } }`,
+  const attachmentsOf = async (item: LinearItem): Promise<AttachmentNode[]> => (await gql(`query($id: String!) { issue(id: $id) { attachments(first: 100) { nodes { id url title subtitle metadata } } } }`,
     { id: item.id })).issue.attachments.nodes;
-  const isUpload = (url) => /^https:\/\/uploads\.linear\.app\//.test(url);
+  const isUpload = (url: string) => /^https:\/\/uploads\.linear\.app\//.test(url);
 
   return {
     name: 'linear',
@@ -453,7 +515,7 @@ export function linearClient({
         raw = (await gql(`mutation($id: String!, $label: String!) { issueAddLabel(id: $id, labelId: $label) { issue { ${ITEM} } } }`,
           { id: item.id, label: id }, { write: true }))?.issueAddLabel.issue;
       } catch (e) {
-        const taken = groupTaken(e);
+        const taken = groupTaken(e as LinearError);
         if (taken) throw new LabelGroupTaken(key, name, taken.extensions?.userPresentableMessage ?? taken.message);
         throw e;
       }
@@ -479,7 +541,7 @@ export function linearClient({
     },
     comments: async (key) => {
       const item = await need(key);
-      return (await pages(`query($id: String!, $after: String) { issue(id: $id) { comments(first: 100, after: $after) { nodes { ${COMMENT} } pageInfo { hasNextPage endCursor } } } }`,
+      return (await pages<{ id: string; body?: string | null; createdAt: string; updatedAt: string }>(`query($id: String!, $after: String) { issue(id: $id) { comments(first: 100, after: $after) { nodes { ${COMMENT} } pageInfo { hasNextPage endCursor } } } }`,
         { id: item.id }, (d) => d.issue.comments)).map(shapeComment).sort((a, b) => a.created_at.localeCompare(b.created_at));
     },
     comment: async (key, md) => {
@@ -495,11 +557,11 @@ export function linearClient({
     },
     labelEvents: async (key) => {
       const item = await need(key);
-      const history = await pages(`query($id: String!, $after: String) { issue(id: $id) { history(first: 100, after: $after) {
+      const history = await pages<{ createdAt: string; addedLabels?: LabelNode[] | null; removedLabels?: LabelNode[] | null }>(`query($id: String!, $after: String) { issue(id: $id) { history(first: 100, after: $after) {
         nodes { createdAt addedLabels { name parent { name } } removedLabels { name parent { name } } } pageInfo { hasNextPage endCursor } } } }`, { id: item.id }, (d) => d.issue.history);
       return history.flatMap((h) => [
-        ...(h.addedLabels ?? []).map((l) => ({ event: 'labeled', label: { name: protocolName(l) }, created_at: h.createdAt })),
-        ...(h.removedLabels ?? []).map((l) => ({ event: 'unlabeled', label: { name: protocolName(l) }, created_at: h.createdAt })),
+        ...(h.addedLabels ?? []).map((l) => ({ event: 'labeled' as const, label: { name: protocolName(l) }, created_at: h.createdAt })),
+        ...(h.removedLabels ?? []).map((l) => ({ event: 'unlabeled' as const, label: { name: protocolName(l) }, created_at: h.createdAt })),
       ]).sort((a, b) => a.created_at.localeCompare(b.created_at));
     },
     relations,
@@ -553,9 +615,10 @@ export function linearClient({
         fileUpload(filename: $name, contentType: $type, size: $size) { uploadFile { uploadUrl assetUrl headers { key value } } }
       }`, { name, type, size: bytes.length }, { write: true }))?.fileUpload.uploadFile;
       if (!up) return null; // dry run
-      const headers = { 'Content-Type': type, 'Cache-Control': 'public, max-age=31536000' };
+      const headers: Record<string, string> = { 'Content-Type': type, 'Cache-Control': 'public, max-age=31536000' };
       for (const h of up.headers) headers[h.key] = h.value;
-      const put = await fetchImpl(up.uploadUrl, { method: 'PUT', headers, body: bytes });
+      // A Uint8Array is a body fetch takes; TypeScript's DOM types want one backed by an ArrayBuffer in particular.
+      const put = await fetchImpl(up.uploadUrl, { method: 'PUT', headers, body: bytes as Uint8Array<ArrayBuffer> });
       if (!put.ok) throw new Error(`upload of ${name}: ${put.status} ${await put.text()}`);
       const made = (await gql(`mutation($input: AttachmentCreateInput!) { attachmentCreate(input: $input) { attachment { id } } }`,
         { input: { issueId: item.id, url: up.assetUrl, title: name, metadata: { contentType: type, size: bytes.length } } }, { write: true }))?.attachmentCreate.attachment;
@@ -577,24 +640,25 @@ export function linearClient({
 }
 
 /** Where the app's token is cached: $LINEAR_TOKEN_FILE, else under $XDG_CACHE_HOME or ~/.cache. */
-export const tokenFile = (env = process.env) => env.LINEAR_TOKEN_FILE
+export const tokenFile = (env: NodeJS.ProcessEnv = process.env): string => env.LINEAR_TOKEN_FILE
   || join(env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'swarm', 'linear-token.json');
 
 /** The Authorization a client sends, from the environment; null when nothing is set. */
-export function authFromEnv(env = process.env, fetchImpl = fetch) {
+export function authFromEnv(env: NodeJS.ProcessEnv = process.env, fetchImpl: typeof fetch = fetch): LinearAuth | null {
   if (env.LINEAR_CLIENT_ID && env.LINEAR_CLIENT_SECRET) {
     const t = appToken({ clientId: env.LINEAR_CLIENT_ID, clientSecret: env.LINEAR_CLIENT_SECRET, file: tokenFile(env), fetchImpl });
     return { get: async () => `Bearer ${await t.get()}`, renew: async () => `Bearer ${await t.renew()}` };
   }
   if (env.LINEAR_ACCESS_TOKEN) return { get: async () => `Bearer ${env.LINEAR_ACCESS_TOKEN}` };
-  if (env.LINEAR_API_KEY) return { get: async () => env.LINEAR_API_KEY };
+  const key = env.LINEAR_API_KEY;
+  if (key) return { get: async () => key };
   return null;
 }
 
-const sharedOf = new WeakMap(); // an environment -> its teams' shared reads
+const sharedOf = new WeakMap<NodeJS.ProcessEnv, Map<string, SharedReads>>(); // an environment -> its teams' shared reads
 
 /** The Linear provider for a repository's work, from the environment; exits 2 when it can't be made. */
-export function linearFromEnv(repo, env = process.env) {
+export function linearFromEnv(repo: string, env: NodeJS.ProcessEnv = process.env): LinearProvider {
   const teams = parsePairs(env.LINEAR_TEAMS || DEFAULT_TEAMS);
   const team = teams.get(repo);
   const auth = authFromEnv(env);
@@ -605,14 +669,14 @@ export function linearFromEnv(repo, env = process.env) {
     process.exit(2);
   }
   if (!sharedOf.has(env)) sharedOf.set(env, new Map());
-  const reads = sharedOf.get(env);
+  const reads = sharedOf.get(env)!;
   if (!reads.has(team)) reads.set(team, sharedReads());
   return linearClient({
-    shared: reads.get(team),
+    shared: reads.get(team)!,
     auth,
     team,
     repo,
-    defaultRepo: [...teams].find(([, key]) => key === team)[0],
+    defaultRepo: [...teams].find(([, key]) => key === team)![0], // the first repository its team is named for
     qaState: env.LINEAR_QA_STATE || config.linear.states.qa,
     humanState: env.LINEAR_NEEDS_HUMAN_STATE || config.linear.states.needsHuman,
     dryRun: env.DRY_RUN === 'true',

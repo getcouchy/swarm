@@ -3,19 +3,24 @@
 // does with a role's functions, whatever they are.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FUNCTIONS, assertFunction, functionCommands } from '../lib/functions/index.ts';
+import { FUNCTIONS as REGISTRY, functionCommands as commandsOf } from '../lib/functions/index.ts';
 import { ITEM_COMMANDS } from '../lib/breakdown.ts';
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkRoles, functionsInUse, nextAcross, nextIn, readyCounts, roleFunctions, tickTimes } from '../lib/engine.ts';
+import { resolveRoles, rolesFrom } from '../lib/roles/index.ts';
+import { nextAcross, next as nextIn, roleNamed, run, runnerOf } from './runner.ts';
+import { run as tick } from '../lib/roles/tick.ts';
 import { config, loadConfig } from '../lib/config.ts';
 import { snapshot } from '../lib/snapshot.ts';
-import { USAGE, run } from '../lib/commands.ts';
-import { STAGES } from '../lib/workitems.ts';
-import type { Untyped } from '../lib/untyped.ts';
+import { USAGE } from '../lib/commands.ts';
+import { STAGES } from '../lib/trackers/index.ts';
+import type { Untyped } from './untyped.ts';
+// The tests hand the functions fakes: a view with only the reads one makes, a ctx with only what it reads.
+const FUNCTIONS: Record<string, Untyped> = REGISTRY;
+const functionCommands = (fns?: Untyped[]) => commandsOf(fns);
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
@@ -40,6 +45,7 @@ function repo({ name = 'getcouchy/couchy', issues = [], pulls = [], qa = [], rev
     log,
     repo: name,
     openPulls: async () => pulls,
+    closedPulls: async () => [],
     openIssues: async (labels = []) => issues.filter((i) => i.state === 'open' && labels.every((l) => i.labels.some((x) => x.name === l))),
     inQA: async () => qa,
     subIssues: async () => [],
@@ -56,6 +62,10 @@ function repo({ name = 'getcouchy/couchy', issues = [], pulls = [], qa = [], rev
     setStage: write('stage'),
     comment: write('comment'),
     editComment: write('edit'),
+    createReview: async (n) => {
+      if (!writes) throw new Error(`review ${n}: a function wrote`);
+      log.push(`review ${n}`);
+    },
   };
 }
 
@@ -79,7 +89,9 @@ const ctx = (over = {}) => ({ me: 'codex', can: new Set(), wrote: new Set(), ski
 
 test('every function keeps the contract: it reads, offers what it found, and writes nothing', async () => {
   for (const fn of Object.values(FUNCTIONS)) {
-    assertFunction(fn);
+    // What the SwarmFunction type can't say: how a name is spelt, and that a command's usage starts with its name.
+    for (const name of [fn.name, ...fn.jobs, ...Object.keys(fn.commands ?? {})]) assert.match(name, /^[a-z][a-z0-9-]*$/, `${fn.name}: ${name} is lower-case letters, digits and hyphens`);
+    for (const [name, c] of Object.entries<Untyped>(fn.commands ?? {})) assert.ok(c.usage.startsWith(`${name} `), `${fn.name}: the usage of ${name} starts with "${name} "`);
     assert.ok(existsSync(join(root, 'templates', 'functions', `${fn.name}.md`)), `${fn.name}: its section of the protocol, templates/functions/${fn.name}.md`);
     if (fn.holds) assert.ok(fn.holds.every((s) => STAGES.includes(s)), fn.name);
     const view = snapshot(board());
@@ -104,47 +116,99 @@ test('every function keeps the contract: it reads, offers what it found, and wri
   }
 });
 
-test('the contract refuses a function that would break the engine', () => {
+// `satisfies` checks a candidate's offer() against its job type only for the fields that type lists: an
+// offer whose return type is inferred compiles with a misspelt field (`reviewOnyl: true`). So each offer
+// says the job it returns, or calls a function of the same file that does (docs/specs/2026-11-30-typescript.md,
+// "Functions"). A test, not a lint rule: npm test needs nothing installed.
+test('every offer names the job type it returns, so a misspelt field fails to compile', () => {
+  const dir = fileURLToPath(new URL('../lib/functions/', import.meta.url));
+  let offers = 0;
+  for (const file of readdirSync(dir).filter((f) => f.endsWith('.ts'))) {
+    const src = readFileSync(join(dir, file), 'utf8');
+    for (const m of src.matchAll(/\boffer: (?:async )?\(\)(: Promise<\w+>)? => (\w+)?/g)) {
+      offers += 1;
+      if (m[1]) continue;
+      const callee = m[2];
+      const typed = callee && new RegExp(String.raw`(?:function ${callee}|const ${callee} = async )\([^)]*\): Promise<\w+>`).test(src);
+      assert.ok(typed, `${file}: "${m[0]}…" returns a job of no named type: write offer: async (): Promise<TheOffer> => …`);
+    }
+  }
+  assert.ok(offers >= 8, `found only ${offers} offers: the pattern no longer matches how they are written`);
+});
+
+test("two functions can't both have a command", () => {
   const good = { name: 'ping', summary: 'pings', jobs: ['ping'], on: 'pull', locks: false, passable: true, candidates: async () => [] };
-  assert.equal(assertFunction(good), good);
-  assert.throws(() => assertFunction({ ...good, name: 'Ping' }), /a name of lower-case/);
-  assert.throws(() => assertFunction({ ...good, summary: '' }), /summary: what it does/);
-  assert.throws(() => assertFunction({ ...good, on: 'issue' }), /on: 'pull' or 'item'/);
-  assert.throws(() => assertFunction({ ...good, locks: 'yes' }), /locks: true or false/);
-  assert.throws(() => assertFunction({ ...good, holds: ['todo'] }), /holds: stages/);
-  assert.throws(() => assertFunction({ ...good, candidates: undefined }), /candidates\(\)/);
-  // The old contract: offer() on the function. Each candidate carries its own now.
-  assert.throws(() => assertFunction({ ...good, offer: async () => ({}) }), /offer\(\) belongs on each candidate/);
-  assert.throws(() => assertFunction({ ...good, complete: async () => ({}) }), /complete: a Completion/);
-  assert.throws(() => assertFunction({ ...good, commands: { ping: { usage: 'pong <key>', run: async () => ({}) } } }), /commands\.ping: \{ usage: "ping …", run\(\) \}/);
   assert.throws(() => functionCommands([{ ...good, commands: { x: {} } }, { ...good, name: 'pong', commands: { x: {} } }]), /agent\.mjs x: both ping and pong have it/);
 });
 
 test('every role names functions that exist, each once: these settings and the deployment\'s', () => {
-  checkRoles();
+  const roles = rolesFrom();
   // The deployment's roles, held to the deployment's own merge.keptBy, not these settings'.
   const deployment = loadConfig(join(root, 'swarm.config.json'));
-  checkRoles(deployment.roles, { file: deployment.file, keptBy: deployment.merge.keptBy });
-  for (const role of Object.keys(config.roles)) assert.ok(roleFunctions(role).functions.every(Boolean), role);
-  assert.equal(roleFunctions('focus').scope, 'focus-first', 'under a name it had before');
-  assert.throws(() => roleFunctions('architekt'), /no such role: architekt/);
-  assert.throws(() => checkRoles({ qa: { functions: ['ui-reveiw'] } }, { file: 'x.json' }), /x\.json: roles\.qa\.functions: no such function ui-reveiw \(there are fix, auto-merge/);
+  rolesFrom(deployment, {});
+  const check = (settings, { file = null, keptBy = config.merge.keptBy }: Untyped = {}) => resolveRoles(settings, { file, keptBy, env: {} });
+  for (const role of Object.keys(config.roles)) assert.ok(roles.get(role)!.functions.every(Boolean), role);
+  assert.equal(roles.get('focus')!.scope, 'focus-first', 'under a name it had before');
+  assert.equal(roles.get('architekt'), null, 'a role that isn\'t one');
+  assert.equal(roles.default.name, 'general', 'the role when AGENT_ROLE is unset');
+  assert.throws(() => check({ qa: { functions: ['ui-reveiw'] } }, { file: 'x.json' }), /x\.json: roles\.qa\.functions: no such function ui-reveiw \(there are fix, auto-merge/);
   // Who keeps auto-merge right must agree with the roles, both ways.
   const without = { general: { functions: ['fix', 'review', 'resume', 'start'] } };
-  assert.throws(() => checkRoles(without, { file: 'x.json', keptBy: 'ticks' }), /merge\.keptBy is ticks, yet no role runs auto-merge/);
-  assert.doesNotThrow(() => checkRoles(without, { keptBy: 'tools' }));
-  assert.throws(() => checkRoles(config.roles, { file: 'x.json', keptBy: 'tools' }), /merge\.keptBy is tools, yet general, builder run auto-merge/);
+  assert.throws(() => check(without, { file: 'x.json', keptBy: 'ticks' }), /merge\.keptBy is ticks, yet no role runs auto-merge/);
+  assert.doesNotThrow(() => check(without, { keptBy: 'tools' }));
+  assert.throws(() => check(config.roles, { file: 'x.json', keptBy: 'tools' }), /merge\.keptBy is tools, yet general, builder run auto-merge/);
   // A name that is no function never drops out of what is in use: what is left would decide who merges.
-  assert.throws(() => functionsInUse({ general: { functions: ['fix', 'automerge'] } }), /no such function automerge/);
+  assert.throws(() => check({ general: { functions: ['fix', 'automerge'] } }), /no such function automerge/);
+  // The general role is the one a tick runs with AGENT_ROLE unset, so the settings must have one.
+  assert.throws(() => check({ pm: { functions: ['breakdown', 'auto-merge'] } }), /no general role/);
+  // A role can't put focus first among work that is neither in focus nor outside it.
+  const walks = (scope) => ({ ...config.roles, qa: { functions: ['ui-review', 'start'], scope } });
+  assert.throws(() => check(walks('focus-first'), { file: 'x.json' }), /x\.json: roles\.qa\.scope is focus-first, yet the work of ui-review is neither in focus nor outside it/);
+  assert.doesNotThrow(() => check(walks('all')));
 });
 
 test('a role may have its own tick times, under the environment\'s', () => {
-  assert.deepEqual(tickTimes('general'), config.tick);
+  assert.deepEqual(rolesFrom(config, {}).get('general')!.times, config.tick);
   config.roles.slow = { functions: ['tech-design'], scope: 'all', heartbeat: true, aliases: [], tick: { ceiling: 85 } };
   try {
-    assert.deepEqual(tickTimes('slow'), { ...config.tick, ceiling: 85 });
+    assert.deepEqual(rolesFrom(config, {}).get('slow')!.times, { ...config.tick, ceiling: 85 });
+    // The environment's over both: AGENT_TICK_MINUTES and AGENT_TICK_CEILING, applied once, with the role.
+    assert.deepEqual(rolesFrom(config, { AGENT_TICK_CEILING: '99', AGENT_TICK_MINUTES: '30' }).get('slow')!.times, { minutes: 30, ceiling: 99 });
   } finally {
     delete config.roles.slow;
+  }
+});
+
+test('every role runs a whole tick through the loop: next, its jobs, and finish', async () => {
+  for (const role of rolesFrom().all()) {
+    // The board, with its requests as work items with keys, which a pm's and an architect's done read them by.
+    const gh = board({
+      writes: true,
+      issues: [issue(1), issue(2), issue(3), issue(5, ['swarm/focus', 'swarm/needs/design']),
+        issue('COU-6', ['swarm/task-breakdown'], { stage: 'backlog' }), issue('COU-7', ['swarm/tech-design'], { stage: 'backlog' })],
+    });
+    const worked = [];
+    // An agent that works each job once, and judges that one it has worked already doesn't fit again.
+    const lines = await tick(runnerOf({ clients: [gh], me: 'codex', role: role.name }), {
+      fits: async (job: Untyped) => !worked.includes(`${job.job} ${job.lock ?? job.pull ?? job.issue}`),
+      work: async (job: Untyped) => {
+        worked.push(`${job.job} ${job.lock ?? job.pull ?? job.issue}`);
+        if (worked.length > 30) throw new Error(`${role.name} never ends: ${worked.slice(-5).join(', ')}`);
+        // What the job does, as far as the board shows it: auto-merge on, a hold's label on.
+        const pr = (await gh.openPulls()).find((p) => p.number === job.pull);
+        if (job.job === 'merge') pr.auto_merge = { merge_method: 'squash' };
+        // What done takes, for a job whose function writes it: a review's verdict, a pm's or an architect's summary.
+        const design = fileURLToPath(new URL('fixtures/design.md', import.meta.url));
+        const done = { review: ['--verdict=ok', 'Meets its checks.'], 'task-breakdown': job.kind === 'tech-design' ? ['Wrote the design.', `--design=${design}`] : ['Broke it down.'] }[job.job] ?? [];
+        return { done };
+      },
+    });
+    assert.deepEqual([lines[0]!.cmd, lines.at(-1)!.cmd], ['next', 'finish'], role.name);
+    assert.ok(lines.every((l) => l.role === role.name), `${role.name}: each line says its role`);
+    const jobs = new Set(role.functions.flatMap((f) => f.jobs));
+    assert.ok(worked.length && worked.every((w) => jobs.has(w.split(' ')[0])), `${role.name} works only its functions' jobs: ${worked.join(', ')}`);
+    const held = [...await gh.openIssues(), ...await gh.openPulls()].filter((i) => i.labels.some((l) => l.name === 'swarm/agent/codex'));
+    assert.deepEqual(held.map((i) => i.number), [], `${role.name}: every lock it took is off at the end`);
   }
 });
 
@@ -158,6 +222,29 @@ test('a role runs its functions in order, and a builder what is in focus first',
   assert.equal((await nextIn(board(), { me: 'codex', role: 'builder', doClaim: false })).pull, 23);
 });
 
+test('a focus-first role takes no request outside focus, not even one it holds, while work in focus is left', async () => {
+  config.roles.shaper = { functions: ['breakdown', 'start'], scope: 'focus-first', heartbeat: true, aliases: [] };
+  try {
+    // #6 waits for task breakdown outside focus with codex's lock on it; #1 is ready in focus.
+    const held = issue(6, ['swarm/task-breakdown', 'swarm/agent/codex'], { stage: 'backlog' });
+    let job = await nextIn(repo({ issues: [issue(1), held] }), { me: 'codex', role: 'shaper', doClaim: false });
+    assert.deepEqual([job.job, job.issue], ['implement', 1]);
+    job = await nextIn(repo({ issues: [held] }), { me: 'codex', role: 'shaper', doClaim: false });
+    assert.deepEqual([job.job, job.issue, job.resumed], ['task-breakdown', 6, true], 'with nothing in focus left, it picks it back up');
+  } finally {
+    delete config.roles.shaper;
+  }
+});
+
+// A line's `ready`: the role's choice over these repositories, then ready() over what it reported it chose from.
+async function readyCounts(clients: Untyped[], { role, me, except = null }: Untyped): Promise<Untyped> {
+  const r = roleNamed(role);
+  const opts = { me, can: new Set<string>(), wrote: new Map(), skip: new Set<string>() };
+  let from: Untyped;
+  await r.choose(clients.map((c) => snapshot(c)), { ...opts, doClaim: false, onChoice: (f) => { from = f; } });
+  return r.ready(from.views, { ...opts, asked: from.asked, except });
+}
+
 test('what a builder chose from is counted in focus while any is left there, and beyond it only then', async () => {
   const outside = (n) => issue(n, []);
   const mixed = [repo({ issues: [issue(1), outside(40), outside(41)] })];
@@ -169,11 +256,11 @@ test('what a builder chose from is counted in focus while any is left there, and
 });
 
 test('a new function and role need nothing of the engine', async () => {
-  const ping = assertFunction({
+  const ping = {
     name: 'ping', summary: 'pings', jobs: ['ping'], on: 'pull', locks: true, passable: true,
     candidates: async (view) => (await view.openPulls()).map((p) => ({ ref: p.number, why: p.draft ? 'a draft' : null, focus: null, lock: p.number, offer: async () => ({ job: 'ping', pull: p.number }) })),
     idle: () => 'nothing to ping',
-  });
+  };
   FUNCTIONS.ping = ping;
   config.roles.pinger = { functions: ['ping'], scope: 'all', heartbeat: true, aliases: [] };
   try {

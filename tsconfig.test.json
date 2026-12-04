@@ -2,5 +2,6 @@
   // The tests are checked, but not strict (docs/specs/2026-11-30-typescript.md, decision 3):
   // their fakes stand in for clients with a few of their methods.
   "extends": "./tsconfig.json",
+  "compilerOptions": { "strict": false, "noUncheckedIndexedAccess": false },
   "include": ["test/**/*.ts"]
 }

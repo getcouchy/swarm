@@ -5,8 +5,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readVerified, readWaiting, trackVerified, verifiedLine, verifiedMarkers } from '../lib/verified.ts';
 import { deskBody } from '../sweep.ts';
-import { run } from '../lib/commands.ts';
-import type { Untyped } from '../lib/untyped.ts';
+import { run as runOf } from '../lib/commands.ts';
+import type { Untyped } from './untyped.ts';
+// The tests hand run() fakes and partial contexts, and read whatever it prints, so it is loose here.
+const run = runOf as (...args: Untyped[]) => Promise<Untyped>;
 
 const NOW = Date.parse('2026-11-30T12:00:00Z');
 const ago = (h) => new Date(NOW - h * 3_600_000).toISOString();
@@ -16,7 +18,7 @@ const url = (n) => `https://github.com/getcouchy/couchy/pull/${n}`;
 const merge = (key, pull, hoursAgo) => ({ key, pull, sha: `m${pull}`, at: ago(hoursAgo) });
 
 /** A repository with work items by key, the merged PRs linked to them, and a base branch 23 merges past any commit. */
-function repo({ items = {}, shipped = {}, broken = false }: Untyped = {}) {
+function repo({ items = {}, shipped = {}, broken = false }: Untyped = {}): Untyped {
   const pulls = Object.fromEntries(Object.values(shipped).flat().map(([n, key, h]) => [n, { number: n, body: `Closes ${key}`, merged_at: ago(h), merge_commit_sha: `m${n}`, html_url: url(n) }]));
   return {
     repo: 'getcouchy/couchy',
