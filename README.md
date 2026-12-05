@@ -195,7 +195,8 @@ do X?". It starts an ad-hoc tick pointed at the PR, with the request as the
 tick's operator message, as agent-runner's `ticks create <profile>` does
 (`ci/ticks.ts`): a new `adhoc-<n>` run of a tick's configuration, so it never
 waits for a scheduled tick to be idle. One start per request: a new `/swarm`
-starts another. Nothing holds the merge; the owner puts `swarm/hold` on the PR
+starts another. Once the tick is started, a 🚀 reaction goes on the owner's
+comment (a review can't take one). Nothing holds the merge; the owner puts `swarm/hold` on the PR
 for that. A comment without `/swarm`, a draft, and a PR with
 `swarm/review-only` or `swarm/hands-off` start nothing. A PR with
 `swarm/needs-human` does start one: the `/swarm` is the answer it waits for, and
@@ -218,7 +219,8 @@ and `owner-comment-start.yml` are the example):
   GitHub runs nothing on a review when the PR's test merge commit is older than
   the workflow, or when the PR conflicts.
 
-Both take `OWNER_LOGINS` (whose `/swarm` counts; none, nothing does),
+The start and scan jobs need `issues: write` and `pull-requests: write` for the
+reaction. Both take `OWNER_LOGINS` (whose `/swarm` counts; none, nothing does),
 `AGENT_LOGINS` (the accounts the agents post as besides their own apps, whose
 reply answers a request) and `TICK_PROFILES` (the general ticks whose
 configuration a run borrows, one picked at random, each in agent-runner's

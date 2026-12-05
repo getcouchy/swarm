@@ -155,8 +155,9 @@ test('an ad-hoc tick starts from a profile picked at random, with its control fi
   await assert.rejects(startOnce(k, [], o, { log: quiet }), /no tick profile/);
 });
 
-const fakeGitHub = (pulls: any[], facts: Record<string, any[]> = {}) => ({
+const fakeGitHub = (pulls: any[], facts: Record<string, any[]> = {}, posted: any[] = []) => ({
   get: async (path: string) => pulls.find((p) => path === `pulls/${p.number}`),
+  post: async (path: string, body: unknown) => { posted.push([path, body]); },
   all: async (path: string) => (path.startsWith('pulls?') ? pulls : facts[path.replace(/^(pulls|issues)\/\d+\//, '$1/')] ?? []),
 });
 const env = { OWNER_LOGINS: 'erstaples', AGENT_LOGINS: 'couchybot', TICK_PROFILES: 'claude-1,claude-3', GITHUB_REPOSITORY: 'acme/app' };
@@ -166,9 +167,11 @@ test('the scan starts a tick on a PR whose /swarm waits, and passes over a locke
   const k = fakeKube();
   const lines: string[] = [];
   const pulls = [pr(['swarm/pr', 'swarm/agent/codex'], { number: 58, updated_at: recent, created_at: at(1) }), pr(['swarm/pr'], { updated_at: recent, created_at: at(1) })];
-  const gh = fakeGitHub(pulls, { 'issues/comments': [by('erstaples', 4, { body: '/swarm get CI passing', html_url: 'u' })] });
+  const posted = [];
+  const gh = fakeGitHub(pulls, { 'issues/comments': [by('erstaples', 4, { id: 99, body: '/swarm get CI passing', html_url: 'u' })] }, posted);
   await scan({ env, gh, kube: k, log: (l) => lines.push(l) } as Deps);
   assert.equal(k.created.length, 1);
+  assert.deepEqual(posted, [['issues/comments/99/reactions', { content: 'rocket' }]], 'a rocket on the comment once the tick is started');
   assert.equal(k.created[0].metadata.annotations['agent-runner.getcouchy.ai/item'], '#57');
   assert.match(k.created[0].spec.template.spec.containers[1].env.find((e) => e.name === 'TICK_MESSAGE').value, /get CI passing/);
   assert.ok(lines.some((l) => /codex is on #58/.test(l)), lines.join('\n'));
@@ -194,4 +197,10 @@ test('a request a tick was started on already is not started again', async () =>
   const fresh = fakeKube([job(3)]);
   await scan({ env, gh, kube: fresh, log: quiet } as Deps);
   assert.equal(fresh.created.length, 1, 'a start before the request was for an older one');
+});
+
+test('a line comment gets its rocket where line comments take reactions, and a review gets none', () => {
+  const wait = (facts: any) => waitingSince({ created_at: at(1) } as any, facts, OWNER, AGENTS);
+  assert.equal(wait({ lines: [by('erstaples', 4, { id: 7, body: '/swarm rename this' })] }).reactions, 'pulls/comments/7/reactions');
+  assert.equal(wait({ reviews: [by('erstaples', 4, { id: 8, state: 'COMMENTED', body: '/swarm' })] }).reactions, undefined);
 });
