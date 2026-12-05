@@ -41,7 +41,8 @@ test("only an open agent's PR that nobody set aside is answered", () => {
   assert.match(pullWhyNot(pr([])), /not an agent's PR/);
   assert.match(pullWhyNot(pr(['swarm/pr'], { draft: true })), /draft/);
   assert.match(pullWhyNot(pr(['swarm/pr'], { state: 'closed' })), /closed/);
-  for (const l of ['swarm/review-only', 'swarm/hands-off', 'swarm/needs-human']) assert.match(pullWhyNot(pr(['swarm/pr', l])), new RegExp(l));
+  for (const l of ['swarm/review-only', 'swarm/hands-off']) assert.match(pullWhyNot(pr(['swarm/pr', l])), new RegExp(l));
+  assert.equal(pullWhyNot(pr(['swarm/pr', 'swarm/needs-human'])), null, "the owner's /swarm is the answer a needs-human PR waits for");
 });
 
 test('a lock names the agent on it', () => {
@@ -56,6 +57,8 @@ test("the message carries the owner's request", () => {
   assert.match(m, /Claim #57/);
   assert.doesNotMatch(m, /swarm\/asked|answered 57/);
   assert.ok(messageFor({ sender: 'e', number: 1, url: 'u', text: 'x'.repeat(5000) }).length < 2200, 'a long request is cut');
+  assert.doesNotMatch(m, /needs-human/);
+  assert.match(messageFor({ sender: 'e', number: 57, url: 'u', text: '/swarm go', needsHuman: true }), /#57 carries swarm\/needs-human: .*take the label off/);
 });
 
 const cronjob = () => ({

@@ -98,13 +98,16 @@ export function eventOf(name: string, payload: EventPayload, owners: Set<string>
   return { number: found.number, what: found.what, url: found.url ?? '', sender, text: found.text ?? '' };
 }
 
-/** Why this PR isn't the agents' to answer, or null. */
+/**
+ * Why this PR isn't the agents' to answer, or null. swarm/needs-human doesn't stop it: the
+ * PR waits on the owner, and their /swarm is the answer it waits for.
+ */
 export function pullWhyNot(pr: Pull): string | null {
   const labels = labelNames(pr);
   if (pr.state !== 'open') return `#${pr.number} is ${pr.state}`;
   if (pr.draft) return `#${pr.number} is a draft`;
   if (!labels.includes(SWARM_PR)) return `#${pr.number} is not an agent's PR (no ${SWARM_PR})`;
-  const left = [REVIEW_ONLY, HANDS_OFF, NEEDS_HUMAN].find((l) => labels.includes(l));
+  const left = [REVIEW_ONLY, HANDS_OFF].find((l) => labels.includes(l));
   return left ? `#${pr.number} carries ${left}` : null;
 }
 
@@ -114,13 +117,14 @@ export const lockOf = (pr: Pull) => providers(pr)[0] ?? null;
 const REQUEST_MAX = 1500;
 
 /** What the tick is told: the owner's request, word for word, and what to do about it. */
-export function messageFor({ sender, number, text, url }: Ask & { number: number }): string {
+export function messageFor({ sender, number, text, url, needsHuman = false }: Ask & { number: number; needsHuman?: boolean }): string {
   let ask = text.trim();
   if (ask.length > REQUEST_MAX) ask = `${ask.slice(0, REQUEST_MAX)}…`;
   return `${sender} asked with /swarm on #${number} (${url}):\n\n${ask}\n\n` +
     `Claim #${number} and do what they ask: fix merge conflicts and failed checks, answer a question in a reply on ` +
     'the PR, change the code. Answer, in its own thread, any other comment of theirs on the PR that no agent has ' +
-    'replied to yet.';
+    'replied to yet.' +
+    (needsHuman ? ` #${number} carries ${NEEDS_HUMAN}: this request is the answer it waits for, so take the label off.` : '');
 }
 
 /** Whether a login is an agent's: one of AGENT_LOGINS, or an agent's own app (`<bots.prefix><name>[bot]`). */
@@ -196,7 +200,8 @@ export interface Deps { env: NodeJS.ProcessEnv; gh: GitHub; kube: Kube | null; l
 const profilesOf = (env: NodeJS.ProcessEnv) => (env.TICK_PROFILES ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 
 /** Start an ad-hoc tick on the PR, unless one was started on this request already. */
-async function startOn({ env, kube: k, log }: Deps, number: number, ask: Ask): Promise<void> {
+async function startOn({ env, kube: k, log }: Deps, pr: Pull, ask: Ask): Promise<void> {
+  const number = pr.number;
   if (!k) return log(`::notice::Starting no tick: ${missingToken(env).join(', ')} not set.`);
   const by = `owner comment on ${env.GITHUB_REPOSITORY}#${number}`;
   try {
@@ -205,7 +210,7 @@ async function startOn({ env, kube: k, log }: Deps, number: number, ask: Ask): P
     if (startedSince(await k.onceJobs(), by, ask.at ?? '')) {
       return log(`#${number}: a tick was started on this request already; a new /swarm starts another.`);
     }
-    await startOnce(k, profilesOf(env), { item: `#${number}`, by, message: messageFor({ ...ask, number }) }, { log });
+    await startOnce(k, profilesOf(env), { item: `#${number}`, by, message: messageFor({ ...ask, number, needsHuman: labelNames(pr).includes(NEEDS_HUMAN) }) }, { log });
   } catch (e) {
     log(`::warning::Starting a tick on #${number}: ${(e as Error).message}. The next scan tries again.`);
   }
@@ -236,7 +241,7 @@ export async function start(deps: Deps, file: string): Promise<void> {
   if (agent) return log(`${agent} is on #${number}: the scan starts a tick if it leaves the request unanswered.`);
   const ask = waitingSince(pr, await factsOf(gh, number), owners, loginsOf(env.AGENT_LOGINS));
   if (!ask) return log(`#${number}: every /swarm of the owner's has an answer already.`);
-  await startOn(deps, number, ask);
+  await startOn(deps, pr, ask);
 }
 
 export async function scan(deps: Deps): Promise<void> {
@@ -253,7 +258,7 @@ export async function scan(deps: Deps): Promise<void> {
     log(`#${pr.number}: the owner's /swarm from ${ask.at} waits for an answer.`);
     const agent = lockOf(pr);
     if (agent) { log(`${agent} is on #${pr.number}: the next scan starts a tick if it leaves the request unanswered.`); continue; }
-    await startOn(deps, pr.number, ask);
+    await startOn(deps, pr, ask);
   }
 }
 

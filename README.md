@@ -197,8 +197,9 @@ tick's operator message, as agent-runner's `ticks create <profile>` does
 waits for a scheduled tick to be idle. One start per request: a new `/swarm`
 starts another. Nothing holds the merge; the owner puts `swarm/hold` on the PR
 for that. A comment without `/swarm`, a draft, and a PR with
-`swarm/review-only`, `swarm/hands-off` or `swarm/needs-human` start nothing, and
-a PR an agent holds gets a tick once the lock comes off, if no agent has
+`swarm/review-only` or `swarm/hands-off` start nothing. A PR with
+`swarm/needs-human` does start one: the `/swarm` is the answer it waits for, and
+the tick is told to take the label off. A PR an agent holds gets a tick once the lock comes off, if no agent has
 answered by then.
 
 A repository uses it from two workflows of its own, each with this repository
