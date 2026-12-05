@@ -186,12 +186,14 @@ dashboard and alerts in place of reading the Agent desk:
 
 ## Owner comments
 
-[`owner-comment.ts`](owner-comment.ts) lets the owner ask the agents for something
+The scripts under `ci/` are run by other repositories' CI workflows, never by a tick.
+
+[`ci/owner-comment.ts`](ci/owner-comment.ts) lets the owner ask the agents for something
 on one of their PRs by writing `/swarm` in a review, a comment or a comment on a
 line: "/swarm fix the merge conflicts and get CI passing", or "/swarm why did you
 do X?". It starts the first idle general tick pointed at the PR, with the
 request as the tick's operator message, as agent-runner's `ticks start` does
-(`lib/ticks.ts`). Nothing holds the merge; the owner puts `swarm/hold` on the PR
+(`ci/ticks.ts`). Nothing holds the merge; the owner puts `swarm/hold` on the PR
 for that. A comment without `/swarm`, a draft, and a PR with
 `swarm/review-only`, `swarm/hands-off` or `swarm/needs-human` start nothing, and
 a PR an agent holds gets a tick once the lock comes off, if no agent has
@@ -201,12 +203,12 @@ A repository uses it from two workflows of its own, each with this repository
 checked out at `swarm/` (getcouchy/couchy's `.github/workflows/owner-comment.yml`
 and `owner-comment-start.yml` are the example):
 
-- `node swarm/owner-comment.ts check <file>`, on `pull_request_review`,
+- `node swarm/ci/owner-comment.ts check <file>`, on `pull_request_review`,
   `issue_comment` and `pull_request_review_comment`, with no secrets: GitHub runs
   those from the PR's branch. It writes the PR's number to `<file>`, for an
   artifact.
-- `node swarm/owner-comment.ts start <file>`, on `workflow_run` after the first,
-  and `node swarm/owner-comment.ts scan`, every ten minutes. Both run from the
+- `node swarm/ci/owner-comment.ts start <file>`, on `workflow_run` after the first,
+  and `node swarm/ci/owner-comment.ts scan`, every ten minutes. Both run from the
   default branch and read agent-runner's tick-starter token
   (`TICKS_KUBE_SERVER`, `TICKS_KUBE_TOKEN`, `TICKS_KUBE_CA`) from an environment
   that deploys from that branch only. The scan catches what the events miss:

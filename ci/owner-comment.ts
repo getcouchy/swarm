@@ -5,9 +5,9 @@
 // the merge: these requests are usually there to speed one up, and the owner puts
 // swarm/hold on the PR when he wants it held. A comment without /swarm starts nothing.
 //
-//   node owner-comment.ts check <file>   if the event counts, write the PR's number to <file>
-//   node owner-comment.ts start <file>   start the first idle tick of TICKS on the PR in <file>
-//   node owner-comment.ts scan           start a tick on every agent's PR where the owner's
+//   node ci/owner-comment.ts check <file>   if the event counts, write the PR's number to <file>
+//   node ci/owner-comment.ts start <file>   start the first idle tick of TICKS on the PR in <file>
+//   node ci/owner-comment.ts scan           start a tick on every agent's PR where the owner's
 //                                        latest /swarm has no answer yet
 //
 // A repository runs these from three small workflows of its own, with this repository
@@ -27,15 +27,15 @@
 // /swarm counts; none set, nothing does); AGENT_LOGINS (comma-separated: the accounts the
 // agents post as, besides their own apps, whose reply answers a request). For check:
 // GITHUB_EVENT_NAME, GITHUB_EVENT_PATH. For start: ACTOR. For start and scan: TICKS
-// (comma-separated tick names) and the tick-starter token (lib/ticks.ts); without the
+// (comma-separated tick names) and the tick-starter token (ci/ticks.ts); without the
 // token they say so and exit 0.
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { isEntry } from './lib/entry.ts';
-import { HANDS_OFF, NEEDS_HUMAN, REVIEW_ONLY, SWARM_PR, agentFromLogin, labelNames, providers } from './lib/rules.ts';
-import { kube, missingToken, startFirstIdle, startedSince } from './lib/ticks.ts';
+import { isEntry } from '../lib/entry.ts';
+import { HANDS_OFF, NEEDS_HUMAN, REVIEW_ONLY, SWARM_PR, agentFromLogin, labelNames, providers } from '../lib/rules.ts';
+import { kube, missingToken, startFirstIdle, startedSince } from './ticks.ts';
 
-import type { Kube } from './lib/ticks.ts';
+import type { Kube } from './ticks.ts';
 
 /** The word that asks the agents: at the start of the text or after a space, anywhere in it. */
 export const COMMAND = /(^|\s)\/swarm\b/i;
@@ -266,7 +266,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env)
   if (mode === 'check' && file) return check(deps, file);
   if (mode === 'start' && file) return start(deps, file);
   if (mode === 'scan') return scan(deps);
-  console.error('usage: node owner-comment.ts check|start <file> | scan');
+  console.error('usage: node ci/owner-comment.ts check|start <file> | scan');
   process.exit(2);
 }
 

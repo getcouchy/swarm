@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { asks, eventOf, isAgent, lockOf, loginsOf, messageFor, prFrom, pullWhyNot, scan, start, waitingSince } from '../owner-comment.ts';
-import { busy, jobFrom, startFirstIdle } from '../lib/ticks.ts';
-import type { Deps } from '../owner-comment.ts';
+import { asks, eventOf, isAgent, lockOf, loginsOf, messageFor, prFrom, pullWhyNot, scan, start, waitingSince } from '../ci/owner-comment.ts';
+import { busy, jobFrom, startFirstIdle } from '../ci/ticks.ts';
+import type { Deps } from '../ci/owner-comment.ts';
 
 // The tests read either answer of eventOf without narrowing it.
 const ev = (...a: Parameters<typeof eventOf>): any => eventOf(...a);
