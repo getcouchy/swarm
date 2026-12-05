@@ -251,8 +251,10 @@ under "Decisions" and carries the design on.
    tick, "Task breakdown: <slug>", labelled `swarm/task-breakdown`, and a pm tick
    files the proposed issue sequence from it (`PROTOCOL.md`, "PM ticks").
 
-**When the work item comes back.** It is in Todo again: the owner moved it,
-or the design merged and couldn't be filed as written. What to change is in
+**When the work item comes back.** It is in Todo again: the owner reviewed
+or commented on the design's pull request ("When the owner reviews the pull
+request", below), the owner moved it, or the design merged and couldn't be
+filed as written. What to change is in
 the comments on the design's pull request since your last push, in the answer
 on the work item when you asked a question, or in a comment on the work item
 itself: couchy-design's hand-off leaves one with `design.mjs`'s problems
@@ -262,6 +264,43 @@ request and update its plan card; if that pull request has merged, open a new
 one that edits the design, and keep the work item's key in its title. Then
 finish as above. Its merge hands the design on again: the "Task breakdown:
 <slug>" work item goes back to Todo for a pm tick.
+
+### When the owner reviews the pull request
+
+The owner reviews a design on its pull request: a question on a line, a
+comment in the conversation, a review that requests changes. Each one sends
+the work item back to Todo with a link to the review in a comment, and starts
+your tick pointed at it, with a message naming the pull request
+(couchy-design's `.github/workflows/tech-design-review.yml`). Only the
+owner's comments do this, so yours start nothing.
+
+1. **Find what is waiting for you.** Read every review, every comment on a
+   line and every comment in the conversation of the pull request
+   (`gh api repos/getcouchy/couchy-design/pulls/<n>/reviews`, `…/pulls/<n>/comments`,
+   `…/issues/<n>/comments`). A comment of the owner's is waiting when no reply
+   of yours comes after it in its thread. Answered ones are done; leave them.
+2. **Answer each one where it was asked.** Reply to a comment on a line in its
+   own thread (`gh api repos/getcouchy/couchy-design/pulls/<n>/comments/<id>/replies -f body=…`),
+   and to a review or a conversation comment with one comment in the
+   conversation that quotes the line you answer. Write as couchy-design's
+   `AGENTS.md`, "Writing", says.
+   - **A question** gets its answer, from the spec, the code or the design,
+     with the count or the file that shows it. If the answer changes the
+     design, change it, and say so in the reply.
+   - **A change the owner asks for** is made in the design, pushed to the same
+     pull request, and the reply says what changed and names the commit. If
+     the change moves the plan card, update the card in the pull request's
+     body too. A change you think is wrong is still the owner's call when it
+     is about what the person sees, priority or focus ("What you may not
+     decide"); otherwise say why in the reply, and make it if the owner says
+     so again.
+   - **A choice the owner leaves to you** is decided, recorded under
+     "Decisions" with the date, and the reply says what you chose.
+   Don't resolve the owner's threads: resolving is theirs.
+3. **Check again before you finish.** The owner may have commented while you
+   worked. Read the pull request once more, answer what came in, and only
+   then `submit` as above, which moves the work item back to Review.
+   Nothing new to push still ends with `submit`: the answers are the work.
 
 ## Not yet
 
