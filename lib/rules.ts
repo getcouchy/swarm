@@ -68,6 +68,10 @@ export const READY_STAGES = ['unstarted', 'started'] as const;
 export const NS = config.labels.namespace;
 export const NEEDS_HUMAN = label.needsHuman;
 export const HOLD = label.hold;
+// The owner commented on a PR (CI puts it on: a deployment's workflow on the owner's
+// review or comment). It holds the merge until an agent has answered each comment and
+// takes it off with `agent.mjs answered`.
+export const ASKED = label.asked;
 export const REVIEWED = config.review.status;
 export const FOCUS = label.focus;
 export const QA = label.qa;
@@ -547,6 +551,7 @@ export function reviewedStatus(pr: Pull, reviews: ReviewLike[] = [], gates: read
   if (!isReviewable(pr)) return { state: 'success', description: 'Not an agent\'s pull request' };
   if (names.includes(NEEDS_HUMAN)) return { state: 'pending', description: `Held: ${NEEDS_HUMAN}` };
   if (names.includes(HOLD)) return { state: 'pending', description: `Held: ${HOLD}` };
+  if (names.includes(ASKED)) return { state: 'pending', description: `Held: ${ASKED}, the owner's comments wait for an answer` };
   const parts = gates.map((gate) => gate(pr, reviews)).filter((p): p is Gate => Boolean(p));
   if (!parts.length) return { state: 'pending', description: 'No role runs a function that reviews it' };
   return parts.find((p) => p.state === 'failure') ?? parts.find((p) => p.state === 'pending')
@@ -593,6 +598,7 @@ export function whyNotMerge(pr: Pull, { reviews = [], checks = [], gated = false
   if (gated && intoMain(pr)) return null;
   if (names.includes(NEEDS_HUMAN)) return { why: `\`${NEEDS_HUMAN}\`: waits on a person`, held: true };
   if (names.includes(HOLD)) return { why: `\`${HOLD}\`: its author is holding it`, held: true };
+  if (names.includes(ASKED)) return { why: `\`${ASKED}\`: the owner's comments wait for an answer`, held: true };
   const asks = verdictFunctions(pr, reviews).find((fn) => lastVerdict(pr, reviews, fn)?.verdict === 'changes');
   if (asks) return { why: asks === REVIEW ? 'its latest review asks for changes' : `its latest ${asks} verdict asks for changes`, held: true };
   if (!lastVerdict(pr, reviews)) return { why: 'not reviewed yet', held: false };
@@ -653,6 +659,7 @@ export function fixReasons(pr: Pull, { checks = [], reviews = [], pushedAt = nul
   const names = labelNames(pr);
   if (names.includes(NEEDS_HUMAN)) return [];
   const reasons: string[] = [];
+  if (names.includes(ASKED)) reasons.push("the owner's comments wait for an answer");
   if (!names.includes(HOLD)) {
     if (names.includes(CONFLICT)) reasons.push(`conflicts with ${BASE_BRANCH}`);
     const failed = checks.filter((c) => FAILED.has(c.conclusion ?? '')).map((c) => c.name);

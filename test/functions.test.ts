@@ -307,7 +307,7 @@ test("a function's own commands: #58's file-design and return-design are breakdo
     'return-design': ['breakdown', 'tech-design'],
   });
   for (const c of Object.values(own)) if (c.handsTo) assert.ok(FUNCTIONS[c.handsTo], `${c.function} hands on to ${c.handsTo}, which is a function`);
-  const core = ['next', 'more', 'finish', 'claim', 'release', 'needs-human', 'hold', 'roles', ...ITEM_COMMANDS];
+  const core = ['next', 'more', 'finish', 'claim', 'release', 'needs-human', 'hold', 'answered', 'roles', ...ITEM_COMMANDS];
   assert.deepEqual(Object.keys(own).filter((name) => core.includes(name)), [], 'no function shadows a command every tick has');
   assert.match(USAGE, /\| file-design <key> --design=<tech-design\.md> \| return-design <key> "<the entries, and what each lacks>" \[--design-item=<key>\]$/);
 });

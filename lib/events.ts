@@ -39,7 +39,7 @@ export interface TimingLine extends LineBase {
   seconds?: number;      // end only
 }
 
-export type Command = 'next' | 'more' | 'finish' | 'claim' | 'release' | 'needs-human' | 'hold' | 'done' | (string & {});
+export type Command = 'next' | 'more' | 'finish' | 'claim' | 'release' | 'needs-human' | 'hold' | 'answered' | 'done' | (string & {});
 
 /** What one command did (commands.ts, done()). */
 export interface CommandLine extends LineBase, Partial<EventItem> {

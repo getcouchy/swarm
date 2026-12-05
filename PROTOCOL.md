@@ -172,6 +172,7 @@ Every label this protocol owns starts with `swarm/` on GitHub, and is in the
 | `swarm/blocked` | the work item waits on other work: an open blocker, for views to filter on; ask for the blockers yourself before taking work. Not the Needs Human state, which waits on a person | the sweep only; it takes off any it finds without an open blocker |
 | `swarm/needs-human` | on a PR: a real fork or a step only a person can take; pages the owner and holds the merge. A work item goes to the Needs Human state instead | an agent, after its comment |
 | `swarm/hold` | holds a PR's merge for a wait an agent can end; pages nobody | an agent, with a comment |
+| `swarm/asked` | the owner commented on this PR: it holds the merge, and the PR is fix work until an agent has answered each comment (step 1 of "Your tick") | CI, on the owner's review or comment; `agent.mjs answered <PR>` takes it off |
 | `swarm/hands-off` | the owner is handling this work item or PR: no agent starts, fixes, continues, reviews or merges it | the owner only |
 | `swarm/needs-<thing>` | (any but `needs-human`) the work can't be checked without `<thing>` (see "What you may take"); the tools call it `swarm/needs/<thing>` | whoever writes the work item |
 | `swarm/desk` | marks the Agent desk work item | the sweep |
@@ -264,11 +265,25 @@ the top and do the next, until the tick ends (see "When a tick ends"):
 
 1. **Fix a pull request that needs it.** An open, non-draft `swarm/pr` PR
    that no other agent is on, with a failed check, the `conflicts-with-main`
-   label, or a review whose verdict is `changes` since its last push. It
+   label, `swarm/asked`, or a review whose verdict is `changes` since its last push. It
    doesn't matter who opened it. Lock it, check out its branch, fix it, push.
    A held PR doesn't count: with `swarm/needs-human` leave it until the person
    answers, and with `swarm/hold` a failed check or a conflict waits for what
    the PR is held for. Only a `changes` verdict on a `swarm/hold` PR is work.
+
+   **When the owner commented** (`swarm/asked`; the job's reasons say "the
+   owner's comments wait for an answer"), answer before anything else. Read
+   the PR's reviews, comments on lines and comments in the conversation, and
+   take each comment of the owner's that no agent has replied to after it.
+   Reply to a comment on a line in its own thread, and to a review or a
+   conversation comment with one comment that quotes what you answer. A
+   question gets its answer, with the file or the count that shows it. A
+   change the owner asks for is pushed to the PR, and the reply names the
+   commit. Don't resolve the owner's threads. Read the PR once more for
+   comments that came in while you worked, then run
+   `agent.mjs answered <PR>`, which takes `swarm/asked` off and lets the
+   merge go on once the rest of the PR is ready. A push means the PR needs
+   reviewing again, as any push does.
 2. **Review a pull request.** An open, non-draft `swarm/pr` or
    `swarm/review-only` PR that nobody is working on right now and that nobody has reviewed, or that has been pushed
    to since a `changes` verdict. Review it against its work item's acceptance
@@ -397,7 +412,8 @@ outside your home repository. Hand a work item or PR off with
 `needs-human <work item or PR> "<question>"`, or a PR with
 `hold <PR> "<what it waits for>"`: each posts the comment, then adds the
 label (or moves a work item to Needs Human), and records the handoff as it
-happens. A label put on by hand still
+happens. `answered <PR>` takes `swarm/asked` off once each of the owner's
+comments has its answer. A label put on by hand still
 works, and the sweep still sees it.
 
 ### By hand
@@ -611,7 +627,7 @@ every `swarm/pr` PR. What they couldn't change is listed on the Agent desk.
 - **Where `reviewed` is a required check, auto-merge goes on when the PR opens** (when it leaves draft, if it started as one). The `reviewed` status on
   the PR's head is GitHub's own record of the review: green once the latest
   verdict of every function that gates a merge is `ok` (today the review's alone),
-  waiting until then and while `swarm/needs-human` or `swarm/hold`
+  waiting until then and while `swarm/needs-human`, `swarm/hold` or `swarm/asked`
   is on the PR, red on a `changes`. Another function's verdict ends with its own
   name in the marker, `<!-- agent: <your name> <function>: ok -->`, and its
   `changes` is a PR's fix job like a review's. It also waits while the newest run of a required
@@ -640,6 +656,7 @@ PR alone instead of turning auto-merge back on:
 | It loosens what guards a merge (a required check, the review rules in getcouchy/swarm, this section) and the owner didn't ask for that change | `swarm/needs-human` | the person |
 | It must land after something else: another PR, a release, a change in another repository | `swarm/hold`, and a comment naming what it waits for | any agent, once that has happened |
 | You reviewed it `ok` but one fresh read isn't enough for what it touches (sign-in, permissions, a migration that changes existing rows) | `swarm/hold`, and a comment asking for a second review | the second reviewer, with their `ok` |
+| The owner commented on it, and the comments wait for an answer | `swarm/asked`, put on by CI | the agent that answers them, with `agent.mjs answered` |
 | It isn't finished | keep it a draft | its author |
 
 `swarm/needs-human` pages the owner; `swarm/hold` pages nobody, so use it for a wait

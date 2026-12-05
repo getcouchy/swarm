@@ -262,6 +262,26 @@ test('a held PR is not fix work, except for a changes verdict on one held with s
   assert.deepEqual(fixReasons(held('swarm/hold'), { checks, reviews, pushedAt: ago(2) }), ['changes requested']);
 });
 
+test('swarm/asked: the owner commented, so the PR is fix work and its merge waits for the answer', () => {
+  const asked = pull(9, ['swarm/pr', 'swarm/asked']);
+  assert.deepEqual(fixReasons(asked), ["the owner's comments wait for an answer"]);
+  assert.deepEqual(fixReasons(pull(9, ['swarm/pr', 'swarm/asked', 'swarm/hold'])), ["the owner's comments wait for an answer"], 'a hold waits on something else; the answer does not');
+  assert.deepEqual(fixReasons(pull(9, ['swarm/pr', 'swarm/asked', 'swarm/needs-human'])), [], 'a person has it');
+  assert.equal(reviewedStatus(asked, []).state, 'pending');
+  assert.match(reviewedStatus(asked, []).description, /swarm\/asked/);
+  assert.deepEqual(whyNotMerge(asked), { why: "`swarm/asked`: the owner's comments wait for an answer", held: true });
+  assert.equal(pullState(asked, {}), 'needs_work');
+});
+
+test('answered takes swarm/asked off a PR, and refuses a work item', async () => {
+  const removed = [];
+  const gh = { repo: 'getcouchy/couchy', removeLabel: async (n, name) => removed.push([n, name]) };
+  const { out } = await run('answered', ['57'], { clients: [gh], me: 'claude-2' });
+  assert.deepEqual(removed, [[57, 'swarm/asked']]);
+  assert.deepEqual(out, { repo: 'getcouchy/couchy', issue: 57, label: 'swarm/asked', removed: true });
+  await assert.rejects(run('answered', ['COU-12'], { clients: [gh], me: 'claude-2' }), UsageError);
+});
+
 test('claim: taken, won, and lost to a simultaneous claim', async () => {
   let gh = fake({ issues: [issue(1, ['couchy-ux/approved', 'swarm/agent/codex'])] });
   assert.equal(await claim(gh, 1, 'grok'), false);

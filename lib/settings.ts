@@ -13,6 +13,7 @@ import type { RepoName } from './refs.ts';
 export const LABEL_NAMES = {
   needsHuman: 'needs-human',
   hold: 'hold',
+  asked: 'asked',
   focus: 'focus',
   qa: 'qa',
   blocked: 'blocked',

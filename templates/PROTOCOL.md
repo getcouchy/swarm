@@ -166,6 +166,7 @@ Every label this protocol owns starts with `{{ns}}` on GitHub, and is in the
 | `{{l.blocked}}` | the work item waits on other work: an open blocker, for views to filter on; ask for the blockers yourself before taking work. Not the {{state.needsHuman}} state, which waits on a person | the sweep only; it takes off any it finds without an open blocker |
 | `{{l.needsHuman}}` | on a PR: a real fork or a step only a person can take; pages the owner and holds the merge. A work item goes to the {{state.needsHuman}} state instead | an agent, after its comment |
 | `{{l.hold}}` | holds a PR's merge for a wait an agent can end; pages nobody | an agent, with a comment |
+| `{{l.asked}}` | the owner commented on this PR: it holds the merge, and the PR is fix work until an agent has answered each comment (step {{step:fix}} of "Your tick") | CI, on the owner's review or comment; `agent.mjs answered <PR>` takes it off |
 | `{{l.handsOff}}` | the owner is handling this work item or PR: no agent starts, fixes, continues, reviews or merges it | the owner only |
 | `{{g.protocol}}/needs-<thing>` | (any but `{{c.needsHuman}}`) the work can't be checked without `<thing>` (see "What you may take"); the tools call it `{{l.needs}}<thing>` | whoever writes the work item |
 | `{{l.desk}}` | marks the Agent desk work item | the sweep |
@@ -338,7 +339,8 @@ outside your home repository. Hand a work item or PR off with
 `needs-human <work item or PR> "<question>"`, or a PR with
 `hold <PR> "<what it waits for>"`: each posts the comment, then adds the
 label (or moves a work item to {{state.needsHuman}}), and records the handoff as it
-happens. A label put on by hand still
+happens. `answered <PR>` takes `{{l.asked}}` off once each of the owner's
+comments has its answer. A label put on by hand still
 works, and the sweep still sees it.
 
 ### By hand
@@ -543,7 +545,7 @@ every `{{l.pr}}` PR. What they couldn't change is listed on the Agent desk.
   PR**{{/if}}{{#unless merge.byTicks}}auto-merge goes on when the PR opens**{{/unless}} (when it leaves draft, if it started as one). The `{{status}}` status on
   the PR's head is GitHub's own record of the review: green once the latest
   verdict of every function that gates a merge is `ok` (today the review's alone),
-  waiting until then and while `{{l.needsHuman}}` or `{{l.hold}}`
+  waiting until then and while `{{l.needsHuman}}`, `{{l.hold}}` or `{{l.asked}}`
   is on the PR, red on a `changes`. Another function's verdict ends with its own
   name in the marker, `<!-- agent: <your name> <function>: ok -->`, and its
   `changes` is a PR's fix job like a review's. It also waits while the newest run of a required
@@ -575,6 +577,7 @@ PR alone instead of turning auto-merge back on:
 | It loosens what guards a merge (a required check, the review rules in {{tools}}, this section) and the owner didn't ask for that change | `{{l.needsHuman}}` | the person |
 | It must land after something else: another PR, a release, a change in another repository | `{{l.hold}}`, and a comment naming what it waits for | any agent, once that has happened |
 | You reviewed it `ok` but one fresh read isn't enough for what it touches (sign-in, permissions, a migration that changes existing rows) | `{{l.hold}}`, and a comment asking for a second review | the second reviewer, with their `ok` |
+| The owner commented on it, and the comments wait for an answer | `{{l.asked}}`, put on by CI | the agent that answers them, with `agent.mjs answered` |
 | It isn't finished | keep it a draft | its author |
 
 `{{l.needsHuman}}` pages the owner; `{{l.hold}}` pages nobody, so use it for a wait

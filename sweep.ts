@@ -32,7 +32,7 @@ import { keepAutoMerge, toolsKeepAutoMerge } from './lib/automerge.ts';
 import { trackVerified, verifiedLine, verifiedMarkers } from './lib/verified.ts';
 import { stallSection, suppressionsMarkers, trackSuppressions } from './lib/suppressions.ts';
 import {
-  AGENT_PREFIX, BLOCKED, DESK, HANDS_OFF, HOLD, REVIEW_ONLY, SWARM_PR, NEEDS_HUMAN, agentOf, canonical, claimWinner, closingIssues, handsOff,
+  AGENT_PREFIX, ASKED, BLOCKED, DESK, HANDS_OFF, HOLD, REVIEW_ONLY, SWARM_PR, NEEDS_HUMAN, agentOf, canonical, claimWinner, closingIssues, handsOff,
   heartbeatId, isReady, isReviewOnly, isReviewable, isSwarmPull, pullState, lockLapsed, hoursSince, labelNames, linkedPulls, blockGraph, downstream,
   linkedTo, needsQA, openParents, partOfIssues, providers, refText, uiVerdict, uiVerdictLabels, whyNotClaimable, lastVerdict,
 } from './lib/rules.ts';
@@ -79,6 +79,7 @@ export const LABELS: [string, string, string][] = [
   [`${AGENT_PREFIX}grok`, '5319e7', 'A Grok agent is working on this right now. A lock, not ownership; see PROTOCOL.md.'],
   [NEEDS_HUMAN, 'd93f0b', 'An agent is stuck here and needs a person. Agents skip it until the label comes off.'],
   [HOLD, 'fbca04', 'An agent is holding this PR from auto-merge; its comment says why and what lifts it.'],
+  [ASKED, 'fbca04', 'The owner commented here. It holds the merge until an agent answers and takes it off.'],
   [HANDS_OFF, '000000', 'The owner is handling this. No agent starts, fixes, continues, reviews or merges it.'],
   [SWARM_PR, 'c5def5', 'A pull request the agents opened. It is theirs to review, fix, continue and merge.'],
   [REVIEW_ONLY, 'bfdadc', 'A person\'s pull request the agents review but never fix, continue or merge. See PROTOCOL.md.'],

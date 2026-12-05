@@ -7,7 +7,7 @@
 
 import { appendFileSync } from 'node:fs';
 import { isKey } from './trackers/index.ts';
-import { DESK, HOLD, NEEDS_HUMAN } from './rules.ts';
+import { ASKED, DESK, HOLD, NEEDS_HUMAN } from './rules.ts';
 import { readVerified } from './verified.ts';
 import { ITEM_COMMANDS, USAGES, BreakdownUsage, breakdownCommand } from './breakdown.ts';
 import { release } from './locks.ts';
@@ -36,7 +36,7 @@ export interface RunResult { out: Out; event: (() => Promise<CommandLine>) | nul
 // The functions' own commands (file-design, return-design: breakdown's), which any tick may run.
 const OWN = functionCommands();
 
-export const USAGE: string = `Usage: agent.mjs next [--look] | more --started=<ISO time> [--wrote=<PR numbers>] [--skip=<work items and PRs>] | finish | claim <work item or PR> | release <work item or PR> [reason] | needs-human <work item or PR> "<question>" | hold <PR> "<what it waits for>" | done <work item or PR> [--as=<function>] [what it takes] | verified [--repo=<owner/name>] | ${[...ITEM_COMMANDS.map((c) => USAGES[c]), ...Object.values(OWN).map((c) => c.usage)].join(' | ')}`;
+export const USAGE: string = `Usage: agent.mjs next [--look] | more --started=<ISO time> [--wrote=<PR numbers>] [--skip=<work items and PRs>] | finish | claim <work item or PR> | release <work item or PR> [reason] | needs-human <work item or PR> "<question>" | hold <PR> "<what it waits for>" | answered <PR> | done <work item or PR> [--as=<function>] [what it takes] | verified [--repo=<owner/name>] | ${[...ITEM_COMMANDS.map((c) => USAGES[c]), ...Object.values(OWN).map((c) => c.usage)].join(' | ')}`;
 
 /** A command line agent.mjs can't run: it prints the message and exits 2. */
 export class UsageError extends Error {}
@@ -144,6 +144,13 @@ export async function run(given: string, args: string[], { checkout = null, ...r
     // Not handed off until the label is on or the item in Needs Human: no line for the runner to count.
     if (!out.labelled && out.stage !== 'needs-human') return { out, event: null };
     return done(out, () => read(client, number));
+  }
+  if (cmd === 'answered') {
+    // Every comment of the owner's on the PR has its answer: the hold CI put on it comes off.
+    const { client, number } = ref(args[0]);
+    if (isKey(number)) throw new UsageError(`answered is for a PR: it takes ${ASKED} off once each of the owner's comments has its answer.`);
+    await client.removeLabel(number, ASKED);
+    return done({ repo: client.repo, issue: number, label: ASKED, removed: true }, () => read(client, number));
   }
   if (cmd === 'verified') {
     // The newest commit with no unwalked or failed work in it, as the sweep last recorded it on that
