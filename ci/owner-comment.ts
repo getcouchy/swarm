@@ -49,14 +49,18 @@ export const loginsOf = (value: string | null | undefined) => new Set((value ?? 
 interface User { login: string; type?: string }
 interface Labelled { labels?: { name: string }[] }
 export interface Pull extends Labelled { number: number; state: string; draft?: boolean; created_at?: string; updated_at?: string }
-interface Said { user?: User | null; body?: string | null; html_url?: string }
+interface Said { id?: number; user?: User | null; body?: string | null; html_url?: string }
 export interface Review extends Said { state?: string; submitted_at?: string }
 export interface Comment extends Said { created_at?: string }
 export interface Commit { author?: User | null; commit?: { committer?: { date?: string } } }
 export interface Facts { reviews?: Review[]; lines?: Comment[]; comments?: Comment[]; commits?: Commit[] }
 
 /** What the owner asked: the request and where it is. */
-export interface Ask { sender: string; text: string; url: string; at?: string }
+export interface Ask {
+  sender: string; text: string; url: string; at?: string;
+  /** Where to react to the request, for a comment; GitHub has no reactions on a review. */
+  reactions?: string;
+}
 /** The owner's request from one event, and what they did. */
 export interface Event extends Ask { number: number; what: string }
 
@@ -137,15 +141,17 @@ export const isAgent = (login: string, agents: Set<string>) => agents.has(login.
  * bots (CI, review bots, the tracker).
  */
 export function waitingSince(pr: Pull, { reviews = [], lines = [], comments = [], commits = [] }: Facts, owners: Set<string>, agents: Set<string>): Ask | null {
-  const asked: Required<Ask>[] = [];
+  const asked: (Ask & { at: string })[] = [];
   const theirs = [pr.created_at ?? ''];
-  const sort = (who: User | null | undefined, at: string | undefined, text: string | null | undefined, url: string | undefined) => {
+  const sort = (who: User | null | undefined, at: string | undefined, text: string | null | undefined, url: string | undefined, reactions?: string) => {
     const login = who?.login ?? '';
-    if (owners.has(login.toLowerCase())) { if (asks(text)) asked.push({ at: at ?? '', text: text ?? '', url: url ?? '', sender: login }); }
-    else if (isAgent(login, agents)) theirs.push(at ?? '');
+    if (owners.has(login.toLowerCase())) {
+      if (asks(text)) asked.push({ at: at ?? '', text: text ?? '', url: url ?? '', sender: login, ...(reactions ? { reactions } : {}) });
+    } else if (isAgent(login, agents)) theirs.push(at ?? '');
   };
   for (const r of reviews) if (r.state !== 'PENDING') sort(r.user, r.submitted_at, r.body, r.html_url);
-  for (const c of [...lines, ...comments]) sort(c.user, c.created_at, c.body, c.html_url);
+  for (const c of lines) sort(c.user, c.created_at, c.body, c.html_url, c.id ? `pulls/comments/${c.id}/reactions` : undefined);
+  for (const c of comments) sort(c.user, c.created_at, c.body, c.html_url, c.id ? `issues/comments/${c.id}/reactions` : undefined);
   for (const c of commits) if (isAgent(c.author?.login ?? '', agents)) theirs.push(c.commit?.committer?.date ?? '');
   const last = asked.sort((a, b) => a.at.localeCompare(b.at)).at(-1);
   return last && last.at > (theirs.sort().at(-1) ?? '') ? last : null;
@@ -157,22 +163,26 @@ export function prFrom(text: string | null | undefined): number | null {
   return /^[1-9]\d{0,6}$/.test(t) ? Number(t) : null;
 }
 
-/** What the job reads of GitHub. */
+/** What the job reads of GitHub, and the one thing it writes: a reaction. */
 export interface GitHub {
   get<T>(path: string): Promise<T>;
   all<T>(path: string): Promise<T[]>;
+  post(path: string, body: unknown): Promise<void>;
 }
 
 export function github(env: NodeJS.ProcessEnv, fetchImpl: typeof fetch = fetch): GitHub {
-  const get = async <T>(path: string): Promise<T> => {
+  const call = async (method: string, path: string, body?: unknown): Promise<Response> => {
     const r = await fetchImpl(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/${path}`, {
+      method, body: body === undefined ? undefined : JSON.stringify(body),
       headers: { authorization: `Bearer ${env.GITHUB_TOKEN}`, accept: 'application/vnd.github+json' },
     });
-    if (!r.ok) throw new Error(`GET ${path}: ${r.status} ${await r.text()}`);
-    return (await r.json()) as T;
+    if (!r.ok) throw new Error(`${method} ${path}: ${r.status} ${await r.text()}`);
+    return r;
   };
+  const get = async <T>(path: string): Promise<T> => (await (await call('GET', path)).json()) as T;
   return {
     get,
+    post: async (path, body) => { await call('POST', path, body); },
     all: async <T>(path: string): Promise<T[]> => {
       const out: T[] = [];
       for (let page = 1; ; page++) {
@@ -200,7 +210,7 @@ export interface Deps { env: NodeJS.ProcessEnv; gh: GitHub; kube: Kube | null; l
 const profilesOf = (env: NodeJS.ProcessEnv) => (env.TICK_PROFILES ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 
 /** Start an ad-hoc tick on the PR, unless one was started on this request already. */
-async function startOn({ env, kube: k, log }: Deps, pr: Pull, ask: Ask): Promise<void> {
+async function startOn({ env, gh, kube: k, log }: Deps, pr: Pull, ask: Ask): Promise<void> {
   const number = pr.number;
   if (!k) return log(`::notice::Starting no tick: ${missingToken(env).join(', ')} not set.`);
   const by = `owner comment on ${env.GITHUB_REPOSITORY}#${number}`;
@@ -212,7 +222,14 @@ async function startOn({ env, kube: k, log }: Deps, pr: Pull, ask: Ask): Promise
     }
     await startOnce(k, profilesOf(env), { item: `#${number}`, by, message: messageFor({ ...ask, number, needsHuman: labelNames(pr).includes(NEEDS_HUMAN) }) }, { log });
   } catch (e) {
-    log(`::warning::Starting a tick on #${number}: ${(e as Error).message}. The next scan tries again.`);
+    return log(`::warning::Starting a tick on #${number}: ${(e as Error).message}. The next scan tries again.`);
+  }
+  // A rocket on the owner's comment says a tick is on its way.
+  if (!ask.reactions) return;
+  try {
+    await gh.post(ask.reactions, { content: 'rocket' });
+  } catch (e) {
+    log(`::warning::Reacting to the request on #${number}: ${(e as Error).message}.`);
   }
 }
 
