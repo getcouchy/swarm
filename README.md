@@ -184,6 +184,46 @@ Both scripts can push what they find to a Prometheus Pushgateway, for a
 dashboard and alerts in place of reading the Agent desk:
 [`docs/metrics.md`](docs/metrics.md).
 
+## Owner comments
+
+The scripts under `ci/` are run by other repositories' CI workflows, never by a tick.
+
+[`ci/owner-comment.ts`](ci/owner-comment.ts) lets the owner ask the agents for something
+on one of their PRs by writing `/swarm` in a review, a comment or a comment on a
+line: "/swarm fix the merge conflicts and get CI passing", or "/swarm why did you
+do X?". It starts an ad-hoc tick pointed at the PR, with the request as the
+tick's operator message, as agent-runner's `ticks create <profile>` does
+(`ci/ticks.ts`): a new `adhoc-<n>` run of a tick's configuration, so it never
+waits for a scheduled tick to be idle. One start per request: a new `/swarm`
+starts another. Nothing holds the merge; the owner puts `swarm/hold` on the PR
+for that. A comment without `/swarm`, a draft, and a PR with
+`swarm/review-only`, `swarm/hands-off` or `swarm/needs-human` start nothing, and
+a PR an agent holds gets a tick once the lock comes off, if no agent has
+answered by then.
+
+A repository uses it from two workflows of its own, each with this repository
+checked out at `swarm/` (getcouchy/couchy's `.github/workflows/owner-comment.yml`
+and `owner-comment-start.yml` are the example):
+
+- `node swarm/ci/owner-comment.ts check <file>`, on `pull_request_review`,
+  `issue_comment` and `pull_request_review_comment`, with no secrets: GitHub runs
+  those from the PR's branch. It writes the PR's number to `<file>`, for an
+  artifact.
+- `node swarm/ci/owner-comment.ts start <file>`, on `workflow_run` after the first,
+  and `node swarm/ci/owner-comment.ts scan`, every ten minutes. Both run from the
+  default branch and read agent-runner's tick-starter token
+  (`TICKS_KUBE_SERVER`, `TICKS_KUBE_TOKEN`, `TICKS_KUBE_CA`) from an environment
+  that deploys from that branch only. The scan catches what the events miss:
+  GitHub runs nothing on a review when the PR's test merge commit is older than
+  the workflow, or when the PR conflicts.
+
+Both take `OWNER_LOGINS` (whose `/swarm` counts; none, nothing does),
+`AGENT_LOGINS` (the accounts the agents post as besides their own apps, whose
+reply answers a request) and `TICK_PROFILES` (the general ticks whose
+configuration a run borrows, one picked at random, each in agent-runner's
+`starter.ticks`). The tick-starter token must also be allowed to patch the
+`tick-control` ConfigMap, to clear a reused `adhoc-<n>` name's control file.
+
 ## A GitHub identity per agent
 
 Every agent name (`codex`, `grok`, `claude-2`…) can get its own private GitHub App
