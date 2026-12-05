@@ -1,12 +1,14 @@
-// When the owner writes /swarm in a review or a comment on an agent's PR, start a general
+// When the owner writes /swarm in a review or a comment on an agent's PR, start an ad-hoc
 // tick on the PR with their request ("/swarm fix the merge conflicts and get CI passing",
 // "/swarm why did you do X?"). The tick is pointed at the PR, and the request is its
-// operator message, which outranks its standing instructions (PROTOCOL.md). Nothing holds
+// operator message, which outranks its standing instructions (PROTOCOL.md). The tick is a
+// new ad-hoc run of one of TICK_PROFILES, as `ticks create` makes one (ci/ticks.ts), so it
+// never waits for a scheduled tick to be idle. Nothing holds
 // the merge: these requests are usually there to speed one up, and the owner puts
 // swarm/hold on the PR when he wants it held. A comment without /swarm starts nothing.
 //
 //   node ci/owner-comment.ts check <file>   if the event counts, write the PR's number to <file>
-//   node ci/owner-comment.ts start <file>   start the first idle tick of TICKS on the PR in <file>
+//   node ci/owner-comment.ts start <file>   start an ad-hoc tick on the PR in <file>
 //   node ci/owner-comment.ts scan           start a tick on every agent's PR where the owner's
 //                                        latest /swarm has no answer yet
 //
@@ -26,14 +28,14 @@
 // Env: GITHUB_TOKEN, GITHUB_REPOSITORY; OWNER_LOGINS (comma-separated: the logins whose
 // /swarm counts; none set, nothing does); AGENT_LOGINS (comma-separated: the accounts the
 // agents post as, besides their own apps, whose reply answers a request). For check:
-// GITHUB_EVENT_NAME, GITHUB_EVENT_PATH. For start: ACTOR. For start and scan: TICKS
-// (comma-separated tick names) and the tick-starter token (ci/ticks.ts); without the
+// GITHUB_EVENT_NAME, GITHUB_EVENT_PATH. For start: ACTOR. For start and scan: TICK_PROFILES
+// (comma-separated ticks whose configuration a run borrows, one picked at random) and the tick-starter token (ci/ticks.ts); without the
 // token they say so and exit 0.
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { isEntry } from '../lib/entry.ts';
 import { HANDS_OFF, NEEDS_HUMAN, REVIEW_ONLY, SWARM_PR, agentFromLogin, labelNames, providers } from '../lib/rules.ts';
-import { kube, missingToken, startFirstIdle, startedSince } from './ticks.ts';
+import { kube, missingToken, startOnce, startedSince } from './ticks.ts';
 
 import type { Kube } from './ticks.ts';
 
@@ -191,26 +193,22 @@ const SCAN_DAYS = 3;
 /** Everything a mode uses, so a test can hand in fakes. */
 export interface Deps { env: NodeJS.ProcessEnv; gh: GitHub; kube: Kube | null; log: (line: string) => void }
 
-const ticksOf = (env: NodeJS.ProcessEnv) => (env.TICKS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+const profilesOf = (env: NodeJS.ProcessEnv) => (env.TICK_PROFILES ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 
-/** Start a tick on the PR. True when one started, false when none could. */
-async function startOn({ env, kube: k, log }: Deps, number: number, ask: Ask): Promise<boolean> {
-  if (!k) {
-    log(`::notice::Starting no tick: ${missingToken(env).join(', ')} not set.`);
-    return false;
-  }
+/** Start an ad-hoc tick on the PR, unless one was started on this request already. */
+async function startOn({ env, kube: k, log }: Deps, number: number, ask: Ask): Promise<void> {
+  if (!k) return log(`::notice::Starting no tick: ${missingToken(env).join(', ')} not set.`);
   const by = `owner comment on ${env.GITHUB_REPOSITORY}#${number}`;
-  // One start per request: a tick that left without answering (it failed, or it only took
-  // notes) is not started again on every scan. A new /swarm is a new request.
-  for (const tick of ticksOf(env)) {
-    if (startedSince(await k.jobs(tick), by, ask.at ?? '')) {
-      log(`#${number}: ${tick} was started on this request already; a new /swarm starts another.`);
-      return true;
+  try {
+    // One start per request: a tick that left without answering (it failed, or it only took
+    // notes) is not started again on every scan. A new /swarm is a new request.
+    if (startedSince(await k.onceJobs(), by, ask.at ?? '')) {
+      return log(`#${number}: a tick was started on this request already; a new /swarm starts another.`);
     }
+    await startOnce(k, profilesOf(env), { item: `#${number}`, by, message: messageFor({ ...ask, number }) }, { log });
+  } catch (e) {
+    log(`::warning::Starting a tick on #${number}: ${(e as Error).message}. The next scan tries again.`);
   }
-  const started = await startFirstIdle(k, ticksOf(env), { item: `#${number}`, by, message: messageFor({ ...ask, number }) }, { log });
-  if (!started) log(`No tick of ${env.TICKS} could start now; the next scan tries #${number} again.`);
-  return started !== null;
 }
 
 export async function check({ env, gh, log }: Deps, file: string): Promise<void> {
@@ -247,7 +245,6 @@ export async function scan(deps: Deps): Promise<void> {
   if (!owners.size) return log('Nothing to do: OWNER_LOGINS names nobody.');
   const agents = loginsOf(env.AGENT_LOGINS);
   const since = new Date(Date.now() - SCAN_DAYS * 86_400_000).toISOString();
-  let idle = true; // until a start finds no idle tick
   for (const pr of await gh.all<Pull>('pulls?state=open&sort=updated&direction=desc')) {
     if ((pr.updated_at ?? '') < since) break;
     if (pullWhyNot(pr)) continue;
@@ -256,7 +253,7 @@ export async function scan(deps: Deps): Promise<void> {
     log(`#${pr.number}: the owner's /swarm from ${ask.at} waits for an answer.`);
     const agent = lockOf(pr);
     if (agent) { log(`${agent} is on #${pr.number}: the next scan starts a tick if it leaves the request unanswered.`); continue; }
-    if (idle) idle = await startOn(deps, pr.number, ask);
+    await startOn(deps, pr.number, ask);
   }
 }
 

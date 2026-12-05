@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { asks, eventOf, isAgent, lockOf, loginsOf, messageFor, prFrom, pullWhyNot, scan, start, waitingSince } from '../ci/owner-comment.ts';
-import { busy, jobFrom, startFirstIdle } from '../ci/ticks.ts';
+import { freeOnceName, onceFrom, startOnce } from '../ci/ticks.ts';
 import type { Deps } from '../ci/owner-comment.ts';
 
 // The tests read either answer of eventOf without narrowing it.
@@ -58,34 +58,44 @@ test("the message carries the owner's request", () => {
   assert.ok(messageFor({ sender: 'e', number: 1, url: 'u', text: 'x'.repeat(5000) }).length < 2200, 'a long request is cut');
 });
 
-const cronjob = (suspend = false) => ({
-  metadata: { name: 'tick-claude-1', uid: 'uid-1' },
-  spec: { suspend, jobTemplate: { metadata: { labels: { 'agent-runner.getcouchy.ai/tick': 'claude-1' } }, spec: { backoffLimit: 0, template: { spec: { containers: [
-    { name: 'sidecar', env: [{ name: 'TICK_ITEM', value: 'untouched' }] },
-    { name: 'tick', env: [{ name: 'TICK_NAME', value: 'claude-1' }, { name: 'TICK_MESSAGE', value: 'stale' }] },
-  ] } } } } },
+const cronjob = () => ({
+  metadata: { name: 'tick-claude-3', uid: 'uid-3' },
+  spec: { jobTemplate: { metadata: { labels: { 'agent-runner.getcouchy.ai/tick': 'claude-3' } }, spec: { backoffLimit: 0, template: {
+    metadata: { labels: { 'agent-runner.getcouchy.ai/tick': 'claude-3', 'loki.home/agent': 'claude-3' } },
+    spec: {
+      containers: [
+        { name: 'sidecar', env: [{ name: 'TICK_ITEM', value: 'untouched' }] },
+        { name: 'tick', command: ['tini', '--', 'tick', 'job', 'claude-3'], env: [{ name: 'TICK_NAME', value: 'claude-3' }, { name: 'TICK_CONFIG_REV', value: 'abc' }, { name: 'TICK_MESSAGE', value: 'stale' }] },
+      ],
+      volumes: [{ name: 'state', persistentVolumeClaim: { claimName: 'tick-claude-3' } }, { name: 'config', configMap: { name: 'ticks' } }],
+    },
+  } } } },
 });
 
-test('the Job is the one `ticks start` makes, pointed at the PR with the message', () => {
+test('the Job is the one `ticks create` makes: its own name, state and labels, pointed at the PR', () => {
   const cj = cronjob();
-  const job = jobFrom(cj, '#57', 'by', 'answer', 1_700_000_000_000);
-  assert.equal(job.metadata.name, 'tick-claude-1-ms44we8');
+  const job = onceFrom(cj, 'adhoc-2', { item: '#57', by: 'by', message: 'answer' }, 1_700_000_000_000);
+  assert.equal(job.metadata.name, 'tick-adhoc-2-s44we8');
+  assert.deepEqual(job.metadata.labels, { 'agent-runner.getcouchy.ai/tick': 'adhoc-2', 'agent-runner.getcouchy.ai/once': 'true' });
   assert.equal(job.metadata.annotations['agent-runner.getcouchy.ai/item'], '#57');
-  assert.equal((job.metadata.ownerReferences[0] as any).uid, 'uid-1');
+  assert.equal(job.metadata.annotations['agent-runner.getcouchy.ai/by'], 'by');
+  assert.equal(job.spec.ttlSecondsAfterFinished, 86400);
+  assert.equal(job.spec.template.metadata.labels['loki.home/agent'], 'adhoc-2');
   const [sidecar, tick] = job.spec.template.spec.containers;
   assert.deepEqual(sidecar.env, [{ name: 'TICK_ITEM', value: 'untouched' }]);
+  assert.deepEqual(tick.command, ['tini', '--', 'tick', 'job', 'adhoc-2']);
   assert.deepEqual(tick.env, [
-    { name: 'TICK_NAME', value: 'claude-1' },
     { name: 'TICK_BY', value: 'by' }, { name: 'TICK_ITEM', value: '#57' }, { name: 'TICK_MANUAL', value: '1' }, { name: 'TICK_MESSAGE', value: 'answer' },
+    { name: 'TICK_FROM', value: 'claude-3' }, { name: 'TICK_NAME', value: 'adhoc-2' },
   ]);
+  assert.deepEqual(job.spec.template.spec.volumes, [{ name: 'state', emptyDir: {} }, { name: 'config', configMap: { name: 'ticks' } }]);
   assert.deepEqual(cj, cronjob(), 'the CronJob is left as it was');
 });
 
-test('a suspended tick, or one with a run in flight, is busy', () => {
-  const done = { metadata: { name: 'a' }, status: { conditions: [{ type: 'Complete', status: 'True' }] } };
-  assert.equal(busy(cronjob(), [done]), null);
-  assert.equal(busy(cronjob(true), []), 'suspended');
-  assert.equal(busy(cronjob(), [done, { metadata: { name: 'b' } }]), 'running b');
+test('an ad-hoc name is the lowest no run in flight has', () => {
+  const run = (name: string, done = false) => ({ metadata: { name: `tick-${name}-x`, labels: { 'agent-runner.getcouchy.ai/tick': name } }, status: done ? { conditions: [{ type: 'Complete', status: 'True' }] } : {} });
+  assert.equal(freeOnceName([]), 'adhoc-1');
+  assert.equal(freeOnceName([run('adhoc-1'), run('adhoc-2', true), run('adhoc-3')]), 'adhoc-2');
 });
 
 test("start reads only a PR number from the check run's file", () => {
@@ -118,28 +128,35 @@ test("the owner's /swarm waits until a commit or an agent answers it", () => {
 });
 
 const quiet = () => {};
-const fakeKube = (running: string[] = [], past: any[] = []) => {
+const fakeKube = (past: any[] = []) => {
   const created = [];
+  const cleared = [];
   return {
     created,
+    cleared,
     cronjob: async (tick: string) => ({ ...cronjob(), metadata: { name: `tick-${tick}`, uid: tick } }),
-    jobs: async (tick: string) => [...(running.includes(tick) ? [{ metadata: { name: `${tick}-run` } }] : []), ...past.filter((j) => j.tick === tick)],
+    onceJobs: async () => past,
     create: async (job) => { created.push(job); return job; },
+    clearControl: async (name: string) => { cleared.push(name); },
   };
 };
 
-test('the first idle tick starts, and none when every one is busy', async () => {
-  const k = fakeKube(['claude-1']);
-  assert.equal(await startFirstIdle(k, ['claude-1', 'claude-2'], { item: '#57', by: 'b', message: 'm' }, { log: quiet, now: () => 0 }), 'claude-2');
-  assert.equal(k.created.length, 1);
-  assert.equal(await startFirstIdle(fakeKube(['claude-1']), ['claude-1'], { item: '#57', by: 'b', message: 'm' }, { log: quiet }), null);
+test('an ad-hoc tick starts from a profile picked at random, with its control file cleared', async () => {
+  const k = fakeKube();
+  const o = { item: '#57', by: 'b', message: 'm' };
+  assert.equal(await startOnce(k, ['claude-1', 'claude-3'], o, { log: quiet, now: () => 0, random: () => 0.9 }), 'adhoc-1');
+  assert.deepEqual(k.cleared, ['adhoc-1']);
+  assert.equal(k.created[0].spec.template.spec.containers[1].env.find((e) => e.name === 'TICK_FROM').value, 'claude-3');
+  await startOnce(k, ['claude-1', 'claude-3'], o, { log: quiet, random: () => 0 });
+  assert.equal(k.created[1].spec.template.spec.containers[1].env.find((e) => e.name === 'TICK_FROM').value, 'claude-1');
+  await assert.rejects(startOnce(k, [], o, { log: quiet }), /no tick profile/);
 });
 
 const fakeGitHub = (pulls: any[], facts: Record<string, any[]> = {}) => ({
   get: async (path: string) => pulls.find((p) => path === `pulls/${p.number}`),
   all: async (path: string) => (path.startsWith('pulls?') ? pulls : facts[path.replace(/^(pulls|issues)\/\d+\//, '$1/')] ?? []),
 });
-const env = { OWNER_LOGINS: 'erstaples', AGENT_LOGINS: 'couchybot', TICKS: 'claude-1,claude-2', GITHUB_REPOSITORY: 'acme/app' };
+const env = { OWNER_LOGINS: 'erstaples', AGENT_LOGINS: 'couchybot', TICK_PROFILES: 'claude-1,claude-3', GITHUB_REPOSITORY: 'acme/app' };
 const recent = new Date().toISOString();
 
 test('the scan starts a tick on a PR whose /swarm waits, and passes over a locked one', async () => {
@@ -167,11 +184,11 @@ test('a request a tick was started on already is not started again', async () =>
   const pulls = [pr(['swarm/pr'], { updated_at: recent, created_at: at(1) })];
   const gh = fakeGitHub(pulls, { 'issues/comments': [by('erstaples', 4, { body: '/swarm get CI passing', html_url: 'u' })] });
   const done = { status: { conditions: [{ type: 'Complete', status: 'True' }] } };
-  const job = (h: number) => ({ tick: 'claude-2', ...done, metadata: { name: 'j', creationTimestamp: at(h), annotations: { 'agent-runner.getcouchy.ai/by': 'owner comment on acme/app#57' } } });
-  const again = fakeKube([], [job(5)]);
+  const job = (h: number) => ({ ...done, metadata: { name: 'j', creationTimestamp: at(h), annotations: { 'agent-runner.getcouchy.ai/by': 'owner comment on acme/app#57' } } });
+  const again = fakeKube([job(5)]);
   await scan({ env, gh, kube: again, log: quiet } as Deps);
   assert.equal(again.created.length, 0, 'started at 05:00, after the 04:00 request');
-  const fresh = fakeKube([], [job(3)]);
+  const fresh = fakeKube([job(3)]);
   await scan({ env, gh, kube: fresh, log: quiet } as Deps);
   assert.equal(fresh.created.length, 1, 'a start before the request was for an older one');
 });

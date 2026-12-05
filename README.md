@@ -191,9 +191,11 @@ The scripts under `ci/` are run by other repositories' CI workflows, never by a 
 [`ci/owner-comment.ts`](ci/owner-comment.ts) lets the owner ask the agents for something
 on one of their PRs by writing `/swarm` in a review, a comment or a comment on a
 line: "/swarm fix the merge conflicts and get CI passing", or "/swarm why did you
-do X?". It starts the first idle general tick pointed at the PR, with the
-request as the tick's operator message, as agent-runner's `ticks start` does
-(`ci/ticks.ts`). Nothing holds the merge; the owner puts `swarm/hold` on the PR
+do X?". It starts an ad-hoc tick pointed at the PR, with the request as the
+tick's operator message, as agent-runner's `ticks create <profile>` does
+(`ci/ticks.ts`): a new `adhoc-<n>` run of a tick's configuration, so it never
+waits for a scheduled tick to be idle. One start per request: a new `/swarm`
+starts another. Nothing holds the merge; the owner puts `swarm/hold` on the PR
 for that. A comment without `/swarm`, a draft, and a PR with
 `swarm/review-only`, `swarm/hands-off` or `swarm/needs-human` start nothing, and
 a PR an agent holds gets a tick once the lock comes off, if no agent has
@@ -217,8 +219,10 @@ and `owner-comment-start.yml` are the example):
 
 Both take `OWNER_LOGINS` (whose `/swarm` counts; none, nothing does),
 `AGENT_LOGINS` (the accounts the agents post as besides their own apps, whose
-reply answers a request) and `TICKS` (the general ticks to try, each in
-agent-runner's `starter.ticks`).
+reply answers a request) and `TICK_PROFILES` (the general ticks whose
+configuration a run borrows, one picked at random, each in agent-runner's
+`starter.ticks`). The tick-starter token must also be allowed to patch the
+`tick-control` ConfigMap, to clear a reused `adhoc-<n>` name's control file.
 
 ## A GitHub identity per agent
 

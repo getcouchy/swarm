@@ -1,75 +1,96 @@
-// Starting a tick from CI, as `ticks start <tick> --item <item> -m <message>` does
-// (getcouchy/agent-runner's README, "Starting a tick from CI"): make a Job from the
-// tick's CronJob with the operator's item and message in its environment. The token
-// is agent-runner's tick-starter token, which may only read the ticks' CronJobs and
-// Jobs and create Jobs from the ticks its starter.ticks lists.
+// Starting an ad-hoc tick from CI, as `ticks create <profile> --item <item> -m <message>`
+// does (getcouchy/agent-runner's ops.Once and K8s.Once): a Job from the profile tick's
+// CronJob template under a free `adhoc-<n>` name, with its own state, labels and identity,
+// so it never waits on the profile tick or shares its lock. The operator's item and
+// message go in its environment. The token is agent-runner's tick-starter token
+// (its README, "Starting a tick from CI"): it may read the profile ticks' CronJobs, list
+// and create Jobs, and patch the tick-control ConfigMap.
 //
 // Env: TICKS_KUBE_SERVER, TICKS_KUBE_TOKEN, TICKS_KUBE_CA; TICKS_NAMESPACE (ticks).
 
 import { request } from 'node:https';
 
-/** The label agent-runner puts on every Job of a tick, with the tick's name. */
+// agent-runner's names (runner/internal/ops/k8s.go); they must stay the same as there.
 export const TICK_LABEL = 'agent-runner.getcouchy.ai/tick';
-const OPERATOR_ENV = ['TICK_MANUAL', 'TICK_ITEM', 'TICK_ITEM_NOTE', 'TICK_MESSAGE', 'TICK_BY'];
+export const ONCE_LABEL = 'agent-runner.getcouchy.ai/once';
+export const BY_ANNOTATION = 'agent-runner.getcouchy.ai/by';
+export const ITEM_ANNOTATION = 'agent-runner.getcouchy.ai/item';
+const LOKI_AGENT_LABEL = 'loki.home/agent';
+const CONTROL_MAP = 'tick-control';
+const ONCE_TTL_SECONDS = 24 * 3600;
 const TOKEN_ENV = ['TICKS_KUBE_SERVER', 'TICKS_KUBE_TOKEN', 'TICKS_KUBE_CA'] as const;
 
 interface EnvVar { name: string; value?: string }
-interface Container { name: string; env?: EnvVar[] }
-interface JobSpec { template: { spec: { containers: Container[] } } }
+interface Container { name: string; env?: EnvVar[]; command?: string[] }
+interface Volume { name: string; [source: string]: unknown }
+interface PodTemplate { metadata?: { labels?: Record<string, string> }; spec: { containers: Container[]; volumes?: Volume[] } }
+interface JobSpec { template: PodTemplate; ttlSecondsAfterFinished?: number }
 interface Condition { type: string; status: string }
 export interface CronJob {
-  metadata: { name: string; uid: string };
-  spec: { suspend?: boolean; jobTemplate: { metadata?: { labels?: Record<string, string> }; spec: JobSpec } };
+  metadata: { name: string; uid?: string };
+  spec: { jobTemplate: { metadata?: { labels?: Record<string, string> }; spec: JobSpec } };
 }
 export interface Job {
   apiVersion?: string;
   kind?: string;
-  metadata: { name: string; creationTimestamp?: string; labels?: Record<string, string>; annotations?: Record<string, string>; ownerReferences?: unknown[] };
+  metadata: { name: string; creationTimestamp?: string; labels?: Record<string, string>; annotations?: Record<string, string> };
   spec?: JobSpec;
   status?: { conditions?: Condition[] };
 }
 
-/** The Job `ticks start <tick> --item <item> -m <message>` makes from the tick's CronJob. */
-export function jobFrom(cronjob: CronJob, item: string, by: string, message: string, now: number): Job {
-  const name = cronjob.metadata.name;
-  const template = cronjob.spec.jobTemplate;
-  const spec = structuredClone(template.spec);
-  const env: Record<string, string> = { TICK_MANUAL: '1', TICK_ITEM: item, TICK_BY: by, TICK_MESSAGE: message };
+/** What the operator hands the run. */
+export interface StartOptions { item: string; by: string; message: string }
+
+/** Set (or, for '', leave out) variables on the tick container, as agent-runner's setEnv does. */
+function setEnv(spec: JobSpec, env: Record<string, string>) {
   for (const c of spec.template.spec.containers) {
     if (c.name !== 'tick') continue;
-    const kept = (c.env ?? []).filter((e) => !OPERATOR_ENV.includes(e.name));
+    const kept = (c.env ?? []).filter((e) => !(e.name in env));
     c.env = [...kept, ...Object.keys(env).sort().filter((k) => env[k]).map((k) => ({ name: k, value: env[k] }))];
   }
-  return {
-    apiVersion: 'batch/v1',
-    kind: 'Job',
-    metadata: {
-      name: `${name}-m${Math.floor(now / 1000).toString(36)}`,
-      labels: { ...(template.metadata?.labels ?? {}) },
-      annotations: { 'cronjob.kubernetes.io/instantiate': 'manual', 'agent-runner.getcouchy.ai/by': by, 'agent-runner.getcouchy.ai/item': item },
-      ownerReferences: [{ apiVersion: 'batch/v1', kind: 'CronJob', name, uid: cronjob.metadata.uid, controller: true, blockOwnerDeletion: true }],
-    },
-    spec,
-  };
 }
 
-/** Why not to start this tick now, or null: its CronJob is suspended, or a run of it is in flight. */
-export function busy(cronjob: CronJob, jobs: Job[]): string | null {
-  if (cronjob.spec.suspend) return 'suspended';
-  const ended = (j: Job) => (j.status?.conditions ?? []).some((c) => ['Complete', 'Failed'].includes(c.type) && c.status === 'True');
-  const running = jobs.filter((j) => !ended(j)).map((j) => j.metadata.name);
-  return running.length ? `running ${running.join(', ')}` : null;
+const base36 = (now: number) => Math.floor(now / 1000).toString(36);
+
+/** The Job `ticks create <profile>` makes from the profile tick's CronJob, run as `name`. */
+export function onceFrom(cronjob: CronJob, name: string, { item, by, message }: StartOptions, now: number): Job {
+  const template = cronjob.spec.jobTemplate;
+  const spec = structuredClone(template.spec);
+  const labels: Record<string, string> = { ...(template.metadata?.labels ?? {}) };
+  spec.template.metadata = { ...spec.template.metadata, labels: { ...(spec.template.metadata?.labels ?? {}) } };
+  const podLabels = spec.template.metadata.labels!;
+  for (const m of [labels, podLabels]) { m[TICK_LABEL] = name; m[ONCE_LABEL] = 'true'; }
+  if (LOKI_AGENT_LABEL in podLabels) podLabels[LOKI_AGENT_LABEL] = name;
+  spec.ttlSecondsAfterFinished = ONCE_TTL_SECONDS;
+  setEnv(spec, { TICK_MANUAL: '1', TICK_ITEM: item, TICK_ITEM_NOTE: '', TICK_MESSAGE: message, TICK_BY: by });
+  setEnv(spec, { TICK_NAME: name, TICK_FROM: cronjob.metadata.name.replace(/^tick-/, ''), TICK_CONFIG_REV: '' });
+  for (const c of spec.template.spec.containers) if (c.name === 'tick') c.command = ['tini', '--', 'tick', 'job', name];
+  spec.template.spec.volumes = (spec.template.spec.volumes ?? []).map((v) => (v.name === 'state' ? { name: 'state', emptyDir: {} } : v));
+  const annotations: Record<string, string> = { 'cronjob.kubernetes.io/instantiate': 'manual', [BY_ANNOTATION]: by };
+  if (item) annotations[ITEM_ANNOTATION] = item;
+  return { apiVersion: 'batch/v1', kind: 'Job', metadata: { name: `tick-${name}-${base36(now)}`, labels, annotations }, spec };
+}
+
+const ended = (j: Job) => (j.status?.conditions ?? []).some((c) => ['Complete', 'Failed'].includes(c.type) && c.status === 'True');
+
+/** `adhoc-<n>` for the lowest n no ad-hoc run in flight has, as agent-runner's FreeOnceName. */
+export function freeOnceName(onceJobs: Job[]): string {
+  const used = new Set(onceJobs.filter((j) => !ended(j)).map((j) => j.metadata.labels?.[TICK_LABEL]));
+  for (let n = 1; ; n++) if (!used.has(`adhoc-${n}`)) return `adhoc-${n}`;
 }
 
 /** Whether one of `jobs` was started by `by` after `at` (ISO time): a start that need not be repeated. */
 export const startedSince = (jobs: Job[], by: string, at: string) =>
-  jobs.some((j) => j.metadata.annotations?.['agent-runner.getcouchy.ai/by'] === by && (j.metadata.creationTimestamp ?? '') > at);
+  jobs.some((j) => j.metadata.annotations?.[BY_ANNOTATION] === by && (j.metadata.creationTimestamp ?? '') > at);
 
-/** What starting a tick needs of the cluster. */
+/** What starting an ad-hoc tick needs of the cluster. */
 export interface Kube {
   cronjob(tick: string): Promise<CronJob>;
-  jobs(tick: string): Promise<Job[]>;
+  /** The ad-hoc runs, ended or not. */
+  onceJobs(): Promise<Job[]>;
   create(job: Job): Promise<Job>;
+  /** Clear what the operator left in the control file of a reused ad-hoc name. */
+  clearControl(name: string): Promise<void>;
 }
 
 /** The cluster, through the tick-starter token in env. */
@@ -77,9 +98,9 @@ export function kube(env: NodeJS.ProcessEnv): Kube {
   const server = (env.TICKS_KUBE_SERVER ?? '').replace(/\/$/, '');
   const token = (env.TICKS_KUBE_TOKEN ?? '').trim();
   const ns = env.TICKS_NAMESPACE || 'ticks';
-  const call = <T>(method: string, path: string, body?: unknown, query = ''): Promise<T> => new Promise((resolve, reject) => {
-    const url = new URL(`${server}/apis/batch/v1/namespaces/${ns}/${path}${query}`);
-    const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json' };
+  const call = <T>(method: string, path: string, body?: unknown, type = 'application/json'): Promise<T> => new Promise((resolve, reject) => {
+    const url = new URL(`${server}/${path.replace('{ns}', ns)}`);
+    const headers = { authorization: `Bearer ${token}`, 'content-type': type, accept: 'application/json' };
     const req = request(url, { method, ca: env.TICKS_KUBE_CA, headers, timeout: 30_000 }, (res) => {
       let text = '';
       res.on('data', (d: Buffer) => { text += d; });
@@ -87,7 +108,7 @@ export function kube(env: NodeJS.ProcessEnv): Kube {
         if ((res.statusCode ?? 500) >= 300) {
           let why = text;
           try { why = (JSON.parse(text) as { message?: string }).message ?? text; } catch { /* not JSON */ }
-          reject(new Error(`${method} ${path}: HTTP ${res.statusCode}: ${why}`));
+          reject(Object.assign(new Error(`${method} ${url.pathname}: HTTP ${res.statusCode}: ${why}`), { status: res.statusCode }));
           return;
         }
         resolve(JSON.parse(text) as T);
@@ -97,10 +118,18 @@ export function kube(env: NodeJS.ProcessEnv): Kube {
     req.on('error', reject);
     req.end(body ? JSON.stringify(body) : undefined);
   });
+  const batch = 'apis/batch/v1/namespaces/{ns}';
   return {
-    cronjob: (tick) => call<CronJob>('GET', `cronjobs/tick-${tick}`),
-    jobs: async (tick) => (await call<{ items: Job[] }>('GET', 'jobs', undefined, `?labelSelector=${encodeURIComponent(`${TICK_LABEL}=${tick}`)}`)).items,
-    create: (job) => call<Job>('POST', 'jobs', job),
+    cronjob: (tick) => call<CronJob>('GET', `${batch}/cronjobs/tick-${tick}`),
+    onceJobs: async () => (await call<{ items: Job[] }>('GET', `${batch}/jobs?labelSelector=${encodeURIComponent(`${ONCE_LABEL}=true`)}`)).items,
+    create: (job) => call<Job>('POST', `${batch}/jobs`, job),
+    clearControl: async (name) => {
+      try {
+        await call('PATCH', `api/v1/namespaces/{ns}/configmaps/${CONTROL_MAP}`, { data: { [`${name}.json`]: null } }, 'application/merge-patch+json');
+      } catch (e) {
+        if ((e as { status?: number }).status !== 404) throw e; // no control files at all: nothing to clear
+      }
+    },
   };
 }
 
@@ -108,24 +137,18 @@ export function kube(env: NodeJS.ProcessEnv): Kube {
 export const missingToken = (env: NodeJS.ProcessEnv) => TOKEN_ENV.filter((k) => !(env[k] ?? '').trim());
 
 /**
- * Start the first idle tick of `ticks` pointed at `item`, with the operator's message.
- * The tick's name when one started, else null (each tick busy, or each start failed).
+ * Start an ad-hoc tick from one of `profiles`, picked at random, as `ticks create` does.
+ * The run's name (`adhoc-<n>`).
  */
-export async function startFirstIdle(
-  k: Kube, ticks: string[], { item, by, message }: { item: string; by: string; message: string },
-  { log = console.log, now = Date.now }: { log?: (line: string) => void; now?: () => number } = {},
-): Promise<string | null> {
-  for (const tick of ticks) {
-    try {
-      const cronjob = await k.cronjob(tick);
-      const reason = busy(cronjob, await k.jobs(tick));
-      if (reason) { log(`${tick}: ${reason}`); continue; }
-      const job = await k.create(jobFrom(cronjob, item, by, message, now()));
-      log(`Started ${tick} at ${item}: Job ${job.metadata.name}.`);
-      return tick;
-    } catch (e) {
-      log(`::warning::${tick}: ${(e as Error).message}`);
-    }
-  }
-  return null;
+export async function startOnce(
+  k: Kube, profiles: string[], o: StartOptions,
+  { log = console.log, now = Date.now, random = Math.random }: { log?: (line: string) => void; now?: () => number; random?: () => number } = {},
+): Promise<string> {
+  if (!profiles.length) throw new Error('no tick profile to start from');
+  const from = profiles[Math.floor(random() * profiles.length)]!;
+  const name = freeOnceName(await k.onceJobs());
+  await k.clearControl(name);
+  const job = await k.create(onceFrom(await k.cronjob(from), name, o, now()));
+  log(`Started ${name} from ${from} at ${o.item}: Job ${job.metadata.name}.`);
+  return name;
 }
