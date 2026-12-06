@@ -9,8 +9,11 @@
 
 import { config } from './config.ts';
 import type { LabelKey } from './settings.ts';
+import { KEY_RE, closingIssues, refsIn, unlinked } from './refs.ts';
 import type { Gate } from './functions/types.ts';
 import { isProjectBranch, mergesProject } from './projects.ts';
+
+export { closingIssues };
 
 /** A label as the host and the trackers give it, or by name alone. */
 export type LabelLike = string | { name: string };
@@ -183,23 +186,6 @@ export const claimWinner = (item: Labelled) => providers(item)[0] ?? null;
 
 export const isValidProvider = (p: string | null | undefined): p is string => /^[a-z0-9][a-z0-9-]*$/.test(p ?? '');
 
-// A work item's key (`ABC-12`, or the key it had in a tracker the work moved
-// from) or a GitHub number (`#1680`), as a pull request or a description
-// writes it. Numbers are what PRs opened before the work left GitHub issues,
-// and descriptions copied from GitHub, still say.
-const KEY_RE = String.raw`[A-Z][A-Z0-9]*-\d+`;
-const refsIn = (text: string | null | undefined): AnyRef[] => [...(text ?? '').matchAll(new RegExp(String.raw`#(\d+)|\b(${KEY_RE})\b`, 'g'))].map((m) => (m[1] ? Number(m[1]) : m[2]!));
-
-// `[ABC-12](https://…)` reads as `ABC-12`.
-const unlinked = (body: string | null | undefined) => (body ?? '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1');
-
-/** What a PR body says it closes ("Closes ABC-12", "fixes #3, resolves #4"): keys, and numbers for `#n`. */
-export function closingIssues(body: string | null | undefined): AnyRef[] {
-  const out = new Set<AnyRef>();
-  const re = new RegExp(String.raw`\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+((?:(?:#\d+|${KEY_RE})(?:\s*(?:,|and)\s*)?)+)`, 'gi');
-  for (const m of unlinked(body).matchAll(re)) for (const ref of refsIn(m[1]!)) out.add(ref);
-  return [...out];
-}
 
 /**
  * The items a description says block it, in prose ("Blocked by: ABC-40,

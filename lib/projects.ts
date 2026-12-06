@@ -16,10 +16,9 @@
 //
 // With `project_branches`:
 //
-// - A project's branch is the settings' `projects.branching.pattern`, the one
-//   the ruleset protecting those branches uses (`project/**/*`), with the
-//   project's identifier in place of its `**/` and the project's slug, the
-//   end of its address in the tracker, in place of its `*`
+// - A project's branch is the settings' `projects.branching.pattern`, with the
+//   project's identifier for `%{project.id}` and its slug, the end of its
+//   address in the tracker, for `%{project.slug}`
 //   (`project/P-COU-45/wan-lora-pairs-f7a71afe93f7`; branch-pattern.ts). The
 //   slug has the project's name in it, which can change, and ends in its
 //   short id, which can't: a branch is known by that id (inBranch), and one
@@ -39,15 +38,14 @@
 //   its base changed to the project's branch by the same sweep, so the project
 //   merges whole.
 
-import { branchName, normalPattern, patternRegex } from './branch-pattern.ts';
+import { fill, globOf, patternRegex, slugify } from './branch-pattern.ts';
 import { config } from './config.ts';
 import type { PullRequest } from './hosts/types.ts';
 import type { WorkItem } from './trackers/types.ts';
 
 const BASE = config.baseBranch;
-/** The pattern of the projects' branches: what tells one from any other branch, under either strategy. */
-export const PATTERN = normalPattern(config.projects.branching.pattern);
-const MATCH = patternRegex(PATTERN);
+/** What tells a project's branch from any other, under either strategy: the settings' template, as a ruleset pattern. */
+const MATCH = patternRegex(globOf(config.projects.branching.pattern));
 /**
  * Whether work that starts now is built on its project's branch: the settings' `projects.branching.strategy`. Read each
  * time it is asked, not once, so the one place that answers is here. Everything that follows a branch already
@@ -55,7 +53,7 @@ const MATCH = patternRegex(PATTERN);
  */
 export const onProjectBranches = (): boolean => config.projects.branching.strategy === 'project_branches';
 
-type InProject = Pick<WorkItem, 'project'> & Partial<Pick<WorkItem, 'projectSlug' | 'projectIdentifier' | 'projectName' | 'projectUrl'>>;
+export type InProject = Pick<WorkItem, 'project'> & Partial<Pick<WorkItem, 'projectSlug' | 'projectIdentifier' | 'projectName' | 'projectUrl'>>;
 type Branched = { base?: { ref: string } | null; head?: { ref: string } | null };
 
 /**
@@ -66,7 +64,7 @@ function slugOf(item: InProject): string {
   const id = item.projectSlug!;
   const inUrl = (item.projectUrl ?? '').split(/[?#]/)[0]!.split('/').find((part) => part.endsWith(id) && /^[a-z0-9-]+$/.test(part));
   if (inUrl) return inUrl;
-  const name = (item.projectName ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+  const name = slugify(item.projectName ?? '');
   return name ? `${name}-${id}` : id;
 }
 
@@ -76,7 +74,7 @@ function slugOf(item: InProject): string {
  * no project. Whether or not new work is built on it. Ask branchOf for the branch a project already has.
  */
 export const projectBranch = (item: InProject): string | null => (item.project && item.projectSlug
-  ? branchName(PATTERN, (item.projectIdentifier ?? '').replace(/[^A-Za-z0-9_-]+/g, '-') || item.projectSlug, slugOf(item))
+  ? fill(config.projects.branching.pattern, { 'project.id': (item.projectIdentifier ?? '').replace(/[^A-Za-z0-9_-]+/g, '-') || item.projectSlug, 'project.slug': slugOf(item) })
   : null);
 /** The branch an item's work starts from and merges into, when it starts now and its project has no branch yet. */
 export const baseFor = (item: InProject): string => (onProjectBranches() ? projectBranch(item) : null) ?? BASE;
@@ -272,32 +270,29 @@ export async function keepProjects(
 }
 
 /**
- * A template of the settings' `projects.branching.pulls`, with the project's identifier (its short id where
- * the tracker gives none), name and address in the tracker in place of `%{project.id}`, `%{project.name}` and
- * `%{project.url}`. A link left with no address, where the tracker gives none, is its text alone.
+ * What a pull request template's `%{project.id}`, `%{project.name}` and `%{project.url}` are: the project's identifier
+ * (its short id where the tracker gives none), name and address in the tracker.
  */
-function fill(template: string, project: InProject): string {
-  const fields: Record<string, string> = {
-    'project.id': project.projectIdentifier || project.projectSlug || '',
-    'project.name': project.projectName ?? 'the project',
-    'project.url': project.projectUrl ?? '',
-  };
-  return template.replace(/%\{([\w.]+)\}/g, (whole, field: string) => fields[field] ?? whole).replace(/\[([^\]]*)\]\(\)/g, '$1').trim();
-}
+export const projectFields = (project: InProject): Record<string, string> => ({
+  'project.id': project.projectIdentifier || project.projectSlug || '',
+  'project.name': project.projectName ?? 'the project',
+  'project.url': project.projectUrl ?? '',
+});
 
 /** The title of the project's pull request: the settings' `projects.branching.pulls.title`, filled in. */
-export const pullRequestTitle = (project: InProject): string => fill(config.projects.branching.pulls.title, project);
+export const pullRequestTitle = (project: InProject): string => fill(config.projects.branching.pulls.title, projectFields(project));
 
 /**
  * The body of the project's pull request: the settings' `projects.branching.pulls.body`, filled in (a title
- * shows no link, so this is where the project's is), then what it merges. Its merge moves each item on
- * (sweep.ts, followPulls).
+ * shows no link, so this is where the project's is), then what it merges, as a checklist: an item is ticked once
+ * it is Code Complete, merged into the branch. The sweep writes it again as items move, while the PR is a draft.
+ * Its merge moves each item on (sweep.ts, followPulls).
  */
-export function pullRequestBody(project: InProject, items: Pick<WorkItem, 'number' | 'title'>[]): string {
+export function pullRequestBody(project: InProject, items: Pick<WorkItem, 'number' | 'title' | 'stage'>[]): string {
   return [
-    fill(config.projects.branching.pulls.body, project),
+    fill(config.projects.branching.pulls.body, projectFields(project)),
     '',
-    ...items.map((i) => `- ${i.number}: ${i.title}`),
+    ...items.map((i) => `- [${DONE_HERE.has(i.stage) ? 'x' : ' '}] ${i.number}: ${i.title}`),
     '',
     'Merging it moves these items to Review or Done.',
   ].join('\n');

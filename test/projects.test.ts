@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { baseFor, branchOf, inBranch, intoProject, jobBase, keepProjects, mergesProject, projectBranch, pullRequestBody, pullRequestTitle } from '../lib/projects.ts';
 import { config } from '../lib/config.ts';
+import { issueBranch, issueJob } from '../lib/issues.ts';
 import { stillBlocks } from '../lib/trackers/index.ts';
-import { branchName, normalPattern, patternRegex, whyNotPattern } from '../lib/branch-pattern.ts';
+import { fill, globOf, patternRegex, whyNotBranch } from '../lib/branch-pattern.ts';
 import type { Untyped } from './untyped.ts';
 
 const item = (n: number, stage: string, more: Untyped = {}): Untyped => ({
@@ -74,7 +75,7 @@ test('the sweep makes a project\'s branch once work is ready, with its PR into m
   assert.deepEqual(gh.made.map((p: Untyped) => [p.title, p.base]), [['P-COU-7: Ship Graph functions', 'main']], 'its title starts with the project\'s identifier');
   // A title shows no link, so the body's first line, the settings' template, links to the project; the items follow.
   const linked = { projectUrl: 'https://linear.app/couchy/project/graph-functions-abc' };
-  assert.match(pullRequestBody(item(1, 'unstarted', linked), [item(1, 'unstarted')]), /^Shipping Graph functions \[Graph functions\]\(https:\/\/linear\.app\/couchy\/project\/graph-functions-abc\)\n\n- COU-1: Item 1\n/);
+  assert.match(pullRequestBody(item(1, 'unstarted', linked), [item(1, 'unstarted')]), /^Shipping Graph functions \[Graph functions\]\(https:\/\/linear\.app\/couchy\/project\/graph-functions-abc\)\n\n- \[ \] COU-1: Item 1\n/);
   assert.match(gh.made[0].body, /^Shipping Graph functions Graph functions\n/, 'no address: no empty link, the name alone');
   assert.equal(pullRequestTitle(item(1, 'unstarted', { projectIdentifier: null })), 'abc: Ship Graph functions', 'a tracker that gives no identifier: its short id, as in the branch');
   // The title is the settings' to word.
@@ -148,7 +149,7 @@ test('once every open item of a project is Code Complete, the sweep marks the pr
   const ready = await keepProjects(gh, { issues: [item(1, 'code-complete'), item(3, 'code-complete')], pulls: draft, label: 'swarm/pr' });
   assert.deepEqual(ready.lines, ['project/P-COU-7/graph-functions-abc: #90 is ready to merge Graph functions into main.']);
   assert.deepEqual(gh.calls, ['edit #90', 'ready #90', 'label #90 swarm/pr'], 'agents review and merge it like any other');
-  assert.match(gh.made[0].body, /- COU-1: Item 1\n- COU-3: Item 3/, 'its body lists what it merges now');
+  assert.match(gh.made[0].body, /- \[x\] COU-1: Item 1\n- \[x\] COU-3: Item 3/, 'its body lists what it merges now, ticked');
   gh.calls.length = 0;
   const open = [{ ...draft[0], draft: false }];
   const again = await keepProjects(gh, { issues: [item(1, 'code-complete')], pulls: open as Untyped, label: 'swarm/pr' });
@@ -163,6 +164,13 @@ test('once every open item of a project is Code Complete, the sweep marks the pr
   await keepProjects(renamed, { issues: now, pulls: draft, label: 'swarm/pr' });
   assert.deepEqual(renamed.calls, ['edit #90']);
   assert.deepEqual([renamed.made[0].title, renamed.made[0].body], ['P-COU-7: Ship Graph pieces', pullRequestBody(now[0], now)]);
+  // An item ticks once it is Code Complete, and the draft's checklist follows it.
+  assert.match(pullRequestBody(now[0], now), /\n- \[x\] COU-1: Item 1\n- \[ \] COU-2: Item 2\n/);
+  renamed.calls.length = 0;
+  const later = [now[0], { ...now[1], stage: 'code-complete' }];
+  await keepProjects(renamed, { issues: later, pulls: [{ ...draft[0], title: pullRequestTitle(now[0]), body: pullRequestBody(now[0], now) }], label: 'swarm/pr' });
+  assert.match(renamed.made.at(-1).body, /\n- \[x\] COU-1: Item 1\n- \[x\] COU-2: Item 2\n/);
+  renamed.calls.length = 0;
   // What a reviewing bot adds below the sweep's own text is left, and is no reason to write the body again.
   renamed.calls.length = 0;
   await keepProjects(renamed, { issues: now, pulls: [{ ...draft[0], title: pullRequestTitle(now[0]), body: `${pullRequestBody(now[0], now)}\n\n---\nSummary by a bot` }], label: 'swarm/pr' });
@@ -223,7 +231,7 @@ test('projects.branching.strategy none: a branch with work on it is wound down, 
     const ready = await keepProjects(drained, { issues: [item(1, 'code-complete'), item(2, 'code-complete'), item(3, 'unstarted')], pulls: [draft] as Untyped, label: 'swarm/pr' });
     assert.deepEqual(ready.lines, ['project/P-COU-7/graph-functions-abc: #90 is ready to merge Graph functions into main.']);
     assert.deepEqual(drained.calls, ['edit #90', 'ready #90', 'label #90 swarm/pr']);
-    assert.match(drained.made[0].body, /- COU-1: Item 1\n- COU-2: Item 2\n\nMerging/, 'its body lists what it merges, not the work now built on main');
+    assert.match(drained.made[0].body, /- \[x\] COU-1: Item 1\n- \[x\] COU-2: Item 2\n\nMerging/, 'its body lists what it merges, not the work now built on main');
     // Merged: its items are no longer Code Complete, and the project's other work is main's. Nothing is asked again.
     const after = fakeHost({ branches: { 'project/P-COU-7/graph-functions-abc': { ahead: 5, behind: 1 } } });
     await keepProjects(after, { issues: [item(3, 'started')], pulls: [], label: 'swarm/pr' });
@@ -270,22 +278,20 @@ test('a pull request open into main for a project\'s work has its base changed t
   });
 });
 
-test('projects.branching.pattern is a branch pattern as GitHub\'s rulesets write it, and names each project\'s branch from it', () => {
-  assert.equal(whyNotPattern('project/**/*'), null);
-  assert.equal(branchName('project/**/*', 'P-COU-45', 'wan-lora-pairs-f7a71afe93f7'), 'project/P-COU-45/wan-lora-pairs-f7a71afe93f7');
-  assert.equal(normalPattern('project/'), 'project/**/*', 'a bare prefix is every branch below it');
-  assert.equal(branchName('swarm/**/proj-*', 'P-COU-45', 'abc'), 'swarm/P-COU-45/proj-abc');
-  const ruleset = patternRegex('project/**/*');
-  assert.ok(['project/P-COU-45/wan-lora-pairs-f7a71afe93f7', 'project/abc', 'project/a/b/c'].every((b) => ruleset.test(b)), '`**/` takes any number of segments, none included');
-  assert.ok(!ruleset.test('projects/abc') && !ruleset.test('main'));
-  assert.ok(!patternRegex('project/*').test('project/a/b'), '`*` stays within one segment');
-  assert.match(whyNotPattern('project/**') ?? '', /whole segment/, 'it matches every branch below, but names none');
-  assert.match(whyNotPattern('project/*') ?? '', /exactly one `\*\*\/`/, 'nowhere for the project\'s identifier');
-  assert.match(whyNotPattern('project/**/*/*') ?? '', /exactly one `\*`/);
-  assert.match(whyNotPattern('project/**/x/*') ?? '', /in the last segment/);
-  assert.match(whyNotPattern('project/**/?*') ?? '', /no `\?`/);
-  assert.match(whyNotPattern('project/a**/*') ?? '', /whole segment/);
-  assert.match(whyNotPattern('Project/**/*') ?? '', /lower-case/);
+test('a branch template names each branch, and with a `*` for each field is the ruleset pattern that matches them', () => {
+  const sample = { 'project.id': 'P-ABC-1', 'project.slug': 'a-name-abc123' };
+  assert.equal(whyNotBranch('project/%{project.id}/%{project.slug}', sample, 'project.slug'), null);
+  assert.equal(fill('project/%{project.id}/%{project.slug}', { 'project.id': 'P-COU-45', 'project.slug': 'wan-lora-pairs-f7a71afe93f7' }), 'project/P-COU-45/wan-lora-pairs-f7a71afe93f7');
+  assert.equal(globOf('swarm/%{project.id}/proj-%{project.slug}'), 'swarm/*/proj-*');
+  assert.equal(globOf('p/%{project.id}%{project.slug}'), 'p/*', 'fields side by side are one `*`');
+  const ruleset = patternRegex(globOf('project/%{project.id}/%{project.slug}'));
+  assert.ok(ruleset.test('project/P-COU-45/wan-lora-pairs-f7a71afe93f7'));
+  assert.ok(!ruleset.test('project/abc') && !ruleset.test('project/a/b/c') && !ruleset.test('main'), 'each field is one segment');
+  assert.ok(patternRegex('project/**/*').test('project/a/b/c'), '`**/` takes any number of segments');
+  assert.match(whyNotBranch('project/%{project.id}', sample, 'project.slug') ?? '', /%\{project\.slug\}/);
+  assert.match(whyNotBranch('project/*/%{project.slug}', sample, 'project.slug') ?? '', /lower-case/, 'no wildcards: the swarm names each branch');
+  assert.match(whyNotBranch('Project/%{project.slug}', sample, 'project.slug') ?? '', /lower-case/);
+  assert.match(whyNotBranch('%{project.slug}', sample, 'project.slug') ?? '', /a folder of its own/, 'else it is every branch with one segment, main among them');
 });
 
 test('a project\'s branch is named from its identifier and the end of its address, and known by its short id once the project is renamed', async () => {
@@ -311,4 +317,19 @@ test('a project\'s branch is named from its identifier and the end of its addres
   const { lines } = await keepProjects(gh, { issues: [item(1, 'code-complete', renamed)], pulls: [draft] as Untyped, label: 'swarm/pr' });
   assert.deepEqual(gh.calls, ['edit #90', 'ready #90', 'label #90 swarm/pr']);
   assert.deepEqual(lines, [`${branch}: #90 is ready to merge LoRA rows into main.`]);
+});
+
+test('issues.branching names an item\'s branch and fills in its PR, the project\'s fields included', () => {
+  const inProject = item(12, 'unstarted', { title: 'Add the thing!', html_url: 'https://linear.app/couchy/issue/COU-12/add-the-thing' });
+  assert.deepEqual(issueJob(inProject), { branch: 'issue/COU-12/add-the-thing', pr: { title: 'Add the thing!', body: 'Closes COU-12.', labels: [] } });
+  assert.equal(issueBranch(item(13, 'unstarted', { title: '???' })), 'issue/COU-13/cou-13', 'a title with nothing to slug: the key');
+  const was = config.issues.branching.pulls;
+  config.issues.branching.pulls = { labels: ['kind/item'], title: '%{issue.name} (part of %{project.id})', body: 'Closes [%{issue.id}](%{issue.url}) of [%{project.name}](%{project.url}).' };
+  try {
+    assert.deepEqual(issueJob(inProject).pr, { title: 'Add the thing! (part of P-COU-7)', body: 'Closes [COU-12](https://linear.app/couchy/issue/COU-12/add-the-thing) of Graph functions.', labels: ['kind/item'] });
+    const alone = item(14, 'unstarted', { project: null, projectSlug: null, projectIdentifier: null, projectName: null });
+    assert.equal(issueJob(alone).pr.title, 'Item 14', 'in no project, the part in brackets that names it is left out');
+  } finally {
+    config.issues.branching.pulls = was;
+  }
 });

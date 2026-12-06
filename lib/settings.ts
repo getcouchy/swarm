@@ -61,11 +61,22 @@ export interface SuppressionsSettings { file: string | null; escapeLabel: string
 export interface ProjectSettings {
   branching: {
     strategy: 'project_branches' | 'none';        // how a project's work ships: on its own branch, merged as one PR; or each PR into baseBranch
-    pattern: string;                              // the projects' branches, as a ruleset pattern (project/**/*): <identifier>/<slug>
+    pattern: string;                              // the projects' branches, a template: project/%{project.id}/%{project.slug}
     pulls: {
       labels: string[]; // the labels to apply to project pull requests
       title: string;    // template for the pull request title; supported placeholders: %{project.id}, %{project.name}, %{project.url}
       body: string;     // template for the pull request body (prefix only); supported placeholders: %{project.id}, %{project.name}, %{project.url}
+    }
+  }
+}
+
+export interface IssueSettings {
+  branching: {
+    pattern: string; // the items' branches, a template: issue/%{issue.id}/%{issue.slug}
+    pulls: {
+      labels: string[];    // the labels to apply to issue pull requests
+      title: string;       // template for the pull request title; placeholders: %{issue.id}, %{issue.name}, %{issue.url}, %{project.id}, %{project.name}, %{project.url}
+      body: string;        // template for the pull request body (prefix only); placeholders: the title's; it must close the item
     }
   }
 }
@@ -79,6 +90,7 @@ export interface Settings {
   designRepo: RepoName | null;
   baseBranch: string;
   projects: ProjectSettings;
+  issues: IssueSettings;
   labels: {
     namespace: string;                      // a lower-case word and a slash: swarm/
     names: Partial<Record<LabelKey, string>>;

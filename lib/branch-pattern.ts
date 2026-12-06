@@ -1,18 +1,12 @@
-// Branch patterns as GitHub's rulesets write them (fnmatch with paths): `*`
-// matches within one path segment, `**/` any number of segments, none
-// included, and `?` one character. The settings' `projects.branching.pattern` is one,
-// so the pattern in the config can be the same as the ruleset's that protects
-// those branches (`project/**/*`). The swarm names a project's branch by
-// putting the project's identifier in place of the `**/` and its name, as a
-// slug, in place of the `*`: `project/**/*` names
-// `project/P-COU-45/wan-lora-pairs-f7a71afe93f7`.
+// Branch names and pull request text the settings write as templates, with a
+// field such as `%{project.id}` or `%{issue.slug}` where the item's own goes.
+// A branch template also says which branches are the swarm's: each field is
+// one path segment's worth of text, so `project/%{project.id}/%{project.slug}`
+// is GitHub's ruleset pattern `project/*/*`, the one to protect them with.
 
-const SEGMENT_CHARS = /^[a-z0-9][a-z0-9*?/._-]*$/;
+const FIELD = /%\{([^}]*)\}/g;
 
-/** The pattern a setting means: a bare prefix (`project/`) is every branch below it. */
-export const normalPattern = (setting: string): string => (setting.endsWith('/') ? `${setting}**/*` : setting);
-
-/** A regular expression that matches exactly the branches `pattern` does. */
+/** A regular expression that matches exactly the branches a ruleset pattern does (fnmatch with paths: `*`, `**`, `?`). */
 export function patternRegex(pattern: string): RegExp {
   let out = '';
   for (let i = 0; i < pattern.length; i += 1) {
@@ -30,24 +24,27 @@ export function patternRegex(pattern: string): RegExp {
   return new RegExp(`^${out}$`);
 }
 
-// The branch `pattern` gives a project: its identifier in place of `**/`, its slug in place of `*`.
-export const branchName = (pattern: string, identifier: string, slug: string): string => pattern.replace('**/', () => `${identifier}/`).replace('*', () => slug);
+/** The ruleset pattern a branch template names: each field a `*`. */
+export const globOf = (template: string): string => template.replace(FIELD, '*').replace(/\*+/g, '*');
+
+/** A template with each field filled from `fields`. A link left with no address is its text alone. */
+export const fill = (template: string, fields: Record<string, string>): string =>
+  template.replace(FIELD, (whole, field: string) => fields[field] ?? whole).replace(/\[([^\]]*)\]\(\)/g, '$1').trim();
+
+/** Text as a branch name segment: lower case, a hyphen for anything else. */
+export const slugify = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
 
 /**
- * Why a setting can't be a project branch pattern, or null when it can. It
- * must name each project's branch (one whole-segment `**` for the project's
- * identifier, then one `*` in the last segment for its slug, and no `?`), and
- * the name it gives must match it.
+ * Why a setting can't be a branch template, or null when it can: a folder of its own first, then only
+ * text a branch name may have and the fields in `sample`, `needs` among them, and the names it gives
+ * must match the pattern it says it is. `sample` has a value for each field, to try it with.
  */
-export function whyNotPattern(setting: string): string | null {
-  const pattern = normalPattern(setting);
-  if (!SEGMENT_CHARS.test(pattern)) return 'only lower-case letters, digits, hyphens, dots, underscores, slashes and wildcards';
-  if (/[^/]\*\*|\*\*(?!\/)/.test(pattern)) return '`**` only as a whole segment (`**/`)';
-  const parts = pattern.split('**/');
-  if (parts.length !== 2) return 'exactly one `**/`, where the project\'s identifier goes';
-  if (pattern.includes('?')) return 'no `?`: the swarm has to name each branch from the pattern';
-  const last = parts[1]!;
-  if (parts[0]!.includes('*') || last.includes('/') || (last.match(/\*/g) ?? []).length !== 1) return 'exactly one `*` besides `**/`, in the last segment, where the project\'s slug goes';
-  if (!patternRegex(pattern).test(branchName(pattern, 'P-ABC-1', 'a-name-abc123'))) return 'the branch names it gives must match it';
+export function whyNotBranch(setting: string, sample: Record<string, string>, needs: string): string | null {
+  const unknown = [...setting.matchAll(FIELD)].find((m) => !(m[1]! in sample));
+  if (unknown) return `no such field as ${unknown[0]} (${Object.keys(sample).map((f) => `%{${f}}`).join(', ')})`;
+  if (!/^[a-z0-9._/-]*$/.test(setting.replace(FIELD, ''))) return 'only lower-case letters, digits, hyphens, dots, underscores and slashes besides its fields';
+  if (!/^[a-z0-9._-]+\//.test(setting)) return 'a folder of its own before any field ("project/")';
+  if (!setting.includes(`%{${needs}}`)) return `%{${needs}}, which tells one branch from another`;
+  if (!patternRegex(globOf(setting)).test(fill(setting, sample))) return 'the branch names it gives must match it';
   return null;
 }

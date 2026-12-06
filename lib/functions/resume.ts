@@ -17,6 +17,7 @@
 import { NEEDS_HUMAN, READY_STAGES, agentOf, freeFor, hoursSince, isReviewOnly, isSwarmPull, labelNames, linkedTo, providers, refText, whyNotResumable, workItemOf } from '../rules.ts';
 import { age, board, partOf, passedOver, returnedFrom, url } from '../work.ts';
 import { jobBase } from '../projects.ts';
+import { issueJob } from '../issues.ts';
 import type { ImplementItemOffer, ImplementOffer, ImplementPullOffer } from './jobs.ts';
 import type { Ctx, SwarmFunction } from './types.ts';
 import type { PullRequest } from '../hosts/types.ts';
@@ -68,7 +69,7 @@ export default {
     if (mine) {
       out.push({
         ref: mine.number, why: null, focus: focused.of(mine), mine: true, lock: mine.number,
-        offer: async (): Promise<ImplementItemOffer> => ({ job: 'implement', issue: mine.number, title: mine.title, ...url(mine), ...partOf(mine, open), resumed: true, ...await returnedFrom(view, mine), ...await jobBase(view, mine) }),
+        offer: async (): Promise<ImplementItemOffer> => ({ job: 'implement', issue: mine.number, title: mine.title, ...url(mine), ...partOf(mine, open), resumed: true, ...await returnedFrom(view, mine), ...issueJob(mine), ...await jobBase(view, mine) }),
       });
     }
     return out;

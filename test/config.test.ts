@@ -55,15 +55,26 @@ test('config: a deployment renames the namespace and a label, and the rest follo
   assert.deepEqual([resolveConfig().linear.states.started, cfg.linear.states.started, cfg.linear.states.cancelled], [null, 'In Dev', null]);
   assert.equal(resolveConfig({ linear: { states: { started: 'In Dev' } } }).linear.states.started, 'In Dev');
   // Projects ship the old way unless the settings say otherwise, and the switch is one word: the pattern has a default.
-  assert.deepEqual(cfg.projects.branching, { strategy: 'none', pattern: 'project/**/*', pulls: { labels: [], title: '%{project.id}: Ship %{project.name}', body: 'Shipping %{project.name} [%{project.name}](%{project.url})' } });
-  assert.deepEqual(resolveConfig({ projects: { branching: { strategy: 'project_branches' } } }).projects.branching, { strategy: 'project_branches', pattern: 'project/**/*', pulls: { labels: [], title: '%{project.id}: Ship %{project.name}', body: 'Shipping %{project.name} [%{project.name}](%{project.url})' } });
+  assert.deepEqual(cfg.projects.branching, { strategy: 'none', pattern: 'project/%{project.id}/%{project.slug}', pulls: { labels: [], title: '%{project.id}: Ship %{project.name}', body: 'Shipping %{project.name} [%{project.name}](%{project.url})' } });
+  assert.deepEqual(cfg.issues.branching, { pattern: 'issue/%{issue.id}/%{issue.slug}', pulls: { labels: [], title: '%{issue.name}', body: 'Closes %{issue.id}.' } });
+  assert.equal(resolveConfig({ issues: { branching: { pulls: { title: '%{issue.name} (part of %{project.id})', body: 'Closes [%{issue.id}](%{issue.url}).' } } } }).issues.branching.pulls.title, '%{issue.name} (part of %{project.id})', 'a title may name the project, and a body link the item');
+  assert.deepEqual(resolveConfig({ projects: { branching: { strategy: 'project_branches' } } }).projects.branching, { strategy: 'project_branches', pattern: 'project/%{project.id}/%{project.slug}', pulls: { labels: [], title: '%{project.id}: Ship %{project.name}', body: 'Shipping %{project.name} [%{project.name}](%{project.url})' } });
 });
 
 test('config: a mistake is named, not ignored', () => {
   const bad = (given, re) => assert.throws(() => resolveConfig(given), re);
   bad({ lables: {} }, /lables: no such setting/);
   bad({ projects: { branching: { strategy: 'feature_branches' } } }, /projects\.branching\.strategy must be project_branches or none/);
-  bad({ projects: { branching: { pattern: 'project/**' } } }, /projects\.branching\.pattern must be a branch pattern.*whole segment/);
+  bad({ projects: { branching: { pattern: 'project/**/*' } } }, /projects\.branching\.pattern must name each branch: only lower-case/);
+  bad({ projects: { branching: { pattern: 'project/%{project.name}/%{project.slug}' } } }, /projects\.branching\.pattern must name each branch: no such field as %\{project\.name\}/);
+  bad({ projects: { branching: { pattern: '%{project.id}/%{project.slug}' } } }, /a folder of its own/);
+  bad({ projects: { branching: { pattern: 'project/%{project.slug}/%{project.id}' } } }, /must end in %\{project\.slug\}/);
+  bad({ issues: { branching: { pattern: 'issue/%{issue.slug}' } } }, /issues\.branching\.pattern must name each branch: %\{issue\.id\}/);
+  bad({ issues: { branching: { pattern: 'project/%{issue.id}/%{issue.slug}' } } }, /issues\.branching\.pattern must name other branches than projects\.branching\.pattern/);
+  bad({ issues: { branching: { pulls: { title: '%{issue.key}' } } } }, /issues\.branching\.pulls\.title: no such field as %\{issue\.key\}/);
+  bad({ issues: { branching: { pulls: { body: 'For %{issue.id}.' } } } }, /issues\.branching\.pulls\.body must close its item/);
+  bad({ issues: { branching: { pulls: { body: 'Closes %{issue.id} and ABC-9.' } } } }, /issues\.branching\.pulls\.body must close its item and nothing else/);
+  bad({ issues: { branching: { bodyPrefix: 'Closes %{issue.id}.' } } }, /issues\.branching\.bodyPrefix: no such setting/);
   bad({ projectBranches: 'project/' }, /projectBranches: no such setting/);
   bad({ projects: { branching: { pulls: { title: '%{project.key}: Ship %{project.name}' } } } }, /projects\.branching\.pulls\.title: no such field as %\{project\.key\}/);
   bad({ projects: { branching: { pulls: { title: '' } } } }, /projects\.branching\.pulls\.title must be a string/);
