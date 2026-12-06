@@ -11,6 +11,7 @@
 
 import { readFileSync } from 'node:fs';
 import { config, configPath } from '../config.ts';
+import { PATTERN } from '../projects.ts';
 import { FOCUS, bodyBlockers, labelNames, oldName } from '../rules.ts';
 import type { Client } from '../client.ts';
 import type { Blocker } from '../rules.ts';
@@ -68,6 +69,17 @@ export class LabelGroupTaken extends Error {
 
 export { STAGES };
 export const closedStage = (stage: string) => ['completed', 'cancelled', 'qa'].includes(stage);
+/**
+ * Whether an open blocker still holds up an item that waits on it. One in
+ * Code Complete has merged into its project's branch (PROTOCOL.md, "Project
+ * branches"), so it no longer holds up work in the same project, which starts
+ * from that branch; work outside the project waits until the project lands on
+ * the base branch, and so does the project's work in another repository,
+ * whose branch of the project is not this one. With project branches off,
+ * Code Complete blocks like any open state. A closed blocker never holds anything up.
+ */
+export const stillBlocks = (blocker: { state: string; stage?: string; project?: string | null; repo?: string }, item: { project?: string | null; repo?: string }) =>
+  blocker.state === 'open' && !(Boolean(PATTERN) && blocker.stage === 'code-complete' && Boolean(blocker.project) && blocker.project === item.project && blocker.repo === item.repo);
 
 /**
  * What items moved between trackers used to be called: `{ "OLD-12":
@@ -110,6 +122,9 @@ export const currentKey = (ref: AnyRef, map: MovedMap = moved()): AnyRef => (isK
  * The issue-shaped client the rules read, from a work item provider: the
  * filters, focus, blockers and lookups every tracker shares.
  */
+/** What blockers() reads of an item: its key, and its id, description and project where it has them. */
+type Blocked = { key: Key; id?: string; body?: string | null; project?: string | null; repo?: string };
+
 export function workItems(provider: WorkItemProvider, { map = moved() }: { map?: MovedMap } = {}) {
   assertProvider(provider);
   const { repo } = provider;
@@ -129,6 +144,22 @@ export function workItems(provider: WorkItemProvider, { map = moved() }: { map?:
     const name = `${ref.repo ?? repo}#${ref.number}`;
     const now = map[name];
     return list.find((i) => (now ? i.key === now : i.aliases.includes(name))) ?? null;
+  }
+
+  /** The open items an item names as its blockers, by its description or a relation, and whether each still holds it up. */
+  async function named(item: Blocked): Promise<{ key: Key; blocks: boolean }[]> {
+    const open = new Map<Key, boolean>();
+    for (const ref of bodyBlockers(item.body)) {
+      const other = await find(ref);
+      if (other && other.state === 'open' && other.id !== item.id) open.set(other.key, stillBlocks(other, item));
+    }
+    for (const r of (await provider.relations(item.key)).blockedBy) {
+      if (!r.open) continue;
+      // Another team's item isn't in this list: its project's branch isn't this one's, so it holds the item up until it lands.
+      const other = await find({ key: r.key });
+      open.set(r.key as Key, stillBlocks(other ?? { state: 'open', stage: r.stage, project: null }, item));
+    }
+    return [...open].map(([key, blocks]) => ({ key, blocks }));
   }
 
   return {
@@ -169,6 +200,8 @@ export function workItems(provider: WorkItemProvider, { map = moved() }: { map?:
       for (const n of [...new Set([name, oldName(name)])].filter((x): x is string => Boolean(x))) await provider.removeLabel(key(ref), n);
     },
     setStage: (ref: AnyRef, stage: Stage) => provider.setStage(key(ref), stage),
+    /** Whether the tracker has somewhere for `stage`: a team may have no Code Complete state. */
+    hasStage: async (stage: Stage) => (provider.hasStage ? provider.hasStage(stage) : true),
     comments: (ref: AnyRef) => provider.comments(key(ref)),
     comment: (ref: AnyRef, md: string) => provider.comment(key(ref), md),
     ownsComment: (id: string) => provider.ownsComment(id),
@@ -176,19 +209,12 @@ export function workItems(provider: WorkItemProvider, { map = moved() }: { map?:
     events: (ref: AnyRef) => provider.labelEvents(key(ref)),
     /**
      * What still blocks an item, as keys: the open items its "blocked by"
-     * relations name, and those its description names after "Blocked by". A
-     * GitHub issue the description names that no item came from was closed
-     * before the move, so it blocks nothing.
+     * relations name, and those its description names after "Blocked by", but
+     * for those in Code Complete in its own project (stillBlocks). A GitHub issue the description
+     * names that no item came from was closed before the move, so it blocks
+     * nothing.
      */
-    blockers: async (item: { key: Key; id?: string; body?: string | null }): Promise<Key[]> => {
-      const open = new Set<Key>();
-      for (const ref of bodyBlockers(item.body)) {
-        const other = await find(ref);
-        if (other && other.state === 'open' && other.id !== item.id) open.add(other.key);
-      }
-      for (const r of (await provider.relations(item.key)).blockedBy) if (r.open) open.add(r.key as Key);
-      return [...open];
-    },
+    blockers: async (item: Blocked): Promise<Key[]> => (await named(item)).filter((r) => r.blocks).map((r) => r.key),
     /** The open items its "blocking" relations say wait on this one. Descriptions' side: rules.ts, blockGraph. */
     blocking: async (item: { key: Key }) => (await provider.relations(item.key)).blocking.filter((r) => r.open).map((r) => r.key),
     relate: (ref: AnyRef, kind: Parameters<WorkItemProvider['relate']>[1], keys: AnyRef[]) => provider.relate(key(ref), kind, keys.map(key)),

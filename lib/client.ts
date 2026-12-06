@@ -41,8 +41,9 @@ export interface ClientReads {
   inQA?(): Promise<WorkItem[]>;
   labelledItems?(name: string): Promise<WorkItem[]>;
   subIssues(ref: Ref, depth?: number): Promise<Key[]>;
-  blockers(item: Pick<WorkItem, 'key'> & Partial<Pick<WorkItem, 'id' | 'body'>>): Promise<string[]>;           // keys, or `#12` and `owner/name#12` from the host
+  blockers(item: Pick<WorkItem, 'key'> & Partial<Pick<WorkItem, 'id' | 'body' | 'project' | 'repo'>>): Promise<string[]>;           // keys, or `#12` and `owner/name#12` from the host
   blocking(item: Pick<WorkItem, 'key'>): Promise<string[]>;
+  hasStage?(stage: Stage): Promise<boolean>;                  // whether the tracker has a state for it: a team may have no Code Complete
   links(ref: Ref): Promise<{ url: string; title: string }[]>;
   comments(ref: Ref): Promise<(Comment | HostComment)[]>;   // a work item's, or the host's on a PR
   events(ref: Ref): Promise<(LabelEvent | HostEvent)[]>;
@@ -96,6 +97,7 @@ export function joinClient(gh: CodeHost, provider: WorkItemProvider, { map = mov
     openIssues: items.openIssues,
     subIssues: items.subIssues,
     blockers: items.blockers,
+    hasStage: items.hasStage,
     blocking: items.blocking,
     inQA: items.inQA,
     labelledItems: items.labelledItems,

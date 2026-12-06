@@ -10,6 +10,7 @@
 import { config } from './config.ts';
 import type { LabelKey } from './settings.ts';
 import type { Gate } from './functions/types.ts';
+import { isProjectBranch, landsProject } from './projects.ts';
 
 /** A label as the host and the trackers give it, or by name alone. */
 export type LabelLike = string | { name: string };
@@ -346,10 +347,12 @@ export const openParents = (items: Item[]) => new Set(items.filter((i) => i.stat
 
 /**
  * The item `item` is a part of, or null: its parent, while that is In Progress
- * (PROTOCOL.md, "Splitting a work item"). A parent in any other state is a
- * grouping of the owner's, and its sub-issues are work of their own.
+ * (PROTOCOL.md, "Splitting a work item"), or Code Complete because its parts
+ * merged into its project's branch (projects.ts). A parent in any other state
+ * is a grouping of the owner's, and its sub-issues are work of their own.
  */
-export const splitFrom = <T extends Item>(item: Pick<Item, 'parent'>, open: T[]): T | null => (item.parent && open.find((i) => i.id === item.parent && i.stage === 'started')) || null;
+export const splitFrom = <T extends Item>(item: Pick<Item, 'parent'>, open: T[]): T | null =>
+  (item.parent && open.find((i) => i.id === item.parent && (i.stage === 'started' || i.stage === 'code-complete'))) || null;
 
 /**
  * Why `me` may not claim this work item, or null when it may.
@@ -553,7 +556,8 @@ export function reviewedStatus(pr: Pull, reviews: ReviewLike[] = [], gates: read
     ?? { state: 'success', description: parts.map((p) => p.description).join('; ') };
 }
 
-const intoMain = (pr: Pull) => (pr.base?.ref ?? BASE_BRANCH) === BASE_BRANCH;
+// A PR into the base branch, or into a project's branch (projects.ts), which lands on it.
+const intoMain = (pr: Pull) => (pr.base?.ref ?? BASE_BRANCH) === BASE_BRANCH || isProjectBranch(pr.base?.ref);
 
 /**
  * Why `reviewed` waits for a required check, or null. GitHub counts a skipped
@@ -581,10 +585,11 @@ export function checkToWaitFor(required: string[], checks: CheckLike[]): string 
  * auto-merge off a PR that already has it; the others (a red check, a
  * conflict) GitHub waits out itself.
  *
- * `gated`: `reviewed` is a required check on main. GitHub then enforces the
- * verdict and the hold labels itself, so auto-merge goes on when the PR opens
- * and nothing but being a draft keeps it off. A PR into another branch is
- * gated by nothing, whatever main requires.
+ * `gated`: `reviewed` is a required check on the branch the PR merges into
+ * (work.ts, gated). GitHub then enforces the verdict and the hold labels
+ * itself, so auto-merge goes on when the PR opens and nothing but being a
+ * draft keeps it off. Only the base branch and a project's branch count: a
+ * PR into any other branch is gated by nothing, whatever it requires.
  */
 export function whyNotMerge(pr: Pull, { reviews = [], checks = [], gated = false }: PullFacts = {}): { why: string; held: boolean } | null {
   const names = labelNames(pr);
@@ -596,7 +601,7 @@ export function whyNotMerge(pr: Pull, { reviews = [], checks = [], gated = false
   const asks = verdictFunctions(pr, reviews).find((fn) => lastVerdict(pr, reviews, fn)?.verdict === 'changes');
   if (asks) return { why: asks === REVIEW ? 'its latest review asks for changes' : `its latest ${asks} verdict asks for changes`, held: true };
   if (!lastVerdict(pr, reviews)) return { why: 'not reviewed yet', held: false };
-  if (names.includes(CONFLICT)) return { why: `conflicts with ${BASE_BRANCH}`, held: false };
+  if (names.includes(CONFLICT)) return { why: `conflicts with ${pr.base?.ref ?? BASE_BRANCH}`, held: false };
   if (checks.some((c) => FAILED.has(c.conclusion ?? ''))) return { why: 'a failed check', held: false };
   return null;
 }
@@ -654,7 +659,9 @@ export function fixReasons(pr: Pull, { checks = [], reviews = [], pushedAt = nul
   if (names.includes(NEEDS_HUMAN)) return [];
   const reasons: string[] = [];
   if (!names.includes(HOLD)) {
-    if (names.includes(CONFLICT)) reasons.push(`conflicts with ${BASE_BRANCH}`);
+    // Not a project's own PR: a PR into its branch is squashed, which records no merge of the base branch,
+    // so that conflict is a person's, and on the desk (projects.ts, keepProjects).
+    if (names.includes(CONFLICT) && !landsProject(pr)) reasons.push(`conflicts with ${pr.base?.ref ?? BASE_BRANCH}`);
     const failed = checks.filter((c) => FAILED.has(c.conclusion ?? '')).map((c) => c.name);
     if (failed.length) reasons.push(`failed checks: ${[...new Set(failed)].join(', ')}`);
   }

@@ -27,7 +27,7 @@ import { providerFromEnv } from './lib/trackers/index.ts';
 import { joinClient } from './lib/client.ts';
 import { expectsLock, rolesFrom } from './lib/roles/index.ts';
 import { snapshot } from './lib/snapshot.ts';
-import { age, board, finishedParts, lastLabeled } from './lib/work.ts';
+import { age, board, codeCompleteParts, finishedParts, lastLabeled } from './lib/work.ts';
 import { keepAutoMerge, toolsKeepAutoMerge } from './lib/automerge.ts';
 import { trackVerified, verifiedLine, verifiedMarkers } from './lib/verified.ts';
 import { stallSection, suppressionsMarkers, trackSuppressions } from './lib/suppressions.ts';
@@ -38,6 +38,7 @@ import {
 } from './lib/rules.ts';
 import type { LabelLike } from './lib/rules.ts';
 import { isKey } from './lib/refs.ts';
+import { intoProject, keepProjects, landsProject, projectBranch } from './lib/projects.ts';
 import type { Key, Ref } from './lib/refs.ts';
 import type { JoinedClient } from './lib/client.ts';
 import type { Comment, WorkItem } from './lib/trackers/types.ts';
@@ -195,7 +196,6 @@ export async function sweep(
   const b = board(view);
   if (gh.findIssue) fixed.push(...await moveHandedOff(gh, issues));
   const linked = linkedPulls(pulls);
-  const gated = await b.gated();
   const released = new Set<Ref>(); // freed in this run: their wait starts now
 
   // Every PR an agent has touched keeps `swarm/pr`, so it stays the swarm's once the lock is off.
@@ -271,7 +271,7 @@ export async function sweep(
     Object.assign(fixedCounts, { auto_merge_on: 0, auto_merge_off: 0 });
     for (const pr of pulls.filter((p) => isSwarmPull(p) && (!p.draft || p.auto_merge))) {
       const detail = await b.detail(pr);
-      const kept = await keepAutoMerge(gh, pr, { ...detail, gated });
+      const kept = await keepAutoMerge(gh, pr, { ...detail, gated: await b.gated(pr.base?.ref) });
       if (!kept) continue;
       const author = providers(pr)[0] ?? 'nobody on it';
       const item = { number: pr.number, agent: agentOf(pr) };
@@ -306,10 +306,10 @@ export async function sweep(
   // the functions made. A review-only PR's checks aren't read.
   for (const pr of pulls.filter((p) => isReviewOnly(p) && !p.draft)) {
     const [reviews, commit] = await Promise.all([view.reviews(pr.number), view.commit(pr.head.sha)]);
-    states.set(pr.number, pullState(pr, { reviews, pushedAt: commit.commit.committer.date, gated }));
+    states.set(pr.number, pullState(pr, { reviews, pushedAt: commit.commit.committer.date, gated: await b.gated(pr.base?.ref) }));
   }
   for (const pr of pulls.filter((p) => isSwarmPull(p) && !p.draft)) {
-    states.set(pr.number, pullState(pr, { ...await b.detail(pr), gated }));
+    states.set(pr.number, pullState(pr, { ...await b.detail(pr), gated: await b.gated(pr.base?.ref) }));
   }
   const focused = await b.focusedAll();
   const ctx = { can: { has: () => true }, linked, parents: openParents(issues) };
@@ -367,6 +367,10 @@ export async function sweep(
     .map((pr) => ({ number: pr.number, state: states.get(pr.number) ?? (pr.draft ? 'draft' : 'waiting'), agent: agentOf(pr) }));
   const stored = deskState(desk, stateComment);
   const { lines: followed, linked: linkedPairs, merged } = await followPulls(gh, { pulls: pulls.filter((p) => !handsOff(p)), stored, now });
+  // Project branches (projects.ts): made, kept current with the base branch, and landed once their work is in.
+  // After followPulls, which moves what merged into a project's branch to Code Complete.
+  const projects = gh.findIssue ? await keepProjects(gh, { issues: await gh.openIssues(), pulls, label: SWARM_PR }) : { lines: [] as string[], flags: [] };
+  for (const f of projects.flags) flag('Project branches', f.key, f.line);
   // The verified commit, where some role's function walks merged work: without one, nothing ever gives a verdict.
   const walked = functions.some((f) => f.holds?.includes('qa'));
   const { waiting, verified, lines: verifiedLines } = walked && gh.findIssue
@@ -374,7 +378,7 @@ export async function sweep(
     : { waiting: {} as Record<Key, Waiting>, verified: null as Verified | null, lines: [] as string[] };
   // The lint suppressions per rule, and the rules that stall (suppressions.ts).
   const suppressions = await trackSuppressions(gh, { stored, now });
-  return { fixed, overdue, desk, stateComment, pulls: pullStates, issues: issueStates, locks, heartbeats, fixedCounts, labelled, followed, linked: linkedPairs, merges, waiting, verified, verifiedLines, suppressions };
+  return { fixed, overdue, desk, stateComment, pulls: pullStates, issues: issueStates, locks, heartbeats, fixedCounts, labelled, followed: [...followed, ...projects.lines], linked: linkedPairs, merges, waiting, verified, verifiedLines, suppressions };
 }
 
 const LINKED = /<!-- swarm-linked: (.*?) -->/s;
@@ -420,7 +424,9 @@ export function readLinked(body: string | null | undefined): string[] {
  * an item the owner sends back to Todo stays there. A merge also takes a
  * ui-review's verdict label off its item, whoever moved the item to Review: the
  * verdict was on what the base branch held before, so the item is walked again.
- * A PR may name an item by
+ * A PR into a project's branch moves the items it closes to Code Complete
+ * instead, and the project's own PR, its branch into the base branch, moves
+ * them on to Review or Done when it merges (projects.ts). A PR may name an item by
  * its key or by the GitHub issue it was copied from. An item split into
  * sub-issues follows those instead (finishSplit). Returns the lines to log,
  * the pairs recorded so far, and `merged`: the merges it followed into Review
@@ -454,13 +460,61 @@ export async function followPulls(
       await link(item, pr);
     }
   }
-  for (const pr of await gh.closedPulls()) {
+  // Where the tracker has no Code Complete state there is nowhere to move such an item: keepProjects says so on the desk.
+  const canComplete = async () => (await gh.hasStage?.('code-complete')) ?? true;
+  const closed = await gh.closedPulls();
+  for (const pr of closed) {
     if (!pr.merged_at || hoursSince(pr.merged_at, now) > 48) continue;
+    // A project's own PR landed its branch: what had merged into the branch by then moves on now. Once (a
+    // `branch>pr` entry in `seen`), and not what merged into the branch after it did: that is not on the base
+    // branch, and lands with the project's next PR. A split item waits with a part of it that does.
+    if (landsProject(pr)) {
+      const landed = `${pr.head.ref}>${pr.number}`;
+      if (seen.has(landed)) continue;
+      const open = await gh.openIssues();
+      const late = new Set<Ref>();
+      for (const after of closed.filter((p) => p.merged_at && p.merged_at > pr.merged_at! && p.base.ref === pr.head.ref)) {
+        for (const ref of closingIssues(after.body)) {
+          const item = await find(ref);
+          if (item) late.add(item.number);
+        }
+      }
+      const isLate = (i: WorkItem) => late.has(i.number) || open.some((p) => p.parent === i.id && late.has(p.number));
+      for (const item of open.filter((i) => i.stage === 'code-complete' && projectBranch(i) === pr.head.ref && !isLate(i))) {
+        const moved = `${item.number}>${pr.number}`;
+        if (seen.has(moved)) continue;
+        const stage = await gh.setStage(item.number, needsQA(item, open) ? 'qa' : 'completed');
+        await link(item, pr);
+        seen.add(moved);
+        lines.push(`${item.number} is ${stage === 'qa' ? 'in Review' : 'Done'}: PR #${pr.number} landed its project on ${pr.base.ref}.`);
+        if (stage === 'qa') {
+          intoReview(item, pr);
+          lines.push(...await unwalk(gh, item, `PR #${pr.number} merged`));
+        }
+      }
+      seen.add(landed);
+      continue;
+    }
     for (const ref of closingIssues(pr.body)) {
-      const item = await find(ref);
+      // The list leaves out finished work: one the tracker's own GitHub link moved to Done on a merge into a
+      // project's branch is read by its key, to come back to Code Complete.
+      const item = await find(ref) ?? (intoProject(pr) && isKey(ref) ? await gh.issue(ref) : null);
       if (!item) continue;
       const moved = `${item.number}>${pr.number}`;
       if (seen.has(moved)) continue;
+      // Merged into its project's branch: done there, but not yet on the base branch, so Code Complete rather than
+      // Review. One the tracker's own GitHub link closed on the merge comes back to it, once.
+      if (intoProject(pr)) {
+        if (item.stage === 'cancelled') continue;
+        if (item.stage !== 'code-complete') {
+          if (!(await canComplete())) continue; // followed once the tracker has the state
+          await gh.setStage(item.number, 'code-complete');
+          lines.push(`${item.number} is Code Complete: PR #${pr.number} merged into ${pr.base.ref}.`);
+        }
+        await link(item, pr);
+        seen.add(moved);
+        continue;
+      }
       if (item.state !== 'open') {
         // In Review already: the tracker's own link to GitHub, or a person, moved it before this run saw the merge.
         if (item.stage !== 'qa') continue;
@@ -506,13 +560,21 @@ async function unwalk(gh: Pick<JoinedClient, 'removeLabel'>, item: WorkItem, why
  * agent or an open PR is still on it. Once for the same sub-issues (an
  * `item>part+part` entry in `seen`), so one the owner sends back stays until
  * it has new ones. It doesn't matter who closed the last: Linear's own GitHub
- * integration usually does, before the sweep sees the merge.
+ * integration usually does, before the sweep sees the merge. One in a project
+ * whose parts have all merged into the project's branch (Code Complete, or
+ * closed) goes to Code Complete itself, and on with them when the project lands.
  */
 async function finishSplit(gh: SweepGh, { pulls, seen }: { pulls: PullRequest[]; seen: Set<string> }): Promise<string[]> {
   const lines: string[] = [];
   const linked = linkedPulls(pulls);
   const open = await gh.openIssues();
   for (const item of open.filter((i) => i.stage === 'started' && !handsOff(i) && !providers(i).length && !linkedTo(linked, i).length)) {
+    const inBranch = projectBranch(item) ? await codeCompleteParts(gh, item) : null;
+    if (inBranch) {
+      await gh.setStage(item.number, 'code-complete');
+      lines.push(`${item.number} is Code Complete: its sub-issues merged into ${projectBranch(item)}.`);
+      continue;
+    }
     const parts = await finishedParts(gh, item);
     if (!parts) continue;
     const done = `${item.number}>${parts.map((p) => p.number).sort().join('+')}`;

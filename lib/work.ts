@@ -5,6 +5,7 @@
 
 import { isKey } from './trackers/index.ts';
 import { snapshot } from './snapshot.ts';
+import { inBranch, landsProject } from './projects.ts';
 import {
   BASE_BRANCH, FOCUS, REVIEWED, blockGraph, canonical, closingIssues, downstream, handsOff, isReviewable, linkedPulls,
   partOfIssues, priorityRank, providers, refsOf, splitFrom, uiVerdictIn, workItemOf,
@@ -54,7 +55,7 @@ export interface Board {
   byRef(): Promise<Map<Ref, WorkItem>>;
   linked(): Promise<Map<Ref, PullRequest[]>>;
   detail(pr: PullRequest): Promise<PullDetail>;
-  gated(): Promise<boolean>;
+  gated(base?: string): Promise<boolean>;
   pullFocus(pr: PullRequest): Promise<Ref | null>;
   itemHandsOff(pr: PullRequest): Promise<boolean>;
   seen(o: { me: string; scope?: Asked }): Promise<SeenPull[]>;
@@ -93,8 +94,12 @@ export function board(given: ClientReads): Board {
       const [checks, reviews, commit] = await Promise.all([view.checks(pr.head.sha), view.reviews(pr.number), view.commit(pr.head.sha)]);
       return { checks, reviews, pushedAt: commit.commit.committer.date };
     },
-    /** With `reviewed` required on the base branch, GitHub holds the merge for the verdict itself. */
-    gated: once(async () => (await view.requiredChecks()).includes(REVIEWED)),
+    /**
+     * With `reviewed` required on the branch a PR merges into (the base
+     * branch unless told: a project's branch has rules of its own), GitHub
+     * holds the merge for the verdict itself. The snapshot reads each branch once.
+     */
+    gated: async (base?: string) => (await view.requiredChecks(base)).includes(REVIEWED),
     /**
      * The item in focus that puts a PR in focus, or null: one it closes or is
      * part of is in focus. It may name the item by its key or by the GitHub
@@ -105,6 +110,13 @@ export function board(given: ClientReads): Board {
       for (const n of [...closingIssues(pr.body), ...partOfIssues(pr.body)]) {
         const owner = byRef.has(n) ? focused.of(byRef.get(n)!) : null;
         if (owner != null) return owner;
+      }
+      // A project's own PR closes nothing: it is in focus through any item of its branch that is.
+      if (landsProject(pr)) {
+        for (const item of (await b.open()).filter((i) => inBranch(i, pr.head.ref))) {
+          const owner = focused.of(item);
+          if (owner != null) return owner;
+        }
       }
       return null;
     },
@@ -212,6 +224,16 @@ export async function finishedParts(gh: Pick<ClientReads, 'subIssues' | 'findIss
   // A part the tracker can't find throws here, as it always has.
   const parts = (await Promise.all((await gh.subIssues(item.number, 1)).map((k) => gh.findIssue!(k)))) as WorkItem[];
   return parts.every((p) => p.state !== 'open') && parts.some((p) => p.stage !== 'cancelled') ? parts : null;
+}
+
+/**
+ * The sub-issues of an item that was split, once each has merged into its
+ * project's branch: every one Code Complete or closed, one at least Code
+ * Complete (projects.ts). Else null.
+ */
+export async function codeCompleteParts(gh: Pick<ClientReads, 'subIssues' | 'findIssue'>, item: Pick<Item, 'number'>): Promise<WorkItem[] | null> {
+  const parts = (await Promise.all((await gh.subIssues(item.number, 1)).map((k) => gh.findIssue!(k)))) as WorkItem[];
+  return parts.every((p) => p.state !== 'open' || p.stage === 'code-complete') && parts.some((p) => p.stage === 'code-complete') ? parts : null;
 }
 
 /**

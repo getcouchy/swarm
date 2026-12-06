@@ -13,6 +13,8 @@ build only the fix its feedback asks for (see "Where the work is"). A work item'
 "blocked by" relation names, and those its description names after
 "Blocked by" (`{{KEY}}-40`, a key the item had before a move, or `#640` for the
 GitHub issue a work item was copied from); it is blocked while any of them
-is open. A GitHub issue that no work item was copied from was
+is open{{#if projectBranches}}, but for one in {{state.codeComplete}} in the same project, whose code is on the
+project's branch already (see "Project branches"). In a project, the job's
+`base` is the project's branch: start from it, and open your PR into it{{/if}}. A GitHub issue that no work item was copied from was
 closed before the work moved, and blocks nothing. Before any of those,
 take whatever your repository's `AGENTS.md` puts ahead of the queue.

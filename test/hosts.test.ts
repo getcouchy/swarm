@@ -48,6 +48,7 @@ const ANSWERS: Record<string, Untyped> = {
   'GET /repos/o/r/issues/40/events': [{ event: 'labeled', label: label('swarm/pr'), created_at: '2026-11-29T10:01:00Z', actor: user('codex-bot[bot]', 'Bot') }],
   'GET /repos/o/r/labels': [label('swarm/pr'), label('bug')],
   'GET /repos/o/r/collaborators/owner/permission': { permission: 'admin' },
+  'GET /repos/o/r/git/commits/sha40': { sha: 'sha40', tree: { sha: 'tree40' } },
   'GET /repos/o/r/git/ref/heads/main': { ref: 'refs/heads/main', object: { sha: 'sha40', type: 'commit' } },
   'GET /repos/o/r/contents/app/lint.json?ref=sha40': { type: 'file', encoding: 'base64', content: Buffer.from('{"a.ts":{}}').toString('base64') },
   'GET /search/issues?q=repo%3Ao%2Fr+is%3Apr+is%3Amerged+label%3A%22keep%22+merged%3A%3E%3D2026-11-01': { total_count: 2, items: [] },
@@ -73,6 +74,10 @@ function github() {
       json = page > 1 ? (Array.isArray(answer) ? [] : { ...answer, check_runs: [] }) : answer;
     } else if (path === '/graphql') {
       json = { data: { ok: true } };
+    } else if (path === '/repos/o/r/merges' && body.head === 'clash') {
+      return { ok: false, status: 409, headers: { get: () => null }, text: async () => 'Merge conflict' };
+    } else if (path === '/repos/o/r/merges' && body.head === 'same') {
+      return { ok: true, status: 204, headers: { get: () => null }, json: async () => null, text: async () => '' };
     } else {
       json = { id: 99, ...body };
     }
@@ -136,6 +141,22 @@ async function hostContract(make: (opts: { fetchImpl: typeof fetch; dryRun?: boo
     'POST /repos/o/r/issues/40/labels', 'POST /repos/o/r/issues/40/comments', 'POST /repos/o/r/statuses/sha40', 'POST /repos/o/r/pulls/40/reviews', 'POST /graphql',
   ], 'no read for the id of a PR it listed');
   assert.deepEqual(writes.map((w) => w.body?.labels ?? w.body?.body ?? w.body?.state ?? w.body?.variables), [['swarm/hold'], 'Holding.', 'success', 'Meets its checks.', { id: 'PR_40', method: 'SQUASH' }]);
+
+  // A project's branch: made from a commit, the base branch merged into it (or a conflict said), and its PR opened.
+  const branched = api.sent.length;
+  await host.createBranch('project/abc', 'sha40');
+  assert.equal(await host.mergeBranch('project/abc', 'main', 'Merge main into project/abc'), 'merged');
+  assert.equal(await host.mergeBranch('project/abc', 'same', 'x'), 'up to date');
+  assert.equal(await host.mergeBranch('project/abc', 'clash', 'x'), 'conflict');
+  await host.createPull({ title: 'Ship it', head: 'project/abc', base: 'main', body: 'Lands it.', draft: true });
+  await host.createCommit('sha40', 'Start it');
+  await host.markReady(40);
+  assert.deepEqual(api.sent.slice(branched).map((w) => [`${w.method} ${w.path}`, w.body?.ref ?? w.body?.head ?? w.body?.tree ?? w.body?.variables?.id ?? null]), [
+    ['POST /repos/o/r/git/refs', 'refs/heads/project/abc'], ['POST /repos/o/r/merges', 'main'], ['POST /repos/o/r/merges', 'same'],
+    ['POST /repos/o/r/merges', 'clash'], ['POST /repos/o/r/pulls', 'project/abc'],
+    ['GET /repos/o/r/git/commits/sha40', null], ['POST /repos/o/r/git/commits', 'tree40'], ['POST /graphql', 'PR_40'],
+  ]);
+  assert.equal(api.sent.find((w) => w.path === '/repos/o/r/pulls')?.body.draft, true);
 
   // A dry run reads as usual and writes nothing.
   const dry = github();

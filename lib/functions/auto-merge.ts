@@ -21,9 +21,9 @@ export default {
 
   async candidates(view, ctx) {
     const b = board(view);
-    const gated = await b.gated();
     const out = [];
     for (const { pr, checks, reviews } of await b.seen(ctx)) {
+      const gated = await b.gated(pr.base?.ref);
       const held = !isReviewOnly(pr) && mergeHeld(pr, { reviews, checks, gated });
       // Taking auto-merge off comes first across repositories: it stops held work merging.
       if (held) {
@@ -39,10 +39,10 @@ export default {
   /** Auto-merge left wrong: on for a PR now held, off for longer than `limits.review` on one that should have it. */
   async overdue(view, { now, limits }) {
     const b = board(view);
-    const gated = await b.gated();
     const out = [];
     for (const pr of (await b.every()).filter((p) => isSwarmPull(p) && !p.draft)) {
       const { checks, reviews, pushedAt } = await b.detail(pr);
+      const gated = await b.gated(pr.base?.ref);
       const author = providers(pr)[0] ?? 'nobody on it';
       const item = { number: pr.number, agent: agentOf(pr) };
       const held = mergeHeld(pr, { reviews, checks, gated });

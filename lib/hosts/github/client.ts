@@ -186,6 +186,23 @@ export function client({ token, repo, dryRun = false, log = console.error, fetch
     compare,
     /** Whether commit `head` has commit `base` in its history (or is it). */
     contains: async (head, base) => ['ahead', 'identical'].includes((await compare(base, head)).status),
+    createBranch: (name, sha) => api('POST', '/git/refs', { ref: `refs/heads/${name}`, sha }),
+    /** GitHub answers 201 with the merge commit, 204 when `base` has `head` already, and 409 on a conflict. */
+    mergeBranch: async (base, head, message) => {
+      try {
+        return (await api('POST', '/merges', { base, head, commit_message: message })) ? 'merged' : 'up to date';
+      } catch (e) {
+        if ((e as HttpError).status === 409) return 'conflict';
+        throw e;
+      }
+    },
+    createPull: ({ title, head, base, body, draft = false }) => api('POST', '/pulls', { title, head, base, body, draft }),
+    /** GitHub opens no pull request for a branch with nothing on it: this commit, with its parent's tree, is something. */
+    createCommit: async (parent, message) => {
+      const { tree } = await api('GET', `/git/commits/${parent}`);
+      return (await api('POST', '/git/commits', { message, tree: tree.sha, parents: [parent] }))?.sha ?? null;
+    },
+    markReady: async (n) => graphql('mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { clientMutationId } }', { id: await idOf(n) }),
     statuses: (sha) => all(`/commits/${sha}/statuses`),
     setStatus: (sha, status) => api('POST', `/statuses/${sha}`, status),
     pull,

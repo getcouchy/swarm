@@ -47,6 +47,7 @@ What a work item's state means here:
 | Backlog | not ready: being broken down, or waiting on the owner's approval |
 | Todo | ready for an agent to take |
 | In Progress, In Review | an agent has it, or a pull request for it is open, or it is split and its sub-issues are being built (see "Splitting a work item"); with none of these, it is ready again |
+| Code Complete | a pull request that closes it merged into its project's branch, and the project hasn't landed on `main` yet (see "Project branches"). It still counts as open, but no agent takes it, and it no longer holds up work in the same project |
 | Needs Human | waiting on a person: an agent asked a question only they can answer, or needs a step only they can take (see "When to call a person"); no agent takes it |
 | Review | waiting on the owner's review; no agent builds on it or reviews it, and only a ui tick takes it, to walk it in a browser first (see "UI ticks"). Either a pull request that closes it merged and the owner is walking its acceptance criteria (QA), and it blocks nothing; or it is a technical design whose pull request waits for the owner to merge it, and it blocks until then |
 | Done | a pull request that closes it merged, and it needed no QA or passed it |
@@ -54,7 +55,9 @@ What a work item's state means here:
 
 The owner moves work from Backlog to Todo; that is the approval. The tools
 move it to In Progress when an agent claims it, and the sweep moves it from
-Todo to In Progress while a pull request for it is open. Nothing moves work
+Todo to In Progress while a pull request for it is open. A pull request
+into a project's branch moves the items it closes to Code Complete when it merges,
+and the project's own pull request into `main` moves them all on, as below, when it merges. Nothing moves work
 out of Backlog but the owner, even with a pull request open for it, except the
 parts an agent splits approved work into. When a pull request that closes it merges, the sweep
 moves it to Review if it changes what people see and use, and to Done if not:
@@ -169,7 +172,7 @@ Every label this protocol owns starts with `swarm/` on GitHub, and is in the
 | `swarm/design` | break it down, and design it in getcouchy/couchy-design: spec and wireframes (see "PM ticks"); no tick builds it meanwhile | the owner only |
 | `swarm/tech-design` | write the technical design for a merged spec, with its proposed issue sequence (see "Architect ticks"); no tick builds it, and no pm tick takes it. It stays on: the design is done when the work item is (Done, once the design's PR merges) | the owner, or couchy-design's hand-off workflow when a spec merges |
 | `swarm/qa` | when its closing PR merges, the work item goes to Review, not Done (see "Where the work is") | an agent or the owner; only the owner removes it |
-| `swarm/blocked` | the work item waits on other work: an open blocker, for views to filter on; ask for the blockers yourself before taking work. Not the Needs Human state, which waits on a person | the sweep only; it takes off any it finds without an open blocker |
+| `swarm/blocked` | the work item waits on other work: an open blocker, for views to filter on (one in Code Complete in the item's own project doesn't count); ask for the blockers yourself before taking work. Not the Needs Human state, which waits on a person | the sweep only; it takes off any it finds without an open blocker |
 | `swarm/needs-human` | on a PR: a real fork or a step only a person can take; pages the owner and holds the merge. A work item goes to the Needs Human state instead | an agent, after its comment |
 | `swarm/hold` | holds a PR's merge for a wait an agent can end; pages nobody | an agent, with a comment |
 | `swarm/hands-off` | the owner is handling this work item or PR: no agent starts, fixes, continues, reviews or merges it | the owner only |
@@ -309,7 +312,9 @@ the top and do the next, until the tick ends (see "When a tick ends"):
    "blocked by" relation names, and those its description names after
    "Blocked by" (`COU-40`, a key the item had before a move, or `#640` for the
    GitHub issue a work item was copied from); it is blocked while any of them
-   is open. A GitHub issue that no work item was copied from was
+   is open, but for one in Code Complete in the same project, whose code is on the
+   project's branch already (see "Project branches"). In a project, the job's
+   `base` is the project's branch: start from it, and open your PR into it. A GitHub issue that no work item was copied from was
    closed before the work moved, and blocks nothing. Before any of those,
    take whatever your repository's `AGENTS.md` puts ahead of the queue.
 5. Otherwise there is nothing to do, even if work outside focus is ready.
@@ -424,7 +429,8 @@ only steps 1 to 3, the pull request steps.
 
 ## While you are on a work item
 
-- Open the pull request early, as a draft if need be, with
+- Open the pull request early, as a draft if need be, into the branch the
+  job's `base` names (its project's branch, else `main`), with
   `Closes COU-<n>` in its body, a link to the work item, and the `swarm/pr`
   label. Work that needs a second PR is split first ("Splitting a work item");
   `Part of COU-<n>` alone leaves what is left where nothing tracks it.
@@ -442,6 +448,45 @@ only steps 1 to 3, the pull request steps.
 - New work you find goes into Linear as a work item in Backlog, never as a
   GitHub issue, written as "Writing a work item" says. The owner decides when
   it is ready.
+
+## Project branches
+
+A work item in a Linear project is built on that project's own branch,
+`project/**/*<id>` (`<id>` is the project's short id, the end of its
+Linear address), not on `main`. The project lands on `main` all at
+once, when its last work is done. Work in no project goes straight to
+`main` as before.
+
+- **Starting.** `next` gives the branch as the job's `base`. Start your branch
+  from it and open your PR into it. The sweep makes the branch when the
+  project's first work is ready, and opens the project's PR into `main`
+  with it as a draft, so no check runs on it until the project is done. If
+  the branch isn't there yet, make it from `main`
+  (`git push origin origin/main:refs/heads/<base>`); the sweep opens the
+  draft once your first PR has merged into it.
+- **Merging.** A PR into a project's branch is reviewed and merged like any
+  other, and its merge moves the items it closes to Code Complete.
+  Work in the same project that was waiting on them is unblocked at once, and
+  starts from the project's branch, which has their code. Work outside the
+  project keeps waiting until the project lands.
+- **Keeping current.** The sweep merges `main` into each project's branch
+  whenever `main` moves on, but for one whose PR is ready and can merge as
+  it is. It never rebases one, since open PRs are built on it. A merge that
+  conflicts is listed on the Agent desk for a person to resolve: someone who
+  may push to the branch merges `main` into it and pushes that merge
+  commit itself. Never do it in a PR into the branch: that is squashed, which
+  records no merge, so the conflict comes back.
+- **Landing.** The project's PR, "Ship <project>", is a draft until every
+  open item of the project in a repository is in Code Complete. The
+  sweep then marks it ready and puts `swarm/pr` on it. Leave the draft alone
+  until then. Once ready, it is reviewed and merged like any other, and its merge moves each of those items to
+  Review or Done, as a single item's merge would. An item still in
+  Backlog or Todo in the project holds the landing back: finish it, or take it
+  out of the project.
+- **Checks.** A repository may run its slowest checks only on the project's
+  PR, not on each PR into its branch (its `AGENTS.md` says so). A failure
+  there is fixed on a branch from the project's branch, in a PR into it, as
+  the fix job's `how` says: push nothing to the project's branch itself.
 
 ## Writing a work item
 
@@ -983,7 +1028,8 @@ that one first.
   every session starts from the same work item, spec and code. Several agents
   may hold items with the same `area/*` label at once; the label says what
   part of the product an item is in. If two PRs touch the same lines, the second to merge
-  gets `conflicts-with-main` and its author merges `main` in (step 1).
+  gets `conflicts-with-main` and its author merges the branch it goes into in, `main` or its
+  project's branch, as the fix job's reason names (step 1).
 - Sessions that share one name share one label, so they can't tell each
   other's locks apart. Give every scheduled task or coordinator that should
   work on its own a name of its own; sessions that do share a name tick one

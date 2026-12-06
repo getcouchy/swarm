@@ -7,9 +7,11 @@ import type { Key, RepoName } from '../refs.ts';
  * Where a work item is. `qa` is its own stage whatever the tracker files it under: its PR has
  * merged, so no agent takes it, and it blocks nothing. `needs-human` is too: it waits on a person
  * (an agent's needs-human), so no agent takes it until the owner moves it on; it is open, and blocks
- * what waits on it.
+ * what waits on it. `code-complete` is open too: its pull request is open with an ok review, and
+ * the sweep moves it there and back (ready.ts). No agent starts it, and it blocks nothing: what
+ * waits on it builds on its branch.
  */
-export const STAGES = ['backlog', 'unstarted', 'started', 'needs-human', 'qa', 'completed', 'cancelled'] as const;
+export const STAGES = ['backlog', 'unstarted', 'started', 'code-complete', 'needs-human', 'qa', 'completed', 'cancelled'] as const;
 export const PRIORITIES = ['urgent', 'high', 'medium', 'low', 'none'] as const;
 export type Stage = (typeof STAGES)[number];
 export type Priority = (typeof PRIORITIES)[number];
@@ -29,6 +31,8 @@ export interface WorkItem {
   aliases: (string | number)[]; // what PRs and descriptions may still call it (moved.json): old keys, and an old GitHub issue's number
   parent: string | null;       // the parent item's `id`
   project: string | null;      // the tracker's id for the project (the epic) it is in
+  projectSlug?: string | null; // the project's short id that never changes (Linear's slugId), which names its branch (projects.ts)
+  projectName?: string | null; // the project's name, for its pull request's title
   cycle: string | null;        // the tracker's id for the cycle it is in, current or not
   sprint: boolean;             // in the team's current cycle
   created_at: string;
@@ -39,7 +43,7 @@ export interface WorkItem {
 /** `body` is Markdown; the protocol's `<!-- … -->` markers survive in it. */
 export interface Comment { id: string; body: string; created_at: string; updated_at: string }
 /** An item on the other end of a relation. */
-export interface Related { key: string; open: boolean }
+export interface Related { key: string; open: boolean; stage?: Stage }   // stage: where the item is, when the tracker has read it
 export interface LabelEvent { event: 'labeled' | 'unlabeled'; label: { name: string }; created_at: string }
 
 export interface NewItem {
@@ -64,6 +68,7 @@ export interface WorkItemProvider {
   addLabel(key: Key, name: string): Promise<void>;  // no-op when present; throws LabelGroupTaken for a group that takes one
   removeLabel(key: Key, name: string): Promise<void>;   // no-op when absent
   setStage(key: Key, stage: Stage): Promise<Stage>;     // where it is now: `completed` for `qa` without a Review state
+  hasStage?(stage: Stage): Promise<boolean>;            // whether setStage can move an item there: a team may have no Code Complete state
   comments(key: Key): Promise<Comment[]>;               // oldest first
   comment(key: Key, md: string): Promise<Comment | null>;
   ownsComment(id: string): boolean;

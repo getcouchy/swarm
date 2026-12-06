@@ -13,6 +13,7 @@
 import { READY_STAGES, hoursSince, isReady, labelNames, openParents, providers, refText, whyNotClaimable } from '../rules.ts';
 import { PASSED, age, board, isSweeps, partOf, passedOver, returnedFrom, startOrder, url } from '../work.ts';
 import { cameBack } from '../verified.ts';
+import { jobBase } from '../projects.ts';
 import type { ImplementItemOffer } from './jobs.ts';
 import type { SwarmFunction } from './types.ts';
 
@@ -63,7 +64,7 @@ export default {
         const focus = focused.of(issue);
         return {
           ref: issue.number, why: null, focus, weight: back(issue) ? 2 : 1, lock: issue.number,
-          offer: async (): Promise<ImplementItemOffer> => ({ job: 'implement', issue: issue.number, title: issue.title, ...url(issue), ...partOf(issue, open), labels: labelNames(issue), focus, ...await returnedFrom(view, issue) }),
+          offer: async (): Promise<ImplementItemOffer> => ({ job: 'implement', issue: issue.number, title: issue.title, ...url(issue), ...partOf(issue, open), labels: labelNames(issue), focus, ...await returnedFrom(view, issue), ...await jobBase(view, issue) }),
         };
       });
     return [...ordered, ...skipped.map((s) => ({ ...s, focus: null }))];

@@ -5,6 +5,7 @@
   "repos": ["getcouchy/couchy", "getcouchy/couchy-agent"],
   "designRepo": "getcouchy/couchy-design",
   "baseBranch": "main",
+  "projectBranches": "project/**/*",
   "labels": {
     "namespace": "swarm/",
     "aliases": {
@@ -35,7 +36,7 @@
       "getcouchy/couchy-agent": "COU",
       "getcouchy/agent-runner": "COU"
     },
-    "states": { "qa": "Review", "needsHuman": "Needs Human" },
+    "states": { "qa": "Review", "needsHuman": "Needs Human", "codeComplete": "Code Complete" },
     "workspace": "couchy"
   },
   "moved": "moved.json",

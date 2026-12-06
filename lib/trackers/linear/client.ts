@@ -17,8 +17,9 @@
 // 30-day token), LINEAR_ACCESS_TOKEN (a token minted elsewhere) or
 // LINEAR_API_KEY (a personal key: the swarm acts as that person).
 // LINEAR_QA_STATE names the state that is the `qa` stage, and
-// LINEAR_NEEDS_HUMAN_STATE the one that is `needs-human` (else the settings'
-// `linear.states`: Review and Needs Human unless they say otherwise).
+// LINEAR_NEEDS_HUMAN_STATE the one that is `needs-human`, and LINEAR_CODE_COMPLETE_STATE
+// the one that is `code-complete` (else the settings' `linear.states`: Review, Needs Human
+// and Code Complete unless they say otherwise).
 // DRY_RUN=true logs writes without making them.
 
 import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -82,7 +83,7 @@ export function linearPlace(name: string): { group: string; child: string } | nu
 const groupTaken = (e: LinearError) => e.errors?.find((x) => /not exclusive/i.test(x.message ?? ''));
 
 const ITEM = `id identifier title description priority url createdAt updatedAt
-  state { id name type } labels(first: 20) { nodes { id name retiredAt parent { name } } } parent { id } cycle { id isActive } project { id }`;
+  state { id name type } labels(first: 20) { nodes { id name retiredAt parent { name } } } parent { id } cycle { id isActive } project { id name slugId }`;
 const COMMENT = 'id body createdAt updatedAt';
 
 /** What `ITEM` asks Linear for, field for field: if the two disagree, the mistake is here. */
@@ -99,7 +100,7 @@ interface IssueNode {
   labels: { nodes: { id: string; name: string; retiredAt: string | null; parent: { name: string } | null }[] };
   parent: { id: string } | null;
   cycle: { id: string; isActive: boolean } | null;
-  project: { id: string } | null;
+  project: { id: string; name?: string; slugId?: string } | null;
 }
 
 /** A GraphQL answer: the data, or what went wrong. */
@@ -157,6 +158,7 @@ export interface LinearOptions {
   defaultRepo?: string;
   qaState?: string;
   humanState?: string;
+  codeState?: string;
   map?: MovedMap;
   apiUrl?: string;
   dryRun?: boolean;
@@ -233,7 +235,7 @@ const ASK_AGAIN = 15_000;
 const FINISHED = ['completed', 'canceled', 'duplicate'];
 
 export function linearClient({
-  auth, team, repo, defaultRepo = repo, qaState = config.linear.states.qa, humanState = config.linear.states.needsHuman, map = moved(), apiUrl = API,
+  auth, team, repo, defaultRepo = repo, qaState = config.linear.states.qa, humanState = config.linear.states.needsHuman, codeState = config.linear.states.codeComplete, map = moved(), apiUrl = API,
   dryRun = false, log = console.error, fetchImpl = fetch,
   sleep = (ms: number) => new Promise((r) => setTimeout(r, ms)), now = () => Date.now(), shared = sharedReads(),
 }: LinearOptions): LinearProvider {
@@ -341,7 +343,8 @@ export function linearClient({
     const name = tag.slice(REPO_PREFIX.length);
     return name.includes('/') ? name : `${owner}/${name}`;
   };
-  const stageOf = (state: { name: string; type: string } | null | undefined): Stage => (state?.name === qaState ? 'qa' : state?.name === humanState ? 'needs-human' : STAGE_OF[state?.type ?? ''] ?? 'backlog');
+  const stageOf = (state: { name: string; type: string } | null | undefined): Stage => (state?.name === qaState ? 'qa' : state?.name === humanState ? 'needs-human'
+    : state?.name === codeState ? 'code-complete' : STAGE_OF[state?.type ?? ''] ?? 'backlog');
 
   // Work in Review has merged; a technical design there has not, so it still blocks.
   const closed = (stage: Stage, names: string[]) => closedStage(stage) && !(stage === 'qa' && names.includes(TECH_DESIGN));
@@ -367,6 +370,8 @@ export function linearClient({
       aliases: aliasesFor(raw.identifier, itemRepo, map),
       parent: raw.parent?.id ?? null,
       project: raw.project?.id ?? null,
+      projectSlug: raw.project?.slugId ?? null,
+      projectName: raw.project?.name ?? null,
       cycle: raw.cycle?.id ?? null,
       sprint: Boolean(raw.cycle?.isActive),
       created_at: raw.createdAt,
@@ -448,12 +453,13 @@ export function linearClient({
     return raw ? remember(shape(raw)) : item;
   }
 
-  // `qa` is the Review state, or Done in a team that has none; `needs-human` the Needs Human state, with no fallback;
-  // otherwise the first state of the type, by Linear's order, that is neither.
+  // `qa` is the Review state, or Done in a team that has none; `needs-human` the Needs Human state and `code-complete`
+  // the Code Complete state, with no fallback; otherwise the first state of the type, by Linear's order, that is none of them.
   const stateFor = (c: TeamContext, stage: Stage | string): StateNode | undefined => {
     if (stage === 'needs-human') return c.states.find((s) => s.name === humanState);
+    if (stage === 'code-complete') return c.states.find((s) => s.name === codeState);
     return (stage === 'qa' && c.states.find((s) => s.name === qaState))
-      || c.states.filter((s) => s.type === TYPE_OF[stage === 'qa' ? 'completed' : stage] && ![qaState, humanState].includes(s.name))
+      || c.states.filter((s) => s.type === TYPE_OF[stage === 'qa' ? 'completed' : stage] && ![qaState, humanState, codeState].includes(s.name))
         .sort((a, b) => a.position - b.position)[0];
   };
 
@@ -476,14 +482,15 @@ export function linearClient({
     return shared.relations ?? [];
   };
   // What isn't in the list is finished, or another team's.
-  const isOpen = async (key: string): Promise<boolean> => {
+  const related = async (key: string): Promise<{ key: string; open: boolean; stage?: Stage }> => {
     const listed = (await all()).find((i) => i.key === key);
-    if (listed || key.startsWith(`${team}-`)) return listed?.state === 'open';
+    if (listed || key.startsWith(`${team}-`)) return { key, open: listed?.state === 'open', ...(listed ? { stage: listed.stage } : {}) };
     if (!shared.others.has(key)) shared.others.set(key, fetchItem(key));
-    return (await shared.others.get(key))?.state === 'open';
+    const other = await shared.others.get(key);
+    return { key, open: other?.state === 'open', ...(other ? { stage: other.stage } : {}) };
   };
   const relations = async (key: string) => {
-    const named = (keys: string[]) => Promise.all(keys.map(async (k) => ({ key: k, open: await isOpen(k) })));
+    const named = (keys: string[]) => Promise.all(keys.map(related));
     const every = await links();
     return {
       blocking: await named(every.filter((r) => r.from === key).map((r) => r.to)),
@@ -531,6 +538,7 @@ export function linearClient({
         item = remember(shape(raw));
       }
     },
+    hasStage: async (stage) => Boolean(stateFor(await context(), stage)),
     setStage: async (key, stage) => {
       const item = await need(key);
       const to = stateFor(await context(), stage);
@@ -679,6 +687,7 @@ export function linearFromEnv(repo: string, env: NodeJS.ProcessEnv = process.env
     defaultRepo: [...teams].find(([, key]) => key === team)![0], // the first repository its team is named for
     qaState: env.LINEAR_QA_STATE || config.linear.states.qa,
     humanState: env.LINEAR_NEEDS_HUMAN_STATE || config.linear.states.needsHuman,
+    codeState: env.LINEAR_CODE_COMPLETE_STATE || config.linear.states.codeComplete,
     dryRun: env.DRY_RUN === 'true',
   });
 }
