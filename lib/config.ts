@@ -59,7 +59,11 @@ export const DEFAULTS: Defaults = {
       // (project/P-COU-45/wan-lora-pairs-f7a71afe93f7; branch-pattern.ts). Read under either
       // strategy, to know a project's branch when one is there.
       pattern: 'project/**/*',
-      prTemplate: {
+      // The project's pull request into baseBranch: the labels it carries, and its title and the first line of its
+      // body, where %{project.id}, %{project.name} and %{project.url} are the project's identifier, name and address
+      // in the tracker. GitHub shows a title as plain text, so a link belongs in the body.
+      pulls: {
+        labels: [],
         title: '%{project.id}: Ship %{project.name}',
         body: 'Shipping %{project.name} [%{project.name}](%{project.url})',
       },
@@ -207,10 +211,11 @@ function check(cfg: Raw): void {
   if (!['project_branches', 'none'].includes(branching.strategy)) fail('projects.branching.strategy must be project_branches or none');
   const notPattern = typeof branching.pattern === 'string' ? whyNotPattern(branching.pattern) : 'a string';
   if (notPattern) fail(`projects.branching.pattern must be a branch pattern as GitHub's rulesets write it ("project/**/*"): ${notPattern}`);
+  if (!Array.isArray(branching.pulls.labels) || branching.pulls.labels.some((l: unknown) => typeof l !== 'string' || !l)) fail('projects.branching.pulls.labels must be a list of label names');
   for (const key of ['title', 'body']) {
-    const at = `projects.branching.prTemplate.${key}`;
-    string(branching.prTemplate[key], at);
-    const noField = [...(branching.prTemplate[key] as string).matchAll(/%\{([^}]*)\}/g)].find((m) => !['project.id', 'project.name', 'project.url'].includes(m[1]!));
+    const at = `projects.branching.pulls.${key}`;
+    string(branching.pulls[key], at);
+    const noField = [...(branching.pulls[key] as string).matchAll(/%\{([^}]*)\}/g)].find((m) => !['project.id', 'project.name', 'project.url'].includes(m[1]!));
     if (noField) fail(`${at}: no such field as ${noField[0]} (%{project.id}, %{project.name}, %{project.url})`);
   }
   // A lower-case word and a slash: the Linear groups and the documents are built on it.

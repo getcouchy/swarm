@@ -205,7 +205,7 @@ export async function keepProjects(
     const name = project.projectName ?? branch;
     const done = items.filter((i) => DONE_HERE.has(i.stage));
     const coming = pulls.some((pr) => pr.base?.ref === branch); // an item's PR into the branch is still open
-    let pullRequest: Pick<PullRequest, 'number' | 'draft' | 'title' | 'body'> | null | undefined = pulls.find((pr) => mergesProject(pr) && pr.head?.ref === branch);
+    let pullRequest: Pick<PullRequest, 'number' | 'draft' | 'title' | 'body' | 'labels'> | null | undefined = pulls.find((pr) => mergesProject(pr) && pr.head?.ref === branch);
     // Not building on branches: a project with nothing on a branch and nothing coming into one costs no request.
     if (!building && !done.length && !coming && !pullRequest) continue;
     if (!(await headOf(gh, branch))) {
@@ -253,6 +253,9 @@ export async function keepProjects(
       if (!pullRequest) continue; // a dry run
       lines.push(`${branch}: opened draft #${pullRequest.number} to merge ${name} into ${BASE} once its work is in.`);
     }
+    // The settings' labels, on a PR opened before they were set too. One taken off by hand comes back.
+    const has = new Set((pullRequest.labels ?? []).map((l) => l.name));
+    for (const l of config.projects.branching.pulls.labels) if (!has.has(l)) await gh.addLabel(pullRequest.number, l);
     // Ready to merge: nothing of the project here is still to do or being built. Where new work is built on the
     // base branch, that is once nothing more is coming into the branch, for what is Code Complete on it.
     const ready = building ? done.length === items.length : done.length > 0 && !coming;
@@ -269,7 +272,7 @@ export async function keepProjects(
 }
 
 /**
- * A template of the settings' `projects.branching.prTemplate`, with the project's identifier (its short id where
+ * A template of the settings' `projects.branching.pulls`, with the project's identifier (its short id where
  * the tracker gives none), name and address in the tracker in place of `%{project.id}`, `%{project.name}` and
  * `%{project.url}`.
  */
@@ -282,17 +285,17 @@ function fill(template: string, project: InProject): string {
   return template.replace(/%\{([\w.]+)\}/g, (whole, field: string) => fields[field] ?? whole).trim();
 }
 
-/** The title of the project's pull request: the settings' `projects.branching.prTemplate.title`, filled in. */
-export const pullRequestTitle = (project: InProject): string => fill(config.projects.branching.prTemplate.title, project);
+/** The title of the project's pull request: the settings' `projects.branching.pulls.title`, filled in. */
+export const pullRequestTitle = (project: InProject): string => fill(config.projects.branching.pulls.title, project);
 
 /**
- * The body of the project's pull request: the settings' `projects.branching.prTemplate.body`, filled in (a title
+ * The body of the project's pull request: the settings' `projects.branching.pulls.body`, filled in (a title
  * shows no link, so this is where the project's is), then what it merges. Its merge moves each item on
  * (sweep.ts, followPulls).
  */
 export function pullRequestBody(project: InProject, items: Pick<WorkItem, 'number' | 'title'>[]): string {
   return [
-    fill(config.projects.branching.prTemplate.body, project),
+    fill(config.projects.branching.pulls.body, project),
     '',
     ...items.map((i) => `- ${i.number}: ${i.title}`),
     '',

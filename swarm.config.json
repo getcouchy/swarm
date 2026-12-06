@@ -5,7 +5,7 @@
   "repos": ["getcouchy/couchy", "getcouchy/couchy-agent"],
   "designRepo": "getcouchy/couchy-design",
   "baseBranch": "main",
-  "projects": { "branching": { "strategy": "project_branches", "pattern": "project/**/*" } },
+  "projects": { "branching": { "strategy": "project_branches", "pattern": "project/**/*", "pulls": { "labels": ["kind/project"] } } },
   "labels": {
     "namespace": "swarm/",
     "aliases": {

@@ -77,17 +77,35 @@ test('the sweep makes a project\'s branch once work is ready, with its PR into m
   assert.match(pullRequestBody(item(1, 'unstarted', linked), [item(1, 'unstarted')]), /^Shipping Graph functions \[Graph functions\]\(https:\/\/linear\.app\/couchy\/project\/graph-functions-abc\)\n\n- COU-1: Item 1\n/);
   assert.equal(pullRequestTitle(item(1, 'unstarted', { projectIdentifier: null })), 'abc: Ship Graph functions', 'a tracker that gives no identifier: its short id, as in the branch');
   // The title is the settings' to word.
-  const was = { ...config.projects.branching.prTemplate };
-  config.projects.branching.prTemplate = { title: '[%{project.id}](%{project.url}): Ships %{project.name}', body: 'Merges %{project.id}.' };
+  const was = { ...config.projects.branching.pulls };
+  config.projects.branching.pulls = { ...was, title: '[%{project.id}](%{project.url}): Ships %{project.name}', body: 'Merges %{project.id}.' };
   try {
     assert.equal(pullRequestTitle(item(1, 'unstarted', linked)), '[P-COU-7](https://linear.app/couchy/project/graph-functions-abc): Ships Graph functions');
     assert.match(pullRequestBody(item(1, 'unstarted'), [item(1, 'unstarted')]), /^Merges P-COU-7\.\n/, 'so is the body\'s first line');
   } finally {
-    config.projects.branching.prTemplate = was;
+    config.projects.branching.pulls = was;
   }
   const byHand = fakeHost({ branches: { 'project/P-COU-7/graph-functions-abc': { ahead: 0, behind: 0 } } });
   await keepProjects(byHand, { issues: [item(1, 'unstarted')], pulls: [], label: 'swarm/pr' });
   assert.deepEqual(byHand.calls, [], 'a branch made by hand gets its draft once something has merged into it');
+});
+
+test('projects.branching.pulls.labels go on the project\'s PR, a new one or one opened before they were set', async () => {
+  const was = config.projects.branching.pulls.labels;
+  config.projects.branching.pulls.labels = ['kind/project'];
+  try {
+    const fresh = fakeHost();
+    await keepProjects(fresh, { issues: [item(1, 'unstarted')], pulls: [], label: 'swarm/pr' });
+    assert.ok(fresh.calls.includes('label #90 kind/project'), 'a new draft');
+    const older = fakeHost({ branches: { 'project/P-COU-7/graph-functions-abc': { ahead: 1, behind: 0 } } });
+    await keepProjects(older, { issues: [item(1, 'unstarted')], pulls: [projectPull([item(1, 'unstarted')])], label: 'swarm/pr' });
+    assert.ok(older.calls.includes('label #90 kind/project'), 'a PR opened before');
+    const labelled = fakeHost({ branches: { 'project/P-COU-7/graph-functions-abc': { ahead: 1, behind: 0 } } });
+    await keepProjects(labelled, { issues: [item(1, 'unstarted')], pulls: [projectPull([item(1, 'unstarted')], { labels: [{ name: 'kind/project' }] })], label: 'swarm/pr' });
+    assert.ok(!labelled.calls.some((c: string) => c.startsWith('label')), 'one that has it: no request');
+  } finally {
+    config.projects.branching.pulls.labels = was;
+  }
 });
 
 test('the sweep merges main into a project\'s branch as main moves on, and puts a conflict on the desk', async () => {

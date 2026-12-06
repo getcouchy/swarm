@@ -62,7 +62,11 @@ export interface ProjectSettings {
   branching: {
     strategy: 'project_branches' | 'none';        // how a project's work ships: on its own branch, merged as one PR; or each PR into baseBranch
     pattern: string;                              // the projects' branches, as a ruleset pattern (project/**/*): <identifier>/<slug>
-    prTemplate: { title: string; body: string };  // the pull request template supporting placeholders: %{project.id}, %{project.name}, %{project.url}
+    pulls: {
+      labels: string[]; // the labels to apply to project pull requests
+      title: string;    // template for the pull request title; supported placeholders: %{project.id}, %{project.name}, %{project.url}
+      body: string;     // template for the pull request body (prefix only); supported placeholders: %{project.id}, %{project.name}, %{project.url}
+    }
   }
 }
 
