@@ -75,7 +75,7 @@ test('the sweep makes a project\'s branch once work is ready, with its PR into m
   assert.deepEqual(gh.made.map((p: Untyped) => [p.title, p.base]), [['P-COU-7: Ship Graph functions', 'main']], 'its title starts with the project\'s identifier');
   // A title shows no link, so the body's first line, the settings' template, links to the project; the items follow.
   const linked = { projectUrl: 'https://linear.app/couchy/project/graph-functions-abc' };
-  assert.match(pullRequestBody(item(1, 'unstarted', linked), [item(1, 'unstarted')]), /^Shipping Graph functions \[Graph functions\]\(https:\/\/linear\.app\/couchy\/project\/graph-functions-abc\)\n\n- COU-1: Item 1\n/);
+  assert.match(pullRequestBody(item(1, 'unstarted', linked), [item(1, 'unstarted')]), /^Shipping Graph functions \[Graph functions\]\(https:\/\/linear\.app\/couchy\/project\/graph-functions-abc\)\n\n- \[ \] COU-1: Item 1\n/);
   assert.match(gh.made[0].body, /^Shipping Graph functions Graph functions\n/, 'no address: no empty link, the name alone');
   assert.equal(pullRequestTitle(item(1, 'unstarted', { projectIdentifier: null })), 'abc: Ship Graph functions', 'a tracker that gives no identifier: its short id, as in the branch');
   // The title is the settings' to word.
@@ -149,7 +149,7 @@ test('once every open item of a project is Code Complete, the sweep marks the pr
   const ready = await keepProjects(gh, { issues: [item(1, 'code-complete'), item(3, 'code-complete')], pulls: draft, label: 'swarm/pr' });
   assert.deepEqual(ready.lines, ['project/P-COU-7/graph-functions-abc: #90 is ready to merge Graph functions into main.']);
   assert.deepEqual(gh.calls, ['edit #90', 'ready #90', 'label #90 swarm/pr'], 'agents review and merge it like any other');
-  assert.match(gh.made[0].body, /- COU-1: Item 1\n- COU-3: Item 3/, 'its body lists what it merges now');
+  assert.match(gh.made[0].body, /- \[x\] COU-1: Item 1\n- \[x\] COU-3: Item 3/, 'its body lists what it merges now, ticked');
   gh.calls.length = 0;
   const open = [{ ...draft[0], draft: false }];
   const again = await keepProjects(gh, { issues: [item(1, 'code-complete')], pulls: open as Untyped, label: 'swarm/pr' });
@@ -164,6 +164,13 @@ test('once every open item of a project is Code Complete, the sweep marks the pr
   await keepProjects(renamed, { issues: now, pulls: draft, label: 'swarm/pr' });
   assert.deepEqual(renamed.calls, ['edit #90']);
   assert.deepEqual([renamed.made[0].title, renamed.made[0].body], ['P-COU-7: Ship Graph pieces', pullRequestBody(now[0], now)]);
+  // An item ticks once it is Code Complete, and the draft's checklist follows it.
+  assert.match(pullRequestBody(now[0], now), /\n- \[x\] COU-1: Item 1\n- \[ \] COU-2: Item 2\n/);
+  renamed.calls.length = 0;
+  const later = [now[0], { ...now[1], stage: 'code-complete' }];
+  await keepProjects(renamed, { issues: later, pulls: [{ ...draft[0], title: pullRequestTitle(now[0]), body: pullRequestBody(now[0], now) }], label: 'swarm/pr' });
+  assert.match(renamed.made.at(-1).body, /\n- \[x\] COU-1: Item 1\n- \[x\] COU-2: Item 2\n/);
+  renamed.calls.length = 0;
   // What a reviewing bot adds below the sweep's own text is left, and is no reason to write the body again.
   renamed.calls.length = 0;
   await keepProjects(renamed, { issues: now, pulls: [{ ...draft[0], title: pullRequestTitle(now[0]), body: `${pullRequestBody(now[0], now)}\n\n---\nSummary by a bot` }], label: 'swarm/pr' });
@@ -224,7 +231,7 @@ test('projects.branching.strategy none: a branch with work on it is wound down, 
     const ready = await keepProjects(drained, { issues: [item(1, 'code-complete'), item(2, 'code-complete'), item(3, 'unstarted')], pulls: [draft] as Untyped, label: 'swarm/pr' });
     assert.deepEqual(ready.lines, ['project/P-COU-7/graph-functions-abc: #90 is ready to merge Graph functions into main.']);
     assert.deepEqual(drained.calls, ['edit #90', 'ready #90', 'label #90 swarm/pr']);
-    assert.match(drained.made[0].body, /- COU-1: Item 1\n- COU-2: Item 2\n\nMerging/, 'its body lists what it merges, not the work now built on main');
+    assert.match(drained.made[0].body, /- \[x\] COU-1: Item 1\n- \[x\] COU-2: Item 2\n\nMerging/, 'its body lists what it merges, not the work now built on main');
     // Merged: its items are no longer Code Complete, and the project's other work is main's. Nothing is asked again.
     const after = fakeHost({ branches: { 'project/P-COU-7/graph-functions-abc': { ahead: 5, behind: 1 } } });
     await keepProjects(after, { issues: [item(3, 'started')], pulls: [], label: 'swarm/pr' });

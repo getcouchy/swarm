@@ -284,14 +284,15 @@ export const pullRequestTitle = (project: InProject): string => fill(config.proj
 
 /**
  * The body of the project's pull request: the settings' `projects.branching.pulls.body`, filled in (a title
- * shows no link, so this is where the project's is), then what it merges. Its merge moves each item on
- * (sweep.ts, followPulls).
+ * shows no link, so this is where the project's is), then what it merges, as a checklist: an item is ticked once
+ * it is Code Complete, merged into the branch. The sweep writes it again as items move, while the PR is a draft.
+ * Its merge moves each item on (sweep.ts, followPulls).
  */
-export function pullRequestBody(project: InProject, items: Pick<WorkItem, 'number' | 'title'>[]): string {
+export function pullRequestBody(project: InProject, items: Pick<WorkItem, 'number' | 'title' | 'stage'>[]): string {
   return [
     fill(config.projects.branching.pulls.body, projectFields(project)),
     '',
-    ...items.map((i) => `- ${i.number}: ${i.title}`),
+    ...items.map((i) => `- [${DONE_HERE.has(i.stage) ? 'x' : ' '}] ${i.number}: ${i.title}`),
     '',
     'Merging it moves these items to Review or Done.',
   ].join('\n');
