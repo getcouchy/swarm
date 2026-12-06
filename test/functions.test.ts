@@ -235,6 +235,15 @@ test('a work item in a project is built on its project\'s branch: the job says w
   // A tracker with no Code Complete state has nowhere to put work merged into a project's branch: it is built on the base branch.
   const noState = await nextIn({ ...repo({ issues: [inProject] }), hasStage: async () => false }, { me: 'codex', role: 'general', doClaim: false });
   assert.deepEqual([noState.job, noState.base], ['implement', undefined]);
+  // Projects shipped the old way (branching.strategy: none): started or picked back up, the job names no base.
+  config.branching.strategy = 'none';
+  try {
+    const started = await nextIn(repo({ issues: [inProject] }), { me: 'codex', role: 'general', doClaim: false });
+    const resumed = await nextIn(repo({ issues: [held] }), { me: 'codex', role: 'general', doClaim: false });
+    assert.deepEqual([started.job, started.base, resumed.resumed, resumed.base], ['implement', undefined, true, undefined]);
+  } finally {
+    config.branching.strategy = 'project_branches';
+  }
 });
 
 test('a project\'s own PR is in focus through its items, and its fix goes into a PR of its own, not onto the project\'s branch', async () => {

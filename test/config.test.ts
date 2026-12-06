@@ -51,11 +51,17 @@ test('config: a deployment renames the namespace and a label, and the rest follo
   assert.equal(cfg.sweep.claimMinutes, 120);
   assert.equal(cfg.sweep.readyHours, 4, 'a setting left out keeps its default');
   assert.equal(cfg.linear.states.needsHuman, 'Needs Human');
+  // Projects ship the old way unless the settings say otherwise, and the switch is one word: the pattern has a default.
+  assert.deepEqual(cfg.branching, { strategy: 'none', pattern: 'project/**/*' });
+  assert.deepEqual(resolveConfig({ branching: { strategy: 'project_branches' } }).branching, { strategy: 'project_branches', pattern: 'project/**/*' });
 });
 
 test('config: a mistake is named, not ignored', () => {
   const bad = (given, re) => assert.throws(() => resolveConfig(given), re);
   bad({ lables: {} }, /lables: no such setting/);
+  bad({ branching: { strategy: 'feature_branches' } }, /branching\.strategy must be project_branches or none/);
+  bad({ branching: { pattern: 'project/**' } }, /branching\.pattern must be a branch pattern.*whole segment/);
+  bad({ projectBranches: 'project/' }, /projectBranches: no such setting/);
   bad({ tick: { minuets: 5 } }, /tick\.minuets: no such setting/);
   bad({ labels: { namespace: 'Swarm' } }, /labels\.namespace/);
   bad({ labels: { names: { hodl: 'x' } } }, /labels\.names\.hodl: no such label/);

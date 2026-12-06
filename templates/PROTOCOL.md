@@ -392,7 +392,7 @@ only {{step-range:fix:resume}}, the pull request steps.
 ## Project branches
 
 A work item in a Linear project is built on that project's own branch,
-`{{projectBranches}}<id>` (`<id>` is the project's short id, the end of its
+`{{projectBranches}}` (`<id>` is the project's short id, the end of its
 Linear address), not on `{{base}}`. The project lands on `{{base}}` all at
 once, when its last work is done. Work in no project goes straight to
 `{{base}}` as before.
@@ -428,6 +428,19 @@ once, when its last work is done. Work in no project goes straight to
   there is fixed on a branch from the project's branch, in a PR into it, as
   the fix job's `how` says: push nothing to the project's branch itself.
 {{/if}}
+{{#unless projectBranches}}
+## Project branches
+
+Projects are not built on branches of their own: every work item is built on
+`{{base}}`, and its PR goes into `{{base}}`. If a branch `{{projectBranches.pattern}}`
+is there from when they were, start nothing from it. The PRs already open into
+it are reviewed, fixed and merged like any other, and a conflict there is with
+that branch, as the fix job's reason names. The sweep lands it on `{{base}}` as
+one "Ship <project>" PR once none is left open; fix that PR on a branch from the
+project's branch, in a PR into it, and push nothing to the project's branch
+itself. A work item in {{state.codeComplete}} has merged into such a branch
+and waits for that: no agent takes it, and it holds up what waits on it until then.
+{{/unless}}
 
 ## Writing a work item
 

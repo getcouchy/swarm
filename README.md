@@ -118,6 +118,7 @@ two can't disagree.
 | `repos` | the repositories the swarm works in, the home repository first |
 | `designRepo` | where specs and technical designs are written |
 | `baseBranch` | the branch pull requests merge into |
+| `branching.strategy`, `branching.pattern` | how a project's work ships: `project_branches` (built on the project's own branch, which lands on `baseBranch` as one PR) or `none` (every PR into `baseBranch`); and what the projects' branches are called, as the ruleset that protects them writes it (`project/**/*`). Changing the strategy strands nothing: it decides where work that starts from now on goes, and a branch with work on it is still landed |
 | `labels.namespace`, `labels.names` | the prefix of every label the protocol owns (`swarm/`), and another name for any one of them |
 | `labels.conflict`, `review.status` | the label CI puts on a conflicting PR, and the commit status `reviewed.mjs` writes |
 | `labels.aliases` | names labels had before, which are still read and which the sweep renames |

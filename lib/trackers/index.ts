@@ -11,7 +11,7 @@
 
 import { readFileSync } from 'node:fs';
 import { config, configPath } from '../config.ts';
-import { PATTERN } from '../projects.ts';
+import { onProjectBranches } from '../projects.ts';
 import { FOCUS, bodyBlockers, labelNames, oldName } from '../rules.ts';
 import type { Client } from '../client.ts';
 import type { Blocker } from '../rules.ts';
@@ -75,11 +75,13 @@ export const closedStage = (stage: string) => ['completed', 'cancelled', 'qa'].i
  * branches"), so it no longer holds up work in the same project, which starts
  * from that branch; work outside the project waits until the project lands on
  * the base branch, and so does the project's work in another repository,
- * whose branch of the project is not this one. With project branches off,
- * Code Complete blocks like any open state. A closed blocker never holds anything up.
+ * whose branch of the project is not this one. Where work is not built on
+ * project branches (the strategy `none`, with a branch from before being
+ * wound down), what waits starts from the base branch, so Code Complete blocks
+ * like any open state until the branch lands. A closed blocker never holds anything up.
  */
 export const stillBlocks = (blocker: { state: string; stage?: string; project?: string | null; repo?: string }, item: { project?: string | null; repo?: string }) =>
-  blocker.state === 'open' && !(Boolean(PATTERN) && blocker.stage === 'code-complete' && Boolean(blocker.project) && blocker.project === item.project && blocker.repo === item.repo);
+  blocker.state === 'open' && !(onProjectBranches() && blocker.stage === 'code-complete' && Boolean(blocker.project) && blocker.project === item.project && blocker.repo === item.repo);
 
 /**
  * What items moved between trackers used to be called: `{ "OLD-12":

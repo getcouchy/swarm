@@ -1,7 +1,9 @@
 // node --test
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { baseFor, intoProject, keepProjects, landsProject, projectBranch } from '../lib/projects.ts';
+import { baseFor, intoProject, jobBase, keepProjects, landsProject, projectBranch } from '../lib/projects.ts';
+import { config } from '../lib/config.ts';
+import { stillBlocks } from '../lib/trackers/index.ts';
 import { branchName, normalPattern, patternRegex, whyNotPattern } from '../lib/branch-pattern.ts';
 import type { Untyped } from './untyped.ts';
 
@@ -118,6 +120,62 @@ test('without a Code Complete state the sweep keeps no project branches and says
   const gh = fakeHost({ stage: false });
   const { lines, flags } = await keepProjects(gh, { issues: [item(1, 'unstarted')], pulls: [], label: 'swarm/pr' });
   assert.deepEqual([lines, gh.calls, flags.map((f) => f.key)], [[], [], ['projects:no-state']]);
+});
+
+/** Run `fn` with projects shipped the old way (`branching.strategy: none`), then put the setting back. */
+async function withStrategyNone(fn: () => Promise<void>): Promise<void> {
+  const was = config.branching.strategy;
+  config.branching.strategy = 'none';
+  try {
+    await fn();
+  } finally {
+    config.branching.strategy = was;
+  }
+}
+
+test('branching.strategy none: new work is built on main, and nothing is made or asked for a project with no branch', async () => {
+  const blocker = item(1, 'code-complete');
+  assert.equal(stillBlocks(blocker, item(2, 'unstarted')), false, 'on project branches, Code Complete in the same project unblocks');
+  await withStrategyNone(async () => {
+    assert.equal(baseFor(item(1, 'unstarted')), 'main');
+    assert.deepEqual(await jobBase({}, item(1, 'unstarted')), {}, 'the job names no base: its PR goes into main');
+    assert.equal(projectBranch(item(1, 'unstarted')), 'project/abc', 'a branch from before is still known for what it is');
+    assert.ok(intoProject({ base: { ref: 'project/abc' } }) && landsProject({ head: { ref: 'project/abc' }, base: { ref: 'main' } }));
+    assert.equal(stillBlocks(blocker, item(2, 'unstarted')), true, 'what waits starts from main, so it waits for the branch to land');
+    const gh = fakeHost();
+    gh.branchHead = async () => { throw new Error('asked GitHub about a branch'); };
+    assert.deepEqual(await keepProjects(gh, { issues: [item(1, 'unstarted'), item(2, 'started')], pulls: [], label: 'swarm/pr' }), { lines: [], flags: [] });
+    assert.deepEqual(gh.calls, []);
+    const noState = fakeHost({ stage: false });
+    assert.deepEqual((await keepProjects(noState, { issues: [item(1, 'unstarted')], pulls: [], label: 'swarm/pr' })).flags, [], 'and no Code Complete state is nothing to say');
+  });
+  assert.equal(baseFor(item(1, 'unstarted')), 'project/abc', 'switched back, the next job is built on the project\'s branch again');
+});
+
+test('branching.strategy none: a branch with work on it is wound down, not stranded', async () => {
+  const draft = { number: 90, draft: true, head: { ref: 'project/abc' }, base: { ref: 'main' } };
+  const intoIt = { number: 71, draft: false, head: { ref: 'claude/cou-2' }, base: { ref: 'project/abc' } };
+  await withStrategyNone(async () => {
+    // COU-1 merged into the branch before the switch; COU-2's PR into it is still open; COU-3 is new work, built on main.
+    const issues = [item(1, 'code-complete'), item(2, 'started'), item(3, 'unstarted')];
+    const waiting = fakeHost({ branches: { 'project/abc': { ahead: 3, behind: 2 } } });
+    const kept = await keepProjects(waiting, { issues, pulls: [draft, intoIt] as Untyped, label: 'swarm/pr' });
+    assert.deepEqual([kept.lines, waiting.calls], [['project/abc: merged main into it.'], ['merge main into project/abc']], 'kept current, and a draft while a PR into it is open');
+    // That PR merged: nothing more is coming, so the branch lands, with what is on it. COU-3 doesn't hold it back.
+    const drained = fakeHost({ branches: { 'project/abc': { ahead: 4, behind: 0 } } });
+    const landed = await keepProjects(drained, { issues: [item(1, 'code-complete'), item(2, 'code-complete'), item(3, 'unstarted')], pulls: [draft] as Untyped, label: 'swarm/pr' });
+    assert.deepEqual(landed.lines, ['project/abc: #90 is ready to land Graph functions on main.']);
+    assert.deepEqual(drained.calls, ['edit #90', 'ready #90', 'label #90 swarm/pr']);
+    assert.match(drained.made[0].body, /- COU-1: Item 1\n- COU-2: Item 2\n\nMerging/, 'its body lists what it lands, not the work now built on main');
+    // Landed: its items are no longer Code Complete, and the project's other work is main's. Nothing is asked again.
+    const after = fakeHost({ branches: { 'project/abc': { ahead: 5, behind: 1 } } });
+    await keepProjects(after, { issues: [item(3, 'started')], pulls: [], label: 'swarm/pr' });
+    assert.deepEqual(after.calls, []);
+    // A PR that merges into the branch after it landed is on no PR into main: it gets a draft, and is marked ready at once.
+    const late = fakeHost({ branches: { 'project/abc': { ahead: 6, behind: 0 } } });
+    await keepProjects(late, { issues: [item(4, 'code-complete'), item(3, 'started')], pulls: [], label: 'swarm/pr' });
+    assert.deepEqual(late.calls, ['pull project/abc draft', 'edit #90', 'ready #90', 'label #90 swarm/pr']);
+  });
 });
 
 test('projectBranches is a branch pattern as GitHub\'s rulesets write it, and names each project\'s branch from it', () => {

@@ -452,7 +452,7 @@ only steps 1 to 3, the pull request steps.
 ## Project branches
 
 A work item in a Linear project is built on that project's own branch,
-`project/**/*<id>` (`<id>` is the project's short id, the end of its
+`project/<id>` (`<id>` is the project's short id, the end of its
 Linear address), not on `main`. The project lands on `main` all at
 once, when its last work is done. Work in no project goes straight to
 `main` as before.

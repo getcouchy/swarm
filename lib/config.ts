@@ -44,12 +44,20 @@ export const DEFAULTS: Defaults = {
   designRepo: null,
   // The branch pull requests merge into.
   baseBranch: 'main',
-  // Where a project's work merges before it lands on baseBranch as one pull
-  // request. A branch pattern as GitHub's rulesets write it, the same as the
-  // ruleset that protects those branches ("project/**/*"): the project's
-  // short id takes the place of its `*` (branch-pattern.ts; PROTOCOL.md,
-  // "Project branches"). null merges every pull request into baseBranch.
-  projectBranches: null,
+  // How a project's work ships (projects.ts; PROTOCOL.md, "Project branches").
+  branching: {
+    // "project_branches": a work item in a project is built on the project's own
+    // branch, and the project lands on baseBranch as one pull request. "none":
+    // every pull request goes into baseBranch. Changing it is safe at any time:
+    // it decides where work that starts from now on goes, and a project's
+    // branch that has work on it is still landed either way.
+    strategy: 'none',
+    // The projects' branches: a branch pattern as GitHub's rulesets write it,
+    // the same as the ruleset that protects them. The project's short id
+    // takes the place of its `*` (branch-pattern.ts). Read under either
+    // strategy, to know a project's branch when one is there.
+    pattern: 'project/**/*',
+  },
   labels: {
     // Every label the protocol owns starts with this, so a person can tell them from the product's.
     namespace: 'swarm/',
@@ -178,10 +186,9 @@ function check(cfg: Raw): void {
   if (!Array.isArray(cfg.repos)) fail('repos must be a list of owner/name');
   (cfg.repos as unknown[]).forEach((r, i) => repo(r, `repos[${i}]`));
   string(cfg.baseBranch, 'baseBranch');
-  if (cfg.projectBranches !== null) {
-    const why = typeof cfg.projectBranches === 'string' ? whyNotPattern(cfg.projectBranches) : 'a string';
-    if (why) fail(`projectBranches must be null, or a branch pattern as GitHub's rulesets write it ("project/**/*"): ${why}`);
-  }
+  if (!['project_branches', 'none'].includes(cfg.branching.strategy)) fail('branching.strategy must be project_branches or none');
+  const notPattern = typeof cfg.branching.pattern === 'string' ? whyNotPattern(cfg.branching.pattern) : 'a string';
+  if (notPattern) fail(`branching.pattern must be a branch pattern as GitHub's rulesets write it ("project/**/*"): ${notPattern}`);
   // A lower-case word and a slash: the Linear groups and the documents are built on it.
   if (!/^[a-z0-9][a-z0-9-]*\/$/.test(cfg.labels.namespace ?? '')) fail('labels.namespace must be lower-case letters, digits and hyphens, then a slash ("swarm/")');
   for (const [key, name] of Object.entries<string>(cfg.labels.names)) {
