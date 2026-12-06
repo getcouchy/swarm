@@ -467,6 +467,12 @@ once, as one pull request, when its last work is done. Work in no project goes s
   the branch isn't there yet, make it from `main`
   (`git push origin origin/main:refs/heads/<base>`); the sweep opens the
   draft once your first PR has merged into it.
+- **Work already open.** A PR that is open into `main` for a work item of a
+  project has its base changed to the project's branch by the sweep, whether
+  it was opened before the project had a branch or into `main` by
+  mistake. Its commits stay as they are. The sweep leaves one that is
+  `swarm/hands-off` or `swarm/review-only`, one an agent holds until the lock
+  is off, and one that also closes work outside the project.
 - **Merging.** A PR into a project's branch is reviewed and merged like any
   other, and its merge moves the items it closes to Code Complete.
   Work in the same project that was waiting on them is unblocked at once, and

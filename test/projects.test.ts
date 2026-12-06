@@ -32,6 +32,11 @@ function fakeHost({ branches = {} as Record<string, { ahead: number; behind: num
     mergeBranch: async (base: string, head: string) => { calls.push(`merge ${head} into ${base}`); return branches[base]!.conflict ? 'conflict' : 'merged'; },
     createPull: async (pr: Untyped) => { made.push(pr); calls.push(`pull ${pr.head}${pr.draft ? ' draft' : ''}`); return { number: 90, ...pr }; },
     createCommit: async (parent: string, message: string) => { calls.push(`commit on ${parent}: ${message}`); return 'start-sha'; },
+    editPull: async (n: number, patch: Untyped) => {
+      if (n === 77) throw new Error('PATCH /pulls/77: 422 {"message":"Validation Failed"}');
+      calls.push(`base #${n} ${patch.base}`);
+      return { number: n };
+    },
     markReady: async (n: number) => { calls.push(`ready #${n}`); },
     editIssue: async (n: number, patch: Untyped) => { calls.push(`edit #${n}`); made.push({ edited: n, ...patch }); },
     addLabel: async (n: number, name: string) => { calls.push(`label #${n} ${name}`); },
@@ -175,6 +180,41 @@ test('branching.strategy none: a branch with work on it is wound down, not stran
     const late = fakeHost({ branches: { 'project/P-COU-7/graph-functions-abc': { ahead: 6, behind: 0 } } });
     await keepProjects(late, { issues: [item(4, 'code-complete'), item(3, 'started')], pulls: [], label: 'swarm/pr' });
     assert.deepEqual(late.calls, ['pull project/P-COU-7/graph-functions-abc draft', 'edit #90', 'ready #90', 'label #90 swarm/pr']);
+  });
+});
+
+test('a pull request open into main for a project\'s work has its base changed to the project\'s branch', async () => {
+  const branch = 'project/P-COU-7/graph-functions-abc';
+  const open = (n: number, more: Untyped = {}): Untyped => ({ number: n, draft: false, head: { ref: `claude/pr-${n}` }, base: { ref: 'main' }, ...more });
+  const inProject = item(1, 'started');
+  const outside = item(9, 'started', { project: null, projectSlug: null });
+  const other = item(8, 'started', { project: 'p2', projectSlug: 'xyz', projectIdentifier: 'P-COU-8', projectName: 'Other' });
+  const pulls = [open(70), open(71), open(72), open(73, { base: { ref: 'release' } }), open(77)];
+  const moving = [
+    { pull: pulls[0], items: [inProject] },
+    { pull: pulls[1], items: [inProject, outside] }, // also closes work outside the project: main's
+    { pull: pulls[2], items: [] }, // closes nothing the tracker has open
+    { pull: pulls[3], items: [inProject] }, // into another branch already: somebody meant that
+    { pull: pulls[4], items: [inProject] }, // GitHub refuses it
+  ];
+  // The project has no branch yet: it is made, and the PR goes into it in the same run.
+  const gh = fakeHost();
+  const { lines, flags } = await keepProjects(gh, { issues: [inProject, outside, other], pulls, label: 'swarm/pr', moving });
+  assert.deepEqual(gh.calls.filter((c) => c.startsWith('base ')), [`base #70 ${branch}`]);
+  assert.ok(lines.includes(`#70: its base is now ${branch}, not main: it is work of Graph functions.`));
+  assert.deepEqual(pulls.map((p) => p.base.ref), [branch, 'main', 'main', 'release', 'main'], 'the rest of the run reads the PR where it now goes');
+  assert.deepEqual(flags.map((f) => f.key), ['projects:base:77']);
+  assert.match(flags[0].line, /#77 is work of Graph functions but goes into `main`, and its base could not be changed/);
+  // Done: the next run finds it in the branch and asks nothing.
+  const next = fakeHost({ branches: { [branch]: { ahead: 1, behind: 0 } } });
+  await keepProjects(next, { issues: [inProject], pulls: [pulls[0], { number: 90, draft: true, head: { ref: branch }, base: { ref: 'main' } }], label: 'swarm/pr', moving: [moving[0]] });
+  assert.deepEqual(next.calls, []);
+  // Projects shipped the old way: a PR into main stays there.
+  await withStrategyNone(async () => {
+    const off = fakeHost({ branches: { [branch]: { ahead: 1, behind: 0 } } });
+    const pull = open(74);
+    await keepProjects(off, { issues: [item(1, 'code-complete')], pulls: [pull, { number: 90, draft: true, head: { ref: branch }, base: { ref: 'main' } }], label: 'swarm/pr', moving: [{ pull, items: [inProject] }] });
+    assert.deepEqual(off.calls.filter((c) => c.startsWith('base ')), []);
   });
 });
 

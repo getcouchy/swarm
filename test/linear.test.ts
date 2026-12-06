@@ -10,7 +10,7 @@ import { focusOf } from '../lib/work.ts';
 import { projectBranch } from '../lib/projects.ts';
 import { queueOf } from '../lib/roles/lines.ts';
 import { next, run } from './runner.ts';
-import { findDesk, moveHandedOff, followPulls as followPullsOf, readLinked, writeDesk } from '../sweep.ts';
+import { findDesk, movablePulls, moveHandedOff, followPulls as followPullsOf, readLinked, writeDesk } from '../sweep.ts';
 import type { Untyped } from './untyped.ts';
 // The tests hand the sweep fakes and partial results, so these are loose here.
 const followPulls = followPullsOf as (...args: Untyped[]) => Untyped;
@@ -595,6 +595,22 @@ test('project branches: a merge into one makes its item Code Complete, unblocks 
   assert.deepEqual(fake.issues.map((i) => i.stateId), ['s-qa', 's-todo', 's-todo', 's-qa', 's-done', 's-done']);
   const again = await followPulls(t({ repo: 'getcouchy/couchy', closedPulls: async () => [...intoBranch, projectPull] }, client(fake)), { pulls: [], stored: `<!-- swarm-linked: ${JSON.stringify(after.linked)} -->`, now });
   assert.deepEqual(again.lines, [], 'each merge moves its items once');
+});
+
+test('project branches: the sweep may change the base of the agents\' own open PRs only, and knows each by the open items it closes', async () => {
+  const fake = fakeLinear({ states: [...STATES, QA_STATE], issues: [item(1, { stateId: 's-doing' }), item(2, { stateId: 's-doing' }), item(3, { stateId: 's-done' })] });
+  const gh = t({ repo: 'getcouchy/couchy' }, client(fake));
+  const pr = (number, body, labels = ['swarm/pr']): Untyped => ({ number, body, labels: labels.map((name) => ({ name })), head: { ref: `claude/${number}` }, base: { ref: 'main' } });
+  const movable = await movablePulls(gh, [
+    pr(70, 'Closes COU-1\n\nPart of COU-2'),
+    pr(71, 'Part of COU-2'),
+    pr(72, 'Closes COU-3'), // finished work: nothing open to place it by
+    pr(73, 'Closes COU-1', ['swarm/pr', 'swarm/hands-off']),
+    pr(74, 'Closes COU-1', ['swarm/review-only']),
+    pr(75, 'Closes COU-1', ['swarm/pr', 'swarm/agent/codex']),
+    pr(76, 'Closes COU-1', []),
+  ]);
+  assert.deepEqual(movable.map((m) => [m.pull.number, m.items.map((i) => i.number)]), [[70, ['COU-1']], [71, ['COU-2']], [72, []]]);
 });
 
 test('project branches: only what was in the branch merges with it, a finished item comes back, and another repository\'s blocker still blocks', async () => {

@@ -407,6 +407,12 @@ once, as one pull request, when its last work is done. Work in no project goes s
   the branch isn't there yet, make it from `{{base}}`
   (`git push origin origin/{{base}}:refs/heads/<base>`); the sweep opens the
   draft once your first PR has merged into it.
+- **Work already open.** A PR that is open into `{{base}}` for a work item of a
+  project has its base changed to the project's branch by the sweep, whether
+  it was opened before the project had a branch or into `{{base}}` by
+  mistake. Its commits stay as they are. The sweep leaves one that is
+  `{{l.handsOff}}` or `{{l.reviewOnly}}`, one an agent holds until the lock
+  is off, and one that also closes work outside the project.
 - **Merging.** A PR into a project's branch is reviewed and merged like any
   other, and its merge moves the items it closes to {{state.codeComplete}}.
   Work in the same project that was waiting on them is unblocked at once, and

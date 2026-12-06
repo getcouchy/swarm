@@ -202,6 +202,7 @@ export function client({ token, repo, dryRun = false, log = console.error, fetch
       const { tree } = await api('GET', `/git/commits/${parent}`);
       return (await api('POST', '/git/commits', { message, tree: tree.sha, parents: [parent] }))?.sha ?? null;
     },
+    editPull: (n, patch) => api('PATCH', `/pulls/${n}`, patch),
     markReady: async (n) => graphql('mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { clientMutationId } }', { id: await idOf(n) }),
     statuses: (sha) => all(`/commits/${sha}/statuses`),
     setStatus: (sha, status) => api('POST', `/statuses/${sha}`, status),

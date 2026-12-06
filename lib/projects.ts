@@ -34,6 +34,10 @@
 //   shows in one place and no check runs on it. It marks that PR ready once
 //   every open item of the project here is Code Complete (keepProjects), and
 //   its merge moves them on to Review or Done.
+// - A pull request that is open into the base branch for an item of a project
+//   (opened before the project had a branch, or into the wrong one since) has
+//   its base changed to the project's branch by the same sweep, so the project
+//   merges whole.
 
 import { branchName, normalPattern, patternRegex } from './branch-pattern.ts';
 import { config } from './config.ts';
@@ -126,6 +130,7 @@ export interface ProjectGh {
   createPull(pull: { title: string; head: string; base: string; body: string; draft?: boolean }): Promise<PullRequest | null>;
   createCommit(parent: string, message: string): Promise<string | null>;
   markReady(n: number): Promise<unknown>;
+  editPull(n: number, patch: { base: string }): Promise<unknown>;
   editIssue(n: number, patch: { body?: string }): Promise<unknown>;
   addLabel(ref: number, name: string): Promise<unknown>;
   hasStage?(stage: 'code-complete'): Promise<boolean>;
@@ -168,12 +173,20 @@ async function headOf(gh: ProjectGh, branch: string): Promise<string | null> {
  * its PR is marked ready once no PR into it is left open, for the items that
  * are Code Complete.
  *
+ * A pull request open into the base branch for work of a project that is
+ * built on its branch has its base changed to that branch: one opened before
+ * the project had a branch, or into the base branch by mistake since. Its
+ * commits stay as they are, and it merges into the branch like the rest of the
+ * project's work. The caller says which may be changed (`moving`).
+ *
  * `issues`: this repository's open work items; `pulls`: its open PRs; `label`:
- * the label every agents' PR carries. Returns the lines to log and the desk's flags.
+ * the label every agents' PR carries; `moving`: the open PRs whose base may be
+ * changed, each with the open work items it is for. Returns the lines to log
+ * and the desk's flags.
  */
 export async function keepProjects(
   gh: ProjectGh,
-  { issues, pulls, label }: { issues: WorkItem[]; pulls: PullRequest[]; label: string },
+  { issues, pulls, label, moving = [] }: { issues: WorkItem[]; pulls: PullRequest[]; label: string; moving?: { pull: PullRequest; items: InProject[] }[] },
 ): Promise<{ lines: string[]; flags: ProjectFlag[] }> {
   const lines: string[] = [];
   const flags: ProjectFlag[] = [];
@@ -203,6 +216,18 @@ export async function keepProjects(
         lines.push(`${branch}: made from ${BASE} for ${name}.`);
       } catch (e) {
         if (!/already exists/i.test((e as Error).message)) throw e; // an agent made it a moment ago
+      }
+    }
+    // Work of the project that is open into the base branch goes into the project's branch instead. Not a PR
+    // that is also for work outside the project: that one is the base branch's.
+    for (const { pull, items: its } of building ? moving : []) {
+      if ((pull.base?.ref ?? BASE) !== BASE || isProjectBranch(pull.head?.ref) || !its.length || !its.every((i) => inBranch(i, branch))) continue;
+      try {
+        if (!(await gh.editPull(pull.number, { base: branch }))) continue; // a dry run
+        pull.base = { ...pull.base, ref: branch }; // the rest of this run reads it where it now goes
+        lines.push(`#${pull.number}: its base is now ${branch}, not ${BASE}: it is work of ${name}.`);
+      } catch (e) {
+        flags.push({ key: `projects:base:${pull.number}`, line: `#${pull.number} is work of ${name} but goes into \`${BASE}\`, and its base could not be changed to \`${branch}\`: ${(e as Error).message.slice(0, 200)}` });
       }
     }
     const { behind_by: behind, ahead_by: ahead } = await gh.compare(BASE, branch);

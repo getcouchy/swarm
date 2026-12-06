@@ -369,7 +369,7 @@ export async function sweep(
   const { lines: followed, linked: linkedPairs, merged } = await followPulls(gh, { pulls: pulls.filter((p) => !handsOff(p)), stored, now });
   // Project branches (projects.ts): made, kept current with the base branch, and merged once their work is in.
   // After followPulls, which moves what merged into a project's branch to Code Complete.
-  const projects = gh.findIssue ? await keepProjects(gh, { issues: await gh.openIssues(), pulls, label: SWARM_PR }) : { lines: [] as string[], flags: [] };
+  const projects = gh.findIssue ? await keepProjects(gh, { issues: await gh.openIssues(), pulls, label: SWARM_PR, moving: await movablePulls(gh, pulls) }) : { lines: [] as string[], flags: [] };
   for (const f of projects.flags) flag('Project branches', f.key, f.line);
   // The verified commit, where some role's function walks merged work: without one, nothing ever gives a verdict.
   const walked = functions.some((f) => f.holds?.includes('qa'));
@@ -403,6 +403,21 @@ export function holdsUp(blocks: Map<Ref, Set<Ref>>, item: Pick<WorkItem, 'number
 
 const deskState = (desk: { body?: string | null } | null | undefined, stateComment: { body?: string | null } | null | undefined) => [desk?.body ?? '', stateComment?.body ?? ''].join('\n');
 const isMarker = (line: string) => /^<!-- (agent-desk-state|swarm-[a-z]+): /.test(line);
+
+/**
+ * The open PRs whose base the sweep may change to their project's branch (projects.ts, keepProjects), each with the
+ * open work items it is for: the ones it closes, else the ones it is part of. Only the agents' own PRs. Not one the
+ * owner has or a person's own, and not one an agent is on right now: that waits for a run when nobody holds it.
+ */
+export async function movablePulls(gh: Pick<SweepGh, 'findIssue'>, pulls: PullRequest[]): Promise<{ pull: PullRequest; items: WorkItem[] }[]> {
+  const find = gh.findIssue;
+  if (!find) return [];
+  return Promise.all(pulls.filter((p) => labelNames(p).includes(SWARM_PR) && !handsOff(p) && !isReviewOnly(p) && !providers(p).length).map(async (pull) => {
+    const closes = closingIssues(pull.body);
+    const found = await Promise.all((closes.length ? closes : partOfIssues(pull.body)).map((ref) => find(ref)));
+    return { pull, items: found.filter((i): i is WorkItem => i?.state === 'open') };
+  }));
+}
 
 /** The `item<pr` pairs already linked in the tracker, kept in the desk so each link is added once. */
 export function readLinked(body: string | null | undefined): string[] {

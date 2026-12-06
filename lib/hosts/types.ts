@@ -110,6 +110,8 @@ export interface CodeHost {
   createPull(pull: { title: string; head: string; base: string; body: string; draft?: boolean }): Promise<PullRequest>;
   /** A commit on top of `parent` that changes nothing (its tree), so a new branch has something to open a PR for. Its sha. */
   createCommit(parent: string, message: string): Promise<string>;
+  /** Change a pull request: its base is the branch it merges into. */
+  editPull(n: number, patch: { base: string }): Promise<unknown>;
   /** A draft pull request marked ready for review. */
   markReady(n: number): Promise<unknown>;
   statuses(sha: string): Promise<PostedStatus[]>;
