@@ -43,6 +43,10 @@ export const DEFAULTS: Defaults = {
   designRepo: null,
   // The branch pull requests merge into.
   baseBranch: 'main',
+  // Where a project's work merges before it lands on baseBranch as one pull
+  // request: a branch named this prefix and the project's short id
+  // (PROTOCOL.md, "Project branches"). null merges every pull request into baseBranch.
+  projectBranches: null,
   labels: {
     // Every label the protocol owns starts with this, so a person can tell them from the product's.
     namespace: 'swarm/',
@@ -81,8 +85,10 @@ export const DEFAULTS: Defaults = {
   linear: {
     // Which team holds each repository's work: { "owner/name": "KEY" }. LINEAR_TEAMS wins.
     teams: {},
-    // The states that are the `qa` and `needs-human` stages. LINEAR_QA_STATE and LINEAR_NEEDS_HUMAN_STATE win.
-    states: { qa: 'Review', needsHuman: 'Needs Human' },
+    // The states that are the `qa`, `needs-human` and `code-complete` stages. LINEAR_QA_STATE,
+    // LINEAR_NEEDS_HUMAN_STATE and LINEAR_CODE_COMPLETE_STATE win. A team with no code-complete
+    // state keeps today's blocking: the sweep moves nothing there.
+    states: { qa: 'Review', needsHuman: 'Needs Human', codeComplete: 'Code Complete' },
     // The label groups: the locks', the protocol's other labels', and the one that names a repository.
     // The first two default to the namespace: `swarm-agent` and `swarm`.
     groups: { agent: null, protocol: null, repo: 'repo' },
@@ -169,6 +175,7 @@ function check(cfg: Raw): void {
   if (!Array.isArray(cfg.repos)) fail('repos must be a list of owner/name');
   (cfg.repos as unknown[]).forEach((r, i) => repo(r, `repos[${i}]`));
   string(cfg.baseBranch, 'baseBranch');
+  if (cfg.projectBranches !== null && !/^[a-z0-9][a-z0-9-]*\/$/.test(String(cfg.projectBranches))) fail('projectBranches must be null, or lower-case letters, digits and hyphens, then a slash ("project/")');
   // A lower-case word and a slash: the Linear groups and the documents are built on it.
   if (!/^[a-z0-9][a-z0-9-]*\/$/.test(cfg.labels.namespace ?? '')) fail('labels.namespace must be lower-case letters, digits and hyphens, then a slash ("swarm/")');
   for (const [key, name] of Object.entries<string>(cfg.labels.names)) {
@@ -208,6 +215,7 @@ function check(cfg: Raw): void {
   }
   string(cfg.linear.states.qa, 'linear.states.qa');
   string(cfg.linear.states.needsHuman, 'linear.states.needsHuman');
+  string(cfg.linear.states.codeComplete, 'linear.states.codeComplete');
   string(cfg.linear.groups.agent, 'linear.groups.agent', { nullable: true });
   string(cfg.linear.groups.protocol, 'linear.groups.protocol', { nullable: true });
   string(cfg.linear.groups.repo, 'linear.groups.repo');

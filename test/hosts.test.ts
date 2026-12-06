@@ -73,6 +73,10 @@ function github() {
       json = page > 1 ? (Array.isArray(answer) ? [] : { ...answer, check_runs: [] }) : answer;
     } else if (path === '/graphql') {
       json = { data: { ok: true } };
+    } else if (path === '/repos/o/r/merges' && body.head === 'clash') {
+      return { ok: false, status: 409, headers: { get: () => null }, text: async () => 'Merge conflict' };
+    } else if (path === '/repos/o/r/merges' && body.head === 'same') {
+      return { ok: true, status: 204, headers: { get: () => null }, json: async () => null, text: async () => '' };
     } else {
       json = { id: 99, ...body };
     }
@@ -136,6 +140,18 @@ async function hostContract(make: (opts: { fetchImpl: typeof fetch; dryRun?: boo
     'POST /repos/o/r/issues/40/labels', 'POST /repos/o/r/issues/40/comments', 'POST /repos/o/r/statuses/sha40', 'POST /repos/o/r/pulls/40/reviews', 'POST /graphql',
   ], 'no read for the id of a PR it listed');
   assert.deepEqual(writes.map((w) => w.body?.labels ?? w.body?.body ?? w.body?.state ?? w.body?.variables), [['swarm/hold'], 'Holding.', 'success', 'Meets its checks.', { id: 'PR_40', method: 'SQUASH' }]);
+
+  // A project's branch: made from a commit, the base branch merged into it (or a conflict said), and its PR opened.
+  const branched = api.sent.length;
+  await host.createBranch('project/abc', 'sha40');
+  assert.equal(await host.mergeBranch('project/abc', 'main', 'Merge main into project/abc'), 'merged');
+  assert.equal(await host.mergeBranch('project/abc', 'same', 'x'), 'up to date');
+  assert.equal(await host.mergeBranch('project/abc', 'clash', 'x'), 'conflict');
+  await host.createPull({ title: 'Ship it', head: 'project/abc', base: 'main', body: 'Lands it.' });
+  assert.deepEqual(api.sent.slice(branched).map((w) => [`${w.method} ${w.path}`, w.body?.ref ?? w.body?.head]), [
+    ['POST /repos/o/r/git/refs', 'refs/heads/project/abc'], ['POST /repos/o/r/merges', 'main'], ['POST /repos/o/r/merges', 'same'],
+    ['POST /repos/o/r/merges', 'clash'], ['POST /repos/o/r/pulls', 'project/abc'],
+  ]);
 
   // A dry run reads as usual and writes nothing.
   const dry = github();

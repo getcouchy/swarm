@@ -222,6 +222,14 @@ test('a role runs its functions in order, and a builder what is in focus first',
   assert.equal((await nextIn(board(), { me: 'codex', role: 'builder', doClaim: false })).pull, 23);
 });
 
+test('a work item in a project is built on its project\'s branch: the job says which base its PR goes into', async () => {
+  const inProject = issue(1, undefined, { project: 'p1', projectSlug: 'abc', projectName: 'Graph functions' });
+  const job = await nextIn(repo({ issues: [inProject] }), { me: 'codex', role: 'general', doClaim: false });
+  assert.deepEqual([job.job, job.issue, job.base], ['implement', 1, 'project/abc']);
+  const plain = await nextIn(repo({ issues: [issue(1)] }), { me: 'codex', role: 'general', doClaim: false });
+  assert.equal(plain.base, undefined, 'work in no project goes into the base branch as before');
+});
+
 test('a focus-first role takes no request outside focus, not even one it holds, while work in focus is left', async () => {
   config.roles.shaper = { functions: ['breakdown', 'start'], scope: 'focus-first', heartbeat: true, aliases: [] };
   try {

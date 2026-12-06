@@ -424,7 +424,8 @@ only steps 1 to 3, the pull request steps.
 
 ## While you are on a work item
 
-- Open the pull request early, as a draft if need be, with
+- Open the pull request early, as a draft if need be, into the branch the
+  job's `base` names (`main`), with
   `Closes COU-<n>` in its body, a link to the work item, and the `swarm/pr`
   label. Work that needs a second PR is split first ("Splitting a work item");
   `Part of COU-<n>` alone leaves what is left where nothing tracks it.
@@ -442,6 +443,7 @@ only steps 1 to 3, the pull request steps.
 - New work you find goes into Linear as a work item in Backlog, never as a
   GitHub issue, written as "Writing a work item" says. The owner decides when
   it is ready.
+
 
 ## Writing a work item
 

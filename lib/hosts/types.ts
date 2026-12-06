@@ -101,6 +101,12 @@ export interface CodeHost {
   /** How `head` stands to `base`. A commit the host doesn't know is a 404. */
   compare(base: string, head: string): Promise<{ status: 'ahead' | 'behind' | 'identical' | 'diverged'; ahead_by: number; behind_by: number }>;
   contains(head: string, base: string): Promise<boolean>;
+  /** A new branch `name` at commit `sha` (projects.ts: a project's branch, made from the base branch). */
+  createBranch(name: string, sha: string): Promise<unknown>;
+  /** Merge `head` into branch `base` on the host, with `message`: what happened, a conflict included. */
+  mergeBranch(base: string, head: string, message: string): Promise<'merged' | 'up to date' | 'conflict'>;
+  /** Open a pull request from branch `head` into `base`. */
+  createPull(pull: { title: string; head: string; base: string; body: string }): Promise<PullRequest>;
   statuses(sha: string): Promise<PostedStatus[]>;
   setStatus(sha: string, status: CommitStatus): Promise<unknown>;
   requiredChecks(branch?: string): Promise<string[]>;

@@ -42,6 +42,7 @@ export interface UiReviewOffer extends OnItem {
 /** A work item to build: started now (start), or picked back up from my lock (resume). */
 export interface ImplementItemOffer extends OnItem, Focused, PartOf, Returned {
   job: 'implement';
+  base?: string;                // its project's branch (projects.ts): start from it, and open the PR into it
   labels?: string[];
   resumed?: true;
 }

@@ -54,7 +54,7 @@ export interface Board {
   byRef(): Promise<Map<Ref, WorkItem>>;
   linked(): Promise<Map<Ref, PullRequest[]>>;
   detail(pr: PullRequest): Promise<PullDetail>;
-  gated(): Promise<boolean>;
+  gated(base?: string): Promise<boolean>;
   pullFocus(pr: PullRequest): Promise<Ref | null>;
   itemHandsOff(pr: PullRequest): Promise<boolean>;
   seen(o: { me: string; scope?: Asked }): Promise<SeenPull[]>;
@@ -93,8 +93,12 @@ export function board(given: ClientReads): Board {
       const [checks, reviews, commit] = await Promise.all([view.checks(pr.head.sha), view.reviews(pr.number), view.commit(pr.head.sha)]);
       return { checks, reviews, pushedAt: commit.commit.committer.date };
     },
-    /** With `reviewed` required on the base branch, GitHub holds the merge for the verdict itself. */
-    gated: once(async () => (await view.requiredChecks()).includes(REVIEWED)),
+    /**
+     * With `reviewed` required on the branch a PR merges into (the base
+     * branch unless told: a project's branch has rules of its own), GitHub
+     * holds the merge for the verdict itself. The snapshot reads each branch once.
+     */
+    gated: async (base?: string) => (await view.requiredChecks(base)).includes(REVIEWED),
     /**
      * The item in focus that puts a PR in focus, or null: one it closes or is
      * part of is in focus. It may name the item by its key or by the GitHub
@@ -212,6 +216,16 @@ export async function finishedParts(gh: Pick<ClientReads, 'subIssues' | 'findIss
   // A part the tracker can't find throws here, as it always has.
   const parts = (await Promise.all((await gh.subIssues(item.number, 1)).map((k) => gh.findIssue!(k)))) as WorkItem[];
   return parts.every((p) => p.state !== 'open') && parts.some((p) => p.stage !== 'cancelled') ? parts : null;
+}
+
+/**
+ * The sub-issues of an item that was split, once each has merged into its
+ * project's branch: every one Code Complete or closed, one at least Code
+ * Complete (projects.ts). Else null.
+ */
+export async function codeCompleteParts(gh: Pick<ClientReads, 'subIssues' | 'findIssue'>, item: Pick<Item, 'number'>): Promise<WorkItem[] | null> {
+  const parts = (await Promise.all((await gh.subIssues(item.number, 1)).map((k) => gh.findIssue!(k)))) as WorkItem[];
+  return parts.every((p) => p.state !== 'open' || p.stage === 'code-complete') && parts.some((p) => p.stage === 'code-complete') ? parts : null;
 }
 
 /**

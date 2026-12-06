@@ -41,7 +41,7 @@ export interface ClientReads {
   inQA?(): Promise<WorkItem[]>;
   labelledItems?(name: string): Promise<WorkItem[]>;
   subIssues(ref: Ref, depth?: number): Promise<Key[]>;
-  blockers(item: Pick<WorkItem, 'key'> & Partial<Pick<WorkItem, 'id' | 'body'>>): Promise<string[]>;           // keys, or `#12` and `owner/name#12` from the host
+  blockers(item: Pick<WorkItem, 'key'> & Partial<Pick<WorkItem, 'id' | 'body' | 'project'>>): Promise<string[]>;           // keys, or `#12` and `owner/name#12` from the host
   blocking(item: Pick<WorkItem, 'key'>): Promise<string[]>;
   links(ref: Ref): Promise<{ url: string; title: string }[]>;
   comments(ref: Ref): Promise<(Comment | HostComment)[]>;   // a work item's, or the host's on a PR
@@ -68,6 +68,7 @@ export interface Client extends ClientReads {
   comment(ref: Ref, body: string): Promise<unknown>;
   editComment(id: string | number, body: string): Promise<unknown>;
   setStage(key: Key, stage: Stage): Promise<Stage>;
+  hasStage?(stage: Stage): Promise<boolean>;
   createReview(n: number, body: string): Promise<unknown>;
   setStatus(sha: string, status: CommitStatus): Promise<unknown>;
   enableAutoMerge(n: number, method?: MergeMethod): Promise<unknown>;   // by number: the adapter finds its own id
@@ -96,6 +97,7 @@ export function joinClient(gh: CodeHost, provider: WorkItemProvider, { map = mov
     openIssues: items.openIssues,
     subIssues: items.subIssues,
     blockers: items.blockers,
+    hasStage: items.hasStage,
     blocking: items.blocking,
     inQA: items.inQA,
     labelledItems: items.labelledItems,

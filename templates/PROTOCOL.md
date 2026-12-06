@@ -40,14 +40,17 @@ What a work item's state means here:
 | Backlog | not ready: being broken down, or waiting on the owner's approval |
 | Todo | ready for an agent to take |
 | In Progress, In Review | an agent has it, or a pull request for it is open, or it is split and its sub-issues are being built (see "Splitting a work item"); with none of these, it is ready again |
-| {{state.needsHuman}} | waiting on a person: an agent asked a question only they can answer, or needs a step only they can take (see "When to call a person"); no agent takes it |
+{{#if projectBranches}}| {{state.codeComplete}} | a pull request that closes it merged into its project's branch, and the project hasn't landed on `{{base}}` yet (see "Project branches"). It still counts as open, but no agent takes it, and it no longer holds up work in the same project |
+{{/if}}| {{state.needsHuman}} | waiting on a person: an agent asked a question only they can answer, or needs a step only they can take (see "When to call a person"); no agent takes it |
 | {{state.qa}} | waiting on the owner's review; no agent {{#if role.ui}}builds on it or reviews it, and only a ui tick takes it, to walk it in a browser first (see "UI ticks"){{/if}}{{#unless role.ui}}takes it{{/unless}}. Either a pull request that closes it merged and the owner is walking its acceptance criteria (QA), and it blocks nothing; or it is a technical design whose pull request waits for the owner to merge it, and it blocks until then |
 | Done | a pull request that closes it merged, and it needed no QA or passed it |
 | Canceled | not doing it |
 
 The owner moves work from Backlog to Todo; that is the approval. The tools
 move it to In Progress when an agent claims it, and the sweep moves it from
-Todo to In Progress while a pull request for it is open. Nothing moves work
+Todo to In Progress while a pull request for it is open.{{#if projectBranches}} A pull request
+into a project's branch moves the items it closes to {{state.codeComplete}} when it merges,
+and the project's own pull request into `{{base}}` moves them all on, as below, when it merges.{{/if}} Nothing moves work
 out of Backlog but the owner, even with a pull request open for it, except the
 parts an agent splits approved work into. When a pull request that closes it merges, the sweep
 moves it to {{state.qa}} if it changes what people see and use, and to Done if not:
@@ -163,7 +166,7 @@ Every label this protocol owns starts with `{{ns}}` on GitHub, and is in the
 | `{{l.design}}` | break it down, and design it in {{design}}: spec and wireframes (see "PM ticks"); no tick builds it meanwhile | the owner only |
 | `{{l.techDesign}}` | write the technical design for a merged spec, with its proposed issue sequence (see "Architect ticks"); no tick builds it, and no pm tick takes it. It stays on: the design is done when the work item is (Done, once the design's PR merges) | the owner, or {{design.name}}'s hand-off workflow when a spec merges |
 | `{{l.qa}}` | when its closing PR merges, the work item goes to {{state.qa}}, not Done (see "Where the work is") | an agent or the owner; only the owner removes it |
-| `{{l.blocked}}` | the work item waits on other work: an open blocker, for views to filter on; ask for the blockers yourself before taking work. Not the {{state.needsHuman}} state, which waits on a person | the sweep only; it takes off any it finds without an open blocker |
+| `{{l.blocked}}` | the work item waits on other work: an open blocker, for views to filter on{{#if projectBranches}} (one in {{state.codeComplete}} in the item's own project doesn't count){{/if}}; ask for the blockers yourself before taking work. Not the {{state.needsHuman}} state, which waits on a person | the sweep only; it takes off any it finds without an open blocker |
 | `{{l.needsHuman}}` | on a PR: a real fork or a step only a person can take; pages the owner and holds the merge. A work item goes to the {{state.needsHuman}} state instead | an agent, after its comment |
 | `{{l.hold}}` | holds a PR's merge for a wait an agent can end; pages nobody | an agent, with a comment |
 | `{{l.handsOff}}` | the owner is handling this work item or PR: no agent starts, fixes, continues, reviews or merges it | the owner only |
@@ -365,7 +368,8 @@ only {{step-range:fix:resume}}, the pull request steps.
 
 ## While you are on a work item
 
-- Open the pull request early, as a draft if need be, with
+- Open the pull request early, as a draft if need be, into the branch the
+  job's `base` names ({{#if projectBranches}}its project's branch, else {{/if}}`{{base}}`), with
   `Closes {{KEY}}-<n>` in its body, a link to the work item, and the `{{l.pr}}`
   label. Work that needs a second PR is split first ("Splitting a work item");
   `Part of {{KEY}}-<n>` alone leaves what is left where nothing tracks it.
@@ -383,6 +387,40 @@ only {{step-range:fix:resume}}, the pull request steps.
 - New work you find goes into Linear as a work item in Backlog, never as a
   GitHub issue, written as "Writing a work item" says. The owner decides when
   it is ready.
+
+{{#if projectBranches}}
+## Project branches
+
+A work item in a Linear project is built on that project's own branch,
+`{{projectBranches}}<id>` (`<id>` is the project's short id, the end of its
+Linear address), not on `{{base}}`. The project lands on `{{base}}` all at
+once, when its last work is done. Work in no project goes straight to
+`{{base}}` as before.
+
+- **Starting.** `next` gives the branch as the job's `base`. Start your branch
+  from it and open your PR into it. The sweep makes the branch when the
+  project's first work is ready; if it isn't there yet, make it from
+  `{{base}}` (`git push origin origin/{{base}}:refs/heads/<base>`).
+- **Merging.** A PR into a project's branch is reviewed and merged like any
+  other, and its merge moves the items it closes to {{state.codeComplete}}.
+  Work in the same project that was waiting on them is unblocked at once, and
+  starts from the project's branch, which has their code. Work outside the
+  project keeps waiting until the project lands.
+- **Keeping current.** The sweep merges `{{base}}` into each project's branch
+  whenever `{{base}}` moves on. It never rebases one, since open PRs are built
+  on it. A merge that conflicts is listed on the Agent desk for a person or
+  an agent to resolve on the branch.
+- **Landing.** Once every open item of the project in a repository is in
+  {{state.codeComplete}}, the sweep opens the project's PR from its branch into
+  `{{base}}`, titled "Ship <project>", with `{{l.pr}}`. It is reviewed and
+  merged like any other, and its merge moves each of those items to
+  {{state.qa}} or Done, as a single item's merge would. An item still in
+  Backlog or Todo in the project holds the landing back: finish it, or take it
+  out of the project.
+- **Checks.** A repository may run its slowest checks only on the project's
+  PR, not on each PR into its branch (its `AGENTS.md` says so). A failure
+  there is fixed on a branch from the project's branch, in a PR into it.
+{{/if}}
 
 ## Writing a work item
 

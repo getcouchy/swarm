@@ -88,6 +88,8 @@ export function vars(cfg: SwarmConfig): Record<string, Value> {
     'g.repo': cfg.linear.groups.repo,
     'state.qa': cfg.linear.states.qa,
     'state.needsHuman': cfg.linear.states.needsHuman,
+    'state.codeComplete': cfg.linear.states.codeComplete,
+    projectBranches: cfg.projectBranches,
     'linear.url': cfg.linear.workspace ? `https://linear.app/${cfg.linear.workspace}` : null,
     'linear.workspace': cfg.linear.workspace,
     // "The work for `a/b` and `a/c` is in team `ABC`.", a sentence for each team.
