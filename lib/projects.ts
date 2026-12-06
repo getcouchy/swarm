@@ -42,11 +42,21 @@ export const landsProject = (pr: Branched): boolean => isProjectBranch(pr.head?.
 /** Whether an item is in the project a branch belongs to. */
 export const inBranch = (item: InProject, ref: string | null | undefined): boolean => Boolean(ref) && projectBranch(item) === ref;
 
+/**
+ * The `base` of a job that builds an item: its project's branch, where the tracker has the Code Complete state a
+ * merge into it moves the item to. Without the state the item is built on the base branch as before. {} for any other.
+ */
+export async function jobBase(gh: { hasStage?(stage: 'code-complete'): Promise<boolean> }, item: InProject): Promise<{ base?: string }> {
+  const branch = projectBranch(item);
+  return branch && ((await gh.hasStage?.('code-complete')) ?? true) ? { base: branch } : {};
+}
+
 /** What keepProjects needs of the sweep's client. */
 export interface ProjectGh {
   repo: string;
   branchHead(branch?: string): Promise<string>;
   compare(base: string, head: string): Promise<{ status: string; ahead_by: number; behind_by: number }>;
+  pull(n: number): Promise<{ mergeable_state?: string | null }>;
   createBranch(name: string, sha: string): Promise<unknown>;
   mergeBranch(base: string, head: string, message: string): Promise<'merged' | 'up to date' | 'conflict'>;
   createPull(pull: { title: string; head: string; base: string; body: string; draft?: boolean }): Promise<PullRequest | null>;
@@ -80,10 +90,13 @@ async function headOf(gh: ProjectGh, branch: string): Promise<string | null> {
  * for a branch with nothing on it, and open the project's PR into the base
  * branch at once as a draft: no check runs on a draft, and its items' work
  * shows there as it merges. Merge the base branch into the branch whenever the
- * base has moved on. Once every open item of the project here is Code Complete
+ * base has moved on, but not under a PR that is ready and can merge as it is:
+ * a new head would start its checks again each time the base moved. Once every
+ * open item of the project here is Code Complete
  * and none is still to do, mark the PR ready, with the agents' label, so it is
  * reviewed, checked and merged like any other. A merge that conflicts is left
- * for a person or an agent to resolve, and said on the desk. `issues`: this
+ * for a person to resolve with a merge commit of their own, since a PR into
+ * the branch is squashed and records no merge, and said on the desk. `issues`: this
  * repository's open work items; `pulls`: its open PRs; `label`: the label
  * every agents' PR carries. Returns the lines to log and the desk's flags.
  */
@@ -107,19 +120,27 @@ export async function keepProjects(
       if (!items.some((i) => STARTED.has(i.stage))) continue; // nothing ready yet: no branch to keep current
       const start = await gh.createCommit(await gh.branchHead(BASE), `Start ${name}`);
       if (!start) continue; // a dry run
-      await gh.createBranch(branch, start);
-      lines.push(`${branch}: made from ${BASE} for ${name}.`);
+      try {
+        await gh.createBranch(branch, start);
+        lines.push(`${branch}: made from ${BASE} for ${name}.`);
+      } catch (e) {
+        if (!/already exists/i.test((e as Error).message)) throw e; // an agent made it a moment ago
+      }
     }
     const { behind_by: behind, ahead_by: ahead } = await gh.compare(BASE, branch);
-    if (behind > 0) {
+    let landing: Pick<PullRequest, 'number' | 'draft'> | null | undefined = pulls.find((pr) => landsProject(pr) && pr.head?.ref === branch);
+    // A PR that is ready keeps its head, and the checks on it, while it can merge as it is: the base branch goes
+    // in only once GitHub says the PR conflicts, or is behind a base branch that takes nothing out of date.
+    const settled = behind > 0 && landing && !landing.draft && !['behind', 'dirty'].includes((await gh.pull(landing.number)).mergeable_state ?? '');
+    if (behind > 0 && !settled) {
       const merged = await gh.mergeBranch(branch, BASE, `Merge ${BASE} into ${branch}`);
       if (merged === 'conflict') {
-        flags.push({ key: `projects:conflict:${branch}`, line: `\`${branch}\` (${name}) conflicts with \`${BASE}\`: merge \`${BASE}\` into it by hand and resolve the conflict.` });
+        // Not by a PR into the branch: that is squashed, which records no merge, so the same conflict comes back.
+        flags.push({ key: `projects:conflict:${branch}`, line: `\`${branch}\` (${name}) conflicts with \`${BASE}\`: someone who may push to it merges \`${BASE}\` into it, resolves the conflict and pushes that merge commit itself. A pull request into it can't: it is squashed, which records no merge.` });
       } else if (merged === 'merged') {
         lines.push(`${branch}: merged ${BASE} into it.`);
       }
     }
-    let landing: Pick<PullRequest, 'number' | 'draft'> | null | undefined = pulls.find((pr) => landsProject(pr) && pr.head?.ref === branch);
     if (!landing) {
       if (ahead === 0) continue; // a branch made by hand, with nothing on it yet: GitHub opens no PR for it
       landing = await gh.createPull({ title: `Ship ${name}`, head: branch, base: BASE, body: landingBody(name, items), draft: true });

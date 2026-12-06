@@ -20,6 +20,7 @@ export interface PullRequest {
   created_at: string;
   merged_at: string | null;
   merge_commit_sha?: string | null;
+  mergeable_state?: string | null;  // read alone (pull), not in a list: `behind`, `dirty` (a conflict), `blocked`, `clean`, `unknown`…
   state: 'open' | 'closed';
   html_url: string;
 }

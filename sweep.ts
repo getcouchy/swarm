@@ -460,12 +460,27 @@ export async function followPulls(
       await link(item, pr);
     }
   }
-  for (const pr of await gh.closedPulls()) {
+  // Where the tracker has no Code Complete state there is nowhere to move such an item: keepProjects says so on the desk.
+  const canComplete = async () => (await gh.hasStage?.('code-complete')) ?? true;
+  const closed = await gh.closedPulls();
+  for (const pr of closed) {
     if (!pr.merged_at || hoursSince(pr.merged_at, now) > 48) continue;
-    // A project's own PR landed its branch: what merged into the branch moves on now.
+    // A project's own PR landed its branch: what had merged into the branch by then moves on now. Once (a
+    // `branch>pr` entry in `seen`), and not what merged into the branch after it did: that is not on the base
+    // branch, and lands with the project's next PR. A split item waits with a part of it that does.
     if (landsProject(pr)) {
+      const landed = `${pr.head.ref}>${pr.number}`;
+      if (seen.has(landed)) continue;
       const open = await gh.openIssues();
-      for (const item of open.filter((i) => i.stage === 'code-complete' && projectBranch(i) === pr.head.ref)) {
+      const late = new Set<Ref>();
+      for (const after of closed.filter((p) => p.merged_at && p.merged_at > pr.merged_at! && p.base.ref === pr.head.ref)) {
+        for (const ref of closingIssues(after.body)) {
+          const item = await find(ref);
+          if (item) late.add(item.number);
+        }
+      }
+      const isLate = (i: WorkItem) => late.has(i.number) || open.some((p) => p.parent === i.id && late.has(p.number));
+      for (const item of open.filter((i) => i.stage === 'code-complete' && projectBranch(i) === pr.head.ref && !isLate(i))) {
         const moved = `${item.number}>${pr.number}`;
         if (seen.has(moved)) continue;
         const stage = await gh.setStage(item.number, needsQA(item, open) ? 'qa' : 'completed');
@@ -477,10 +492,13 @@ export async function followPulls(
           lines.push(...await unwalk(gh, item, `PR #${pr.number} merged`));
         }
       }
+      seen.add(landed);
       continue;
     }
     for (const ref of closingIssues(pr.body)) {
-      const item = await find(ref);
+      // The list leaves out finished work: one the tracker's own GitHub link moved to Done on a merge into a
+      // project's branch is read by its key, to come back to Code Complete.
+      const item = await find(ref) ?? (intoProject(pr) && isKey(ref) ? await gh.issue(ref) : null);
       if (!item) continue;
       const moved = `${item.number}>${pr.number}`;
       if (seen.has(moved)) continue;
@@ -489,6 +507,7 @@ export async function followPulls(
       if (intoProject(pr)) {
         if (item.stage === 'cancelled') continue;
         if (item.stage !== 'code-complete') {
+          if (!(await canComplete())) continue; // followed once the tracker has the state
           await gh.setStage(item.number, 'code-complete');
           lines.push(`${item.number} is Code Complete: PR #${pr.number} merged into ${pr.base.ref}.`);
         }
