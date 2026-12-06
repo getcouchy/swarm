@@ -58,6 +58,11 @@ export const DEFAULTS: Defaults = {
     // (project/P-COU-45/wan-lora-pairs-f7a71afe93f7; branch-pattern.ts). Read under either
     // strategy, to know a project's branch when one is there.
     pattern: 'project/**/*',
+    // The title of a project's pull request into baseBranch. %{project.id}, %{project.name} and
+    // %{project.url} are the project's identifier, name and address in the tracker. GitHub shows a
+    // title as plain text, so a Markdown link written here is shown as written; the pull request's
+    // body has the link.
+    pullRequestTitle: '%{project.id}: Ship %{project.name}',
   },
   labels: {
     // Every label the protocol owns starts with this, so a person can tell them from the product's.
@@ -200,6 +205,9 @@ function check(cfg: Raw): void {
   if (!['project_branches', 'none'].includes(cfg.branching.strategy)) fail('branching.strategy must be project_branches or none');
   const notPattern = typeof cfg.branching.pattern === 'string' ? whyNotPattern(cfg.branching.pattern) : 'a string';
   if (notPattern) fail(`branching.pattern must be a branch pattern as GitHub's rulesets write it ("project/**/*"): ${notPattern}`);
+  string(cfg.branching.pullRequestTitle, 'branching.pullRequestTitle');
+  const noField = [...(cfg.branching.pullRequestTitle as string).matchAll(/%\{([^}]*)\}/g)].find((m) => !['project.id', 'project.name', 'project.url'].includes(m[1]!));
+  if (noField) fail(`branching.pullRequestTitle: no such field as ${noField[0]} (%{project.id}, %{project.name}, %{project.url})`);
   // A lower-case word and a slash: the Linear groups and the documents are built on it.
   if (!/^[a-z0-9][a-z0-9-]*\/$/.test(cfg.labels.namespace ?? '')) fail('labels.namespace must be lower-case letters, digits and hyphens, then a slash ("swarm/")');
   for (const [key, name] of Object.entries<string>(cfg.labels.names)) {

@@ -55,8 +55,8 @@ test('config: a deployment renames the namespace and a label, and the rest follo
   assert.deepEqual([resolveConfig().linear.states.started, cfg.linear.states.started, cfg.linear.states.cancelled], [null, 'In Dev', null]);
   assert.equal(resolveConfig({ linear: { states: { started: 'In Dev' } } }).linear.states.started, 'In Dev');
   // Projects ship the old way unless the settings say otherwise, and the switch is one word: the pattern has a default.
-  assert.deepEqual(cfg.branching, { strategy: 'none', pattern: 'project/**/*' });
-  assert.deepEqual(resolveConfig({ branching: { strategy: 'project_branches' } }).branching, { strategy: 'project_branches', pattern: 'project/**/*' });
+  assert.deepEqual(cfg.branching, { strategy: 'none', pattern: 'project/**/*', pullRequestTitle: '%{project.id}: Ship %{project.name}' });
+  assert.deepEqual(resolveConfig({ branching: { strategy: 'project_branches' } }).branching, { strategy: 'project_branches', pattern: 'project/**/*', pullRequestTitle: '%{project.id}: Ship %{project.name}' });
 });
 
 test('config: a mistake is named, not ignored', () => {
@@ -65,6 +65,8 @@ test('config: a mistake is named, not ignored', () => {
   bad({ branching: { strategy: 'feature_branches' } }, /branching\.strategy must be project_branches or none/);
   bad({ branching: { pattern: 'project/**' } }, /branching\.pattern must be a branch pattern.*whole segment/);
   bad({ projectBranches: 'project/' }, /projectBranches: no such setting/);
+  bad({ branching: { pullRequestTitle: '%{project.key}: Ship %{project.name}' } }, /branching\.pullRequestTitle: no such field as %\{project\.key\}/);
+  bad({ branching: { pullRequestTitle: '' } }, /branching\.pullRequestTitle must be a string/);
   bad({ tick: { minuets: 5 } }, /tick\.minuets: no such setting/);
   bad({ linear: { states: { doing: 'In Dev' } } }, /linear\.states\.doing: no such setting/);
   bad({ linear: { states: { started: 'Review' } } }, /linear\.states names "Review" for two stages/);

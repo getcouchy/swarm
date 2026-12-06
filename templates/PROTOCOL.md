@@ -425,10 +425,10 @@ once, as one pull request, when its last work is done. Work in no project goes s
   may push to the branch merges `{{base}}` into it and pushes that merge
   commit itself. Never do it in a PR into the branch: that is squashed, which
   records no merge, so the conflict comes back.
-- **The project's pull request.** The project's PR, "Ship <project>", is a draft until every
+- **The project's pull request.** The project's PR, "{{projectBranches.title}}", is a draft until every
   open item of the project in a repository is in {{state.codeComplete}}. The
   sweep then marks it ready and puts `{{l.pr}}` on it. Leave the draft alone
-  until then. Once ready, it is reviewed and merged like any other, and its merge moves each of those items to
+  until then: the sweep keeps its title and its list of items as the project is now. Once ready, it is reviewed and merged like any other, and its merge moves each of those items to
   {{state.qa}} or {{state.completed}}, as a single item's merge would. An item still in
   {{state.backlog}} or {{state.unstarted}} in the project holds that PR back: finish it, or take it
   out of the project.
@@ -445,7 +445,7 @@ Projects are not built on branches of their own: every work item is built on
 is there from when they were, start nothing from it. The PRs already open into
 it are reviewed, fixed and merged like any other, and a conflict there is with
 that branch, as the fix job's reason names. The sweep merges it into `{{base}}` as
-one "Ship <project>" PR once none is left open; fix that PR on a branch from the
+one "{{projectBranches.title}}" PR once none is left open; fix that PR on a branch from the
 project's branch, in a PR into it, and push nothing to the project's branch
 itself. A work item in {{state.codeComplete}} has merged into such a branch
 and waits for that: no agent takes it, and it holds up what waits on it until then.
