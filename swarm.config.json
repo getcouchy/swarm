@@ -20,7 +20,7 @@
       "pattern": "issue/%{issue.id}/%{issue.slug}", 
       "pulls": { 
         "labels": ["kind/issue"], 
-        "title": "%{issue.title} (part of %{project.id})"
+        "title": "%{issue.name} (part of %{project.id})"
       } 
     } 
   },
