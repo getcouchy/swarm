@@ -75,6 +75,7 @@ test('the sweep makes a project\'s branch once work is ready, with its PR into m
   // A title shows no link, so the body's first line, the settings' template, links to the project; the items follow.
   const linked = { projectUrl: 'https://linear.app/couchy/project/graph-functions-abc' };
   assert.match(pullRequestBody(item(1, 'unstarted', linked), [item(1, 'unstarted')]), /^Shipping Graph functions \[Graph functions\]\(https:\/\/linear\.app\/couchy\/project\/graph-functions-abc\)\n\n- COU-1: Item 1\n/);
+  assert.match(gh.made[0].body, /^Shipping Graph functions Graph functions\n/, 'no address: no empty link, the name alone');
   assert.equal(pullRequestTitle(item(1, 'unstarted', { projectIdentifier: null })), 'abc: Ship Graph functions', 'a tracker that gives no identifier: its short id, as in the branch');
   // The title is the settings' to word.
   const was = { ...config.projects.branching.pulls };

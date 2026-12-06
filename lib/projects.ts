@@ -274,7 +274,7 @@ export async function keepProjects(
 /**
  * A template of the settings' `projects.branching.pulls`, with the project's identifier (its short id where
  * the tracker gives none), name and address in the tracker in place of `%{project.id}`, `%{project.name}` and
- * `%{project.url}`.
+ * `%{project.url}`. A link left with no address, where the tracker gives none, is its text alone.
  */
 function fill(template: string, project: InProject): string {
   const fields: Record<string, string> = {
@@ -282,7 +282,7 @@ function fill(template: string, project: InProject): string {
     'project.name': project.projectName ?? 'the project',
     'project.url': project.projectUrl ?? '',
   };
-  return template.replace(/%\{([\w.]+)\}/g, (whole, field: string) => fields[field] ?? whole).trim();
+  return template.replace(/%\{([\w.]+)\}/g, (whole, field: string) => fields[field] ?? whole).replace(/\[([^\]]*)\]\(\)/g, '$1').trim();
 }
 
 /** The title of the project's pull request: the settings' `projects.branching.pulls.title`, filled in. */
