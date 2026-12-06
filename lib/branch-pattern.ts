@@ -1,6 +1,6 @@
 // Branch patterns as GitHub's rulesets write them (fnmatch with paths): `*`
 // matches within one path segment, `**/` any number of segments, none
-// included, and `?` one character. The settings' `branching.pattern` is one,
+// included, and `?` one character. The settings' `projects.branching.pattern` is one,
 // so the pattern in the config can be the same as the ruleset's that protects
 // those branches (`project/**/*`). The swarm names a project's branch by
 // putting the project's identifier in place of the `**/` and its name, as a

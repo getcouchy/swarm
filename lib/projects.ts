@@ -2,7 +2,7 @@
 // project merge into a branch of its own, and the project merges into the base
 // branch as one pull request once all of its work is in.
 //
-// The settings' `branching.strategy` says which way project work ships:
+// The settings' `projects.branching.strategy` says which way project work ships:
 //
 // - `project_branches`: all of the below.
 // - `none`: every work item is built on the base branch and its pull request
@@ -16,7 +16,7 @@
 //
 // With `project_branches`:
 //
-// - A project's branch is the settings' `branching.pattern`, the one
+// - A project's branch is the settings' `projects.branching.pattern`, the one
 //   the ruleset protecting those branches uses (`project/**/*`), with the
 //   project's identifier in place of its `**/` and the project's slug, the
 //   end of its address in the tracker, in place of its `*`
@@ -46,14 +46,14 @@ import type { WorkItem } from './trackers/types.ts';
 
 const BASE = config.baseBranch;
 /** The pattern of the projects' branches: what tells one from any other branch, under either strategy. */
-export const PATTERN = normalPattern(config.branching.pattern);
+export const PATTERN = normalPattern(config.projects.branching.pattern);
 const MATCH = patternRegex(PATTERN);
 /**
- * Whether work that starts now is built on its project's branch: the settings' `branching.strategy`. Read each
+ * Whether work that starts now is built on its project's branch: the settings' `projects.branching.strategy`. Read each
  * time it is asked, not once, so the one place that answers is here. Everything that follows a branch already
  * there (a merge into it, its PR into the base branch) asks the pattern instead, and so works under either strategy.
  */
-export const onProjectBranches = (): boolean => config.branching.strategy === 'project_branches';
+export const onProjectBranches = (): boolean => config.projects.branching.strategy === 'project_branches';
 
 type InProject = Pick<WorkItem, 'project'> & Partial<Pick<WorkItem, 'projectSlug' | 'projectIdentifier' | 'projectName' | 'projectUrl'>>;
 type Branched = { base?: { ref: string } | null; head?: { ref: string } | null };
@@ -205,7 +205,7 @@ export async function keepProjects(
     const name = project.projectName ?? branch;
     const done = items.filter((i) => DONE_HERE.has(i.stage));
     const coming = pulls.some((pr) => pr.base?.ref === branch); // an item's PR into the branch is still open
-    let pullRequest: Pick<PullRequest, 'number' | 'draft' | 'title' | 'body'> | null | undefined = pulls.find((pr) => mergesProject(pr) && pr.head?.ref === branch);
+    let pullRequest: Pick<PullRequest, 'number' | 'draft' | 'title' | 'body' | 'labels'> | null | undefined = pulls.find((pr) => mergesProject(pr) && pr.head?.ref === branch);
     // Not building on branches: a project with nothing on a branch and nothing coming into one costs no request.
     if (!building && !done.length && !coming && !pullRequest) continue;
     if (!(await headOf(gh, branch))) {
@@ -253,6 +253,9 @@ export async function keepProjects(
       if (!pullRequest) continue; // a dry run
       lines.push(`${branch}: opened draft #${pullRequest.number} to merge ${name} into ${BASE} once its work is in.`);
     }
+    // The settings' labels, on a PR opened before they were set too. One taken off by hand comes back.
+    const has = new Set((pullRequest.labels ?? []).map((l) => l.name));
+    for (const l of config.projects.branching.pulls.labels) if (!has.has(l)) await gh.addLabel(pullRequest.number, l);
     // Ready to merge: nothing of the project here is still to do or being built. Where new work is built on the
     // base branch, that is once nothing more is coming into the branch, for what is Code Complete on it.
     const ready = building ? done.length === items.length : done.length > 0 && !coming;
@@ -269,27 +272,30 @@ export async function keepProjects(
 }
 
 /**
- * The title of the project's pull request: the settings' `branching.pullRequestTitle`, with the project's
- * identifier (its short id where the tracker gives none), name and address in the tracker in place of
- * `%{project.id}`, `%{project.name}` and `%{project.url}`.
+ * A template of the settings' `projects.branching.pulls`, with the project's identifier (its short id where
+ * the tracker gives none), name and address in the tracker in place of `%{project.id}`, `%{project.name}` and
+ * `%{project.url}`. A link left with no address, where the tracker gives none, is its text alone.
  */
-export function pullRequestTitle(project: InProject): string {
+function fill(template: string, project: InProject): string {
   const fields: Record<string, string> = {
     'project.id': project.projectIdentifier || project.projectSlug || '',
     'project.name': project.projectName ?? 'the project',
     'project.url': project.projectUrl ?? '',
   };
-  return config.branching.pullRequestTitle.replace(/%\{([\w.]+)\}/g, (whole, field: string) => fields[field] ?? whole).trim();
+  return template.replace(/%\{([\w.]+)\}/g, (whole, field: string) => fields[field] ?? whole).replace(/\[([^\]]*)\]\(\)/g, '$1').trim();
 }
 
+/** The title of the project's pull request: the settings' `projects.branching.pulls.title`, filled in. */
+export const pullRequestTitle = (project: InProject): string => fill(config.projects.branching.pulls.title, project);
+
 /**
- * The body of the project's pull request: the project, as a link to it in the tracker (a title shows no link),
- * and what it merges. Its merge moves each item on (sweep.ts, followPulls).
+ * The body of the project's pull request: the settings' `projects.branching.pulls.body`, filled in (a title
+ * shows no link, so this is where the project's is), then what it merges. Its merge moves each item on
+ * (sweep.ts, followPulls).
  */
 export function pullRequestBody(project: InProject, items: Pick<WorkItem, 'number' | 'title'>[]): string {
-  const name = [project.projectIdentifier, project.projectName ?? 'this branch'].filter(Boolean).join(': ');
   return [
-    `Merges the project ${project.projectUrl ? `[${name}](${project.projectUrl})` : name} into \`${BASE}\`. Each item below was reviewed in its own pull request into this branch.`,
+    fill(config.projects.branching.pulls.body, project),
     '',
     ...items.map((i) => `- ${i.number}: ${i.title}`),
     '',

@@ -99,10 +99,10 @@ export function vars(cfg: SwarmConfig): Record<string, Value> {
     'state.cancelled': cfg.linear.states.cancelled ?? 'Canceled',
     // What a project's branch is called, where projects are built on branches of their own; else unset,
     // and `projectBranches.pattern` is what a branch left from when they were is called.
-    projectBranches: cfg.branching.strategy === 'project_branches' ? branchName(normalPattern(cfg.branching.pattern), '<identifier>', '<slug>') : null,
-    'projectBranches.pattern': branchName(normalPattern(cfg.branching.pattern), '<identifier>', '<slug>'),
+    projectBranches: cfg.projects.branching.strategy === 'project_branches' ? branchName(normalPattern(cfg.projects.branching.pattern), '<identifier>', '<slug>') : null,
+    'projectBranches.pattern': branchName(normalPattern(cfg.projects.branching.pattern), '<identifier>', '<slug>'),
     // The title of a project's pull request, as the settings write it.
-    'projectBranches.title': cfg.branching.pullRequestTitle.replace(/%\{([\w.]+)\}/g, (_: string, field: string) => ({ 'project.id': '<identifier>', 'project.name': '<project>', 'project.url': '<url>' } as Record<string, string>)[field] ?? `<${field}>`),
+    'projectBranches.title': cfg.projects.branching.pulls.title.replace(/%\{([\w.]+)\}/g, (_: string, field: string) => ({ 'project.id': '<identifier>', 'project.name': '<project>', 'project.url': '<url>' } as Record<string, string>)[field] ?? `<${field}>`),
     'linear.url': cfg.linear.workspace ? `https://linear.app/${cfg.linear.workspace}` : null,
     'linear.workspace': cfg.linear.workspace,
     // "The work for `a/b` and `a/c` is in team `ABC`.", a sentence for each team.

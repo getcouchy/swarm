@@ -45,24 +45,29 @@ export const DEFAULTS: Defaults = {
   // The branch pull requests merge into.
   baseBranch: 'main',
   // How a project's work ships (projects.ts; PROTOCOL.md, "Project branches").
-  branching: {
-    // "project_branches": a work item in a project is built on the project's own
-    // branch, and the project merges into baseBranch as one pull request. "none":
-    // every pull request goes into baseBranch. Changing it is safe at any time:
-    // it decides where work that starts from now on goes, and a project's
-    // branch that has work on it is still merged either way.
-    strategy: 'none',
-    // The projects' branches: a branch pattern as GitHub's rulesets write it,
-    // the same as the ruleset that protects them. The project's identifier
-    // takes the place of its `**/` and the project's slug that of its `*`
-    // (project/P-COU-45/wan-lora-pairs-f7a71afe93f7; branch-pattern.ts). Read under either
-    // strategy, to know a project's branch when one is there.
-    pattern: 'project/**/*',
-    // The title of a project's pull request into baseBranch. %{project.id}, %{project.name} and
-    // %{project.url} are the project's identifier, name and address in the tracker. GitHub shows a
-    // title as plain text, so a Markdown link written here is shown as written; the pull request's
-    // body has the link.
-    pullRequestTitle: '%{project.id}: Ship %{project.name}',
+  projects: {
+    branching: {
+      // "project_branches": a work item in a project is built on the project's own
+      // branch, and the project merges into baseBranch as one pull request. "none":
+      // every pull request goes into baseBranch. Changing it is safe at any time:
+      // it decides where work that starts from now on goes, and a project's
+      // branch that has work on it is still merged either way.
+      strategy: 'none',
+      // The projects' branches: a branch pattern as GitHub's rulesets write it,
+      // the same as the ruleset that protects them. The project's identifier
+      // takes the place of its `**/` and the project's slug that of its `*`
+      // (project/P-COU-45/wan-lora-pairs-f7a71afe93f7; branch-pattern.ts). Read under either
+      // strategy, to know a project's branch when one is there.
+      pattern: 'project/**/*',
+      // The project's pull request into baseBranch: the labels it carries, and its title and the first line of its
+      // body, where %{project.id}, %{project.name} and %{project.url} are the project's identifier, name and address
+      // in the tracker. GitHub shows a title as plain text, so a link belongs in the body.
+      pulls: {
+        labels: [],
+        title: '%{project.id}: Ship %{project.name}',
+        body: 'Shipping %{project.name} [%{project.name}](%{project.url})',
+      },
+    },
   },
   labels: {
     // Every label the protocol owns starts with this, so a person can tell them from the product's.
@@ -202,12 +207,17 @@ function check(cfg: Raw): void {
   if (!Array.isArray(cfg.repos)) fail('repos must be a list of owner/name');
   (cfg.repos as unknown[]).forEach((r, i) => repo(r, `repos[${i}]`));
   string(cfg.baseBranch, 'baseBranch');
-  if (!['project_branches', 'none'].includes(cfg.branching.strategy)) fail('branching.strategy must be project_branches or none');
-  const notPattern = typeof cfg.branching.pattern === 'string' ? whyNotPattern(cfg.branching.pattern) : 'a string';
-  if (notPattern) fail(`branching.pattern must be a branch pattern as GitHub's rulesets write it ("project/**/*"): ${notPattern}`);
-  string(cfg.branching.pullRequestTitle, 'branching.pullRequestTitle');
-  const noField = [...(cfg.branching.pullRequestTitle as string).matchAll(/%\{([^}]*)\}/g)].find((m) => !['project.id', 'project.name', 'project.url'].includes(m[1]!));
-  if (noField) fail(`branching.pullRequestTitle: no such field as ${noField[0]} (%{project.id}, %{project.name}, %{project.url})`);
+  const branching = cfg.projects.branching;
+  if (!['project_branches', 'none'].includes(branching.strategy)) fail('projects.branching.strategy must be project_branches or none');
+  const notPattern = typeof branching.pattern === 'string' ? whyNotPattern(branching.pattern) : 'a string';
+  if (notPattern) fail(`projects.branching.pattern must be a branch pattern as GitHub's rulesets write it ("project/**/*"): ${notPattern}`);
+  if (!Array.isArray(branching.pulls.labels) || branching.pulls.labels.some((l: unknown) => typeof l !== 'string' || !l)) fail('projects.branching.pulls.labels must be a list of label names');
+  for (const key of ['title', 'body']) {
+    const at = `projects.branching.pulls.${key}`;
+    string(branching.pulls[key], at);
+    const noField = [...(branching.pulls[key] as string).matchAll(/%\{([^}]*)\}/g)].find((m) => !['project.id', 'project.name', 'project.url'].includes(m[1]!));
+    if (noField) fail(`${at}: no such field as ${noField[0]} (%{project.id}, %{project.name}, %{project.url})`);
+  }
   // A lower-case word and a slash: the Linear groups and the documents are built on it.
   if (!/^[a-z0-9][a-z0-9-]*\/$/.test(cfg.labels.namespace ?? '')) fail('labels.namespace must be lower-case letters, digits and hyphens, then a slash ("swarm/")');
   for (const [key, name] of Object.entries<string>(cfg.labels.names)) {
