@@ -55,18 +55,20 @@ test('config: a deployment renames the namespace and a label, and the rest follo
   assert.deepEqual([resolveConfig().linear.states.started, cfg.linear.states.started, cfg.linear.states.cancelled], [null, 'In Dev', null]);
   assert.equal(resolveConfig({ linear: { states: { started: 'In Dev' } } }).linear.states.started, 'In Dev');
   // Projects ship the old way unless the settings say otherwise, and the switch is one word: the pattern has a default.
-  assert.deepEqual(cfg.branching, { strategy: 'none', pattern: 'project/**/*', pullRequestTitle: '%{project.id}: Ship %{project.name}' });
-  assert.deepEqual(resolveConfig({ branching: { strategy: 'project_branches' } }).branching, { strategy: 'project_branches', pattern: 'project/**/*', pullRequestTitle: '%{project.id}: Ship %{project.name}' });
+  assert.deepEqual(cfg.projects.branching, { strategy: 'none', pattern: 'project/**/*', prTemplate: { title: '%{project.id}: Ship %{project.name}', body: 'Shipping %{project.name} [%{project.name}](%{project.url})' } });
+  assert.deepEqual(resolveConfig({ projects: { branching: { strategy: 'project_branches' } } }).projects.branching, { strategy: 'project_branches', pattern: 'project/**/*', prTemplate: { title: '%{project.id}: Ship %{project.name}', body: 'Shipping %{project.name} [%{project.name}](%{project.url})' } });
 });
 
 test('config: a mistake is named, not ignored', () => {
   const bad = (given, re) => assert.throws(() => resolveConfig(given), re);
   bad({ lables: {} }, /lables: no such setting/);
-  bad({ branching: { strategy: 'feature_branches' } }, /branching\.strategy must be project_branches or none/);
-  bad({ branching: { pattern: 'project/**' } }, /branching\.pattern must be a branch pattern.*whole segment/);
+  bad({ projects: { branching: { strategy: 'feature_branches' } } }, /projects\.branching\.strategy must be project_branches or none/);
+  bad({ projects: { branching: { pattern: 'project/**' } } }, /projects\.branching\.pattern must be a branch pattern.*whole segment/);
   bad({ projectBranches: 'project/' }, /projectBranches: no such setting/);
-  bad({ branching: { pullRequestTitle: '%{project.key}: Ship %{project.name}' } }, /branching\.pullRequestTitle: no such field as %\{project\.key\}/);
-  bad({ branching: { pullRequestTitle: '' } }, /branching\.pullRequestTitle must be a string/);
+  bad({ projects: { branching: { prTemplate: { title: '%{project.key}: Ship %{project.name}' } } } }, /projects\.branching\.prTemplate\.title: no such field as %\{project\.key\}/);
+  bad({ projects: { branching: { prTemplate: { title: '' } } } }, /projects\.branching\.prTemplate\.title must be a string/);
+  bad({ projects: { branching: { prTemplate: { body: 'Ships %{project.key}' } } } }, /projects\.branching\.prTemplate\.body: no such field as %\{project\.key\}/);
+  bad({ branching: { strategy: 'none' } }, /branching: no such setting/);
   bad({ tick: { minuets: 5 } }, /tick\.minuets: no such setting/);
   bad({ linear: { states: { doing: 'In Dev' } } }, /linear\.states\.doing: no such setting/);
   bad({ linear: { states: { started: 'Review' } } }, /linear\.states names "Review" for two stages/);

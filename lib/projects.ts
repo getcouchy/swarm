@@ -2,7 +2,7 @@
 // project merge into a branch of its own, and the project merges into the base
 // branch as one pull request once all of its work is in.
 //
-// The settings' `branching.strategy` says which way project work ships:
+// The settings' `projects.branching.strategy` says which way project work ships:
 //
 // - `project_branches`: all of the below.
 // - `none`: every work item is built on the base branch and its pull request
@@ -16,7 +16,7 @@
 //
 // With `project_branches`:
 //
-// - A project's branch is the settings' `branching.pattern`, the one
+// - A project's branch is the settings' `projects.branching.pattern`, the one
 //   the ruleset protecting those branches uses (`project/**/*`), with the
 //   project's identifier in place of its `**/` and the project's slug, the
 //   end of its address in the tracker, in place of its `*`
@@ -46,14 +46,14 @@ import type { WorkItem } from './trackers/types.ts';
 
 const BASE = config.baseBranch;
 /** The pattern of the projects' branches: what tells one from any other branch, under either strategy. */
-export const PATTERN = normalPattern(config.branching.pattern);
+export const PATTERN = normalPattern(config.projects.branching.pattern);
 const MATCH = patternRegex(PATTERN);
 /**
- * Whether work that starts now is built on its project's branch: the settings' `branching.strategy`. Read each
+ * Whether work that starts now is built on its project's branch: the settings' `projects.branching.strategy`. Read each
  * time it is asked, not once, so the one place that answers is here. Everything that follows a branch already
  * there (a merge into it, its PR into the base branch) asks the pattern instead, and so works under either strategy.
  */
-export const onProjectBranches = (): boolean => config.branching.strategy === 'project_branches';
+export const onProjectBranches = (): boolean => config.projects.branching.strategy === 'project_branches';
 
 type InProject = Pick<WorkItem, 'project'> & Partial<Pick<WorkItem, 'projectSlug' | 'projectIdentifier' | 'projectName' | 'projectUrl'>>;
 type Branched = { base?: { ref: string } | null; head?: { ref: string } | null };
@@ -269,27 +269,30 @@ export async function keepProjects(
 }
 
 /**
- * The title of the project's pull request: the settings' `branching.pullRequestTitle`, with the project's
- * identifier (its short id where the tracker gives none), name and address in the tracker in place of
- * `%{project.id}`, `%{project.name}` and `%{project.url}`.
+ * A template of the settings' `projects.branching.prTemplate`, with the project's identifier (its short id where
+ * the tracker gives none), name and address in the tracker in place of `%{project.id}`, `%{project.name}` and
+ * `%{project.url}`.
  */
-export function pullRequestTitle(project: InProject): string {
+function fill(template: string, project: InProject): string {
   const fields: Record<string, string> = {
     'project.id': project.projectIdentifier || project.projectSlug || '',
     'project.name': project.projectName ?? 'the project',
     'project.url': project.projectUrl ?? '',
   };
-  return config.branching.pullRequestTitle.replace(/%\{([\w.]+)\}/g, (whole, field: string) => fields[field] ?? whole).trim();
+  return template.replace(/%\{([\w.]+)\}/g, (whole, field: string) => fields[field] ?? whole).trim();
 }
 
+/** The title of the project's pull request: the settings' `projects.branching.prTemplate.title`, filled in. */
+export const pullRequestTitle = (project: InProject): string => fill(config.projects.branching.prTemplate.title, project);
+
 /**
- * The body of the project's pull request: the project, as a link to it in the tracker (a title shows no link),
- * and what it merges. Its merge moves each item on (sweep.ts, followPulls).
+ * The body of the project's pull request: the settings' `projects.branching.prTemplate.body`, filled in (a title
+ * shows no link, so this is where the project's is), then what it merges. Its merge moves each item on
+ * (sweep.ts, followPulls).
  */
 export function pullRequestBody(project: InProject, items: Pick<WorkItem, 'number' | 'title'>[]): string {
-  const name = [project.projectIdentifier, project.projectName ?? 'this branch'].filter(Boolean).join(': ');
   return [
-    `Merges the project ${project.projectUrl ? `[${name}](${project.projectUrl})` : name} into \`${BASE}\`. Each item below was reviewed in its own pull request into this branch.`,
+    fill(config.projects.branching.prTemplate.body, project),
     '',
     ...items.map((i) => `- ${i.number}: ${i.title}`),
     '',

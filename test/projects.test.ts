@@ -72,18 +72,18 @@ test('the sweep makes a project\'s branch once work is ready, with its PR into m
     'pull project/P-COU-7/graph-functions-abc draft',
   ], 'a draft runs no checks, and has no label for agents to review it');
   assert.deepEqual(gh.made.map((p: Untyped) => [p.title, p.base]), [['P-COU-7: Ship Graph functions', 'main']], 'its title starts with the project\'s identifier');
-  // A title shows no link, so the body's first line is the link to the project.
+  // A title shows no link, so the body's first line, the settings' template, links to the project; the items follow.
   const linked = { projectUrl: 'https://linear.app/couchy/project/graph-functions-abc' };
-  assert.match(pullRequestBody(item(1, 'unstarted', linked), [item(1, 'unstarted')]), /^Merges the project \[P-COU-7: Graph functions\]\(https:\/\/linear\.app\/couchy\/project\/graph-functions-abc\) into `main`\./);
-  assert.match(gh.made[0].body, /^Merges the project P-COU-7: Graph functions into `main`\./, 'no address: its identifier and name');
+  assert.match(pullRequestBody(item(1, 'unstarted', linked), [item(1, 'unstarted')]), /^Shipping Graph functions \[Graph functions\]\(https:\/\/linear\.app\/couchy\/project\/graph-functions-abc\)\n\n- COU-1: Item 1\n/);
   assert.equal(pullRequestTitle(item(1, 'unstarted', { projectIdentifier: null })), 'abc: Ship Graph functions', 'a tracker that gives no identifier: its short id, as in the branch');
   // The title is the settings' to word.
-  const was = config.branching.pullRequestTitle;
-  config.branching.pullRequestTitle = '[%{project.id}](%{project.url}): Ships %{project.name}';
+  const was = { ...config.projects.branching.prTemplate };
+  config.projects.branching.prTemplate = { title: '[%{project.id}](%{project.url}): Ships %{project.name}', body: 'Merges %{project.id}.' };
   try {
     assert.equal(pullRequestTitle(item(1, 'unstarted', linked)), '[P-COU-7](https://linear.app/couchy/project/graph-functions-abc): Ships Graph functions');
+    assert.match(pullRequestBody(item(1, 'unstarted'), [item(1, 'unstarted')]), /^Merges P-COU-7\.\n/, 'so is the body\'s first line');
   } finally {
-    config.branching.pullRequestTitle = was;
+    config.projects.branching.prTemplate = was;
   }
   const byHand = fakeHost({ branches: { 'project/P-COU-7/graph-functions-abc': { ahead: 0, behind: 0 } } });
   await keepProjects(byHand, { issues: [item(1, 'unstarted')], pulls: [], label: 'swarm/pr' });
@@ -160,18 +160,18 @@ test('without a Code Complete state the sweep keeps no project branches and says
   assert.deepEqual([lines, gh.calls, flags.map((f) => f.key)], [[], [], ['projects:no-state']]);
 });
 
-/** Run `fn` with projects shipped the old way (`branching.strategy: none`), then put the setting back. */
+/** Run `fn` with projects shipped the old way (`projects.branching.strategy: none`), then put the setting back. */
 async function withStrategyNone(fn: () => Promise<void>): Promise<void> {
-  const was = config.branching.strategy;
-  config.branching.strategy = 'none';
+  const was = config.projects.branching.strategy;
+  config.projects.branching.strategy = 'none';
   try {
     await fn();
   } finally {
-    config.branching.strategy = was;
+    config.projects.branching.strategy = was;
   }
 }
 
-test('branching.strategy none: new work is built on main, and nothing is made or asked for a project with no branch', async () => {
+test('projects.branching.strategy none: new work is built on main, and nothing is made or asked for a project with no branch', async () => {
   const blocker = item(1, 'code-complete');
   assert.equal(stillBlocks(blocker, item(2, 'unstarted')), false, 'on project branches, Code Complete in the same project unblocks');
   await withStrategyNone(async () => {
@@ -190,7 +190,7 @@ test('branching.strategy none: new work is built on main, and nothing is made or
   assert.equal(baseFor(item(1, 'unstarted')), 'project/P-COU-7/graph-functions-abc', 'switched back, the next job is built on the project\'s branch again');
 });
 
-test('branching.strategy none: a branch with work on it is wound down, not stranded', async () => {
+test('projects.branching.strategy none: a branch with work on it is wound down, not stranded', async () => {
   const draft = projectPull([item(1, 'code-complete')]); // it lists what is on the branch
   const intoIt = { number: 71, draft: false, head: { ref: 'claude/cou-2' }, base: { ref: 'project/P-COU-7/graph-functions-abc' } };
   await withStrategyNone(async () => {
@@ -251,7 +251,7 @@ test('a pull request open into main for a project\'s work has its base changed t
   });
 });
 
-test('branching.pattern is a branch pattern as GitHub\'s rulesets write it, and names each project\'s branch from it', () => {
+test('projects.branching.pattern is a branch pattern as GitHub\'s rulesets write it, and names each project\'s branch from it', () => {
   assert.equal(whyNotPattern('project/**/*'), null);
   assert.equal(branchName('project/**/*', 'P-COU-45', 'wan-lora-pairs-f7a71afe93f7'), 'project/P-COU-45/wan-lora-pairs-f7a71afe93f7');
   assert.equal(normalPattern('project/'), 'project/**/*', 'a bare prefix is every branch below it');
