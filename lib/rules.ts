@@ -10,7 +10,7 @@
 import { config } from './config.ts';
 import type { LabelKey } from './settings.ts';
 import type { Gate } from './functions/types.ts';
-import { isProjectBranch } from './projects.ts';
+import { isProjectBranch, landsProject } from './projects.ts';
 
 /** A label as the host and the trackers give it, or by name alone. */
 export type LabelLike = string | { name: string };
@@ -601,7 +601,7 @@ export function whyNotMerge(pr: Pull, { reviews = [], checks = [], gated = false
   const asks = verdictFunctions(pr, reviews).find((fn) => lastVerdict(pr, reviews, fn)?.verdict === 'changes');
   if (asks) return { why: asks === REVIEW ? 'its latest review asks for changes' : `its latest ${asks} verdict asks for changes`, held: true };
   if (!lastVerdict(pr, reviews)) return { why: 'not reviewed yet', held: false };
-  if (names.includes(CONFLICT)) return { why: `conflicts with ${BASE_BRANCH}`, held: false };
+  if (names.includes(CONFLICT)) return { why: `conflicts with ${pr.base?.ref ?? BASE_BRANCH}`, held: false };
   if (checks.some((c) => FAILED.has(c.conclusion ?? ''))) return { why: 'a failed check', held: false };
   return null;
 }
@@ -659,7 +659,9 @@ export function fixReasons(pr: Pull, { checks = [], reviews = [], pushedAt = nul
   if (names.includes(NEEDS_HUMAN)) return [];
   const reasons: string[] = [];
   if (!names.includes(HOLD)) {
-    if (names.includes(CONFLICT)) reasons.push(`conflicts with ${BASE_BRANCH}`);
+    // Not a project's own PR: a PR into its branch is squashed, which records no merge of the base branch,
+    // so that conflict is a person's, and on the desk (projects.ts, keepProjects).
+    if (names.includes(CONFLICT) && !landsProject(pr)) reasons.push(`conflicts with ${pr.base?.ref ?? BASE_BRANCH}`);
     const failed = checks.filter((c) => FAILED.has(c.conclusion ?? '')).map((c) => c.name);
     if (failed.length) reasons.push(`failed checks: ${[...new Set(failed)].join(', ')}`);
   }

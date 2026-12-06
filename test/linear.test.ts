@@ -574,6 +574,44 @@ test('project branches: a merge into one makes its item Code Complete, unblocks 
   assert.deepEqual(again.lines, [], 'each merge moves its items once');
 });
 
+test('project branches: only what was in the branch lands with it, a finished item comes back, and another repository\'s blocker still blocks', async () => {
+  const CODE_STATE = { id: 's-code', name: 'Code Complete', type: 'started', position: 2.5 };
+  const inP = { projectId: 'p1', projectSlug: 'abc', projectName: 'Graph functions' };
+  const issues = () => [
+    item(1, { ...inP, stateId: 's-code' }), // in the branch when the project landed
+    item(2, { ...inP, stateId: 's-doing' }), // its PR merged into the branch after the project's PR did
+    item(3, { ...inP, stateId: 's-done' }), // the tracker's own link to GitHub moved it to Done on its merge into the branch
+    item(4, { ...inP, stateId: 's-code', labelIds: ['l-agent'] }), // the same project, in another repository's branch
+    item(5, { ...inP, description: 'Blocked by COU-4.' }),
+  ];
+  const fake = fakeLinear({ states: [...STATES, QA_STATE, CODE_STATE], labels: [{ id: 'l-agent', name: 'repo/couchy-agent' }], issues: issues() });
+  const now = Date.parse('2026-11-16T12:00:00Z');
+  const merged = (number, body, at, more = {}) => ({ number, title: `PR ${number}`, body, merged_at: at, html_url: `https://github.com/x/${number}`, base: { ref: 'project/abc' }, head: { ref: `b${number}` }, ...more });
+  const closed = [
+    merged(81, 'Closes COU-2', '2026-11-16T11:00:00Z'),
+    merged(82, 'Closes COU-3', '2026-11-16T09:00:00Z'),
+    merged(80, 'Lands the project Graph functions on `main`.', '2026-11-16T10:00:00Z', { base: { ref: 'main' }, head: { ref: 'project/abc' } }),
+  ];
+  const items = t({ repo: 'getcouchy/couchy', closedPulls: async () => closed }, client(fake));
+  const first = await followPulls(items, { pulls: [], now });
+  assert.deepEqual(first.lines, [
+    'COU-2 is Code Complete: PR #81 merged into project/abc.',
+    'COU-3 is Code Complete: PR #82 merged into project/abc.',
+    'COU-1 is in Review: PR #80 landed its project on main.',
+    'COU-3 is in Review: PR #80 landed its project on main.',
+  ]);
+  assert.deepEqual(fake.issues.map((i) => i.stateId), ['s-qa', 's-code', 's-qa', 's-code', 's-todo'], 'COU-2 is not on main: it lands with the project\'s next PR');
+  const again = await followPulls(t({ repo: 'getcouchy/couchy', closedPulls: async () => [closed[2]] }, client(fake)), { pulls: [], stored: `<!-- swarm-linked: ${JSON.stringify(first.linked)} -->`, now });
+  assert.deepEqual([again.lines, fake.issues[1].stateId], [[], 's-code'], 'a landing moves its items once, whatever the list of closed PRs still holds');
+  const open = await items.openIssues();
+  assert.deepEqual(await items.blockers(open.find((i) => i.number === 'COU-5')), ['COU-4'], 'its code is in another repository\'s branch, not this one\'s');
+
+  // No Code Complete state: nothing to move the item to, and nothing thrown. keepProjects says so on the desk.
+  const bare = fakeLinear({ states: [...STATES, QA_STATE], issues: issues().slice(1, 2) });
+  const none = await followPulls(t({ repo: 'getcouchy/couchy', closedPulls: async () => closed.slice(0, 1) }, client(bare)), { pulls: [], now });
+  assert.deepEqual([none.lines, bare.issues[0].stateId], [[], 's-doing']);
+});
+
 test('a merge takes a ui-review\'s verdict off its item, whoever moved the item to Review', async () => {
   const verdict = (id, name) => ({ id, name, parent: { id: 'g-v', name: 'qa-verdict' } });
   const fake = fakeLinear({

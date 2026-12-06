@@ -11,7 +11,7 @@ const item = (n: number, stage: string, more: Untyped = {}): Untyped => ({
 });
 
 /** A code host with branches as heads and what each is ahead and behind main by. */
-function fakeHost({ branches = {} as Record<string, { ahead: number; behind: number; conflict?: boolean }>, stage = true } = {}): Untyped {
+function fakeHost({ branches = {} as Record<string, { ahead: number; behind: number; conflict?: boolean }>, stage = true, mergeable = 'blocked', taken = false } = {}): Untyped {
   const calls: string[] = [];
   const made: Untyped[] = [];
   return {
@@ -21,7 +21,12 @@ function fakeHost({ branches = {} as Record<string, { ahead: number; behind: num
       throw Object.assign(new Error('Not Found'), { status: 404 });
     },
     compare: async (_base: string, head: string) => ({ status: 'diverged', ahead_by: branches[head]!.ahead, behind_by: branches[head]!.behind }),
-    createBranch: async (name: string, sha: string) => { calls.push(`branch ${name} from ${sha}`); branches[name] = { ahead: 1, behind: 0 }; },
+    createBranch: async (name: string, sha: string) => {
+      branches[name] = { ahead: 1, behind: 0 };
+      if (taken) throw Object.assign(new Error('POST /git/refs: 422 {"message":"Reference already exists"}'), { status: 422 });
+      calls.push(`branch ${name} from ${sha}`);
+    },
+    pull: async (n: number) => ({ number: n, mergeable_state: mergeable }),
     mergeBranch: async (base: string, head: string) => { calls.push(`merge ${head} into ${base}`); return branches[base]!.conflict ? 'conflict' : 'merged'; },
     createPull: async (pr: Untyped) => { made.push(pr); calls.push(`pull ${pr.head}${pr.draft ? ' draft' : ''}`); return { number: 90, ...pr }; },
     createCommit: async (parent: string, message: string) => { calls.push(`commit on ${parent}: ${message}`); return 'start-sha'; },
@@ -68,7 +73,26 @@ test('the sweep merges main into a project\'s branch as main moves on, and puts 
   const stuck = fakeHost({ branches: { 'project/abc': { ahead: 2, behind: 3, conflict: true } } });
   const flagged = await keepProjects(stuck, { issues: [item(1, 'started')], pulls: [], label: 'swarm/pr' });
   assert.deepEqual(flagged.flags.map((f) => f.key), ['projects:conflict:project/abc']);
-  assert.match(flagged.flags[0]!.line, /merge `main` into it by hand/);
+  assert.match(flagged.flags[0]!.line, /pushes that merge commit itself\. A pull request into it can't/, 'a squashed PR records no merge, so the desk says who resolves it and how');
+});
+
+test('a project\'s PR that is ready keeps its head while it can merge as it is: main goes in only once it is behind or conflicts', async () => {
+  const ready = [{ number: 90, draft: false, head: { ref: 'project/abc' }, base: { ref: 'main' } }] as Untyped;
+  const kept = async (mergeable: string) => {
+    const gh = fakeHost({ branches: { 'project/abc': { ahead: 4, behind: 3 } }, mergeable });
+    await keepProjects(gh, { issues: [item(1, 'code-complete')], pulls: ready, label: 'swarm/pr' });
+    return gh.calls;
+  };
+  assert.deepEqual(await kept('blocked'), [], 'its checks are running, or it waits for a review: a new head would start them again');
+  assert.deepEqual(await kept('unknown'), [], 'GitHub hasn\'t worked it out yet: the next run asks again');
+  assert.deepEqual(await kept('behind'), ['merge main into project/abc'], 'main takes nothing out of date');
+  assert.deepEqual(await kept('dirty'), ['merge main into project/abc'], 'a conflict: the merge says so on the desk');
+});
+
+test('a branch an agent made a moment before the sweep could is not a failure', async () => {
+  const gh = fakeHost({ taken: true });
+  const { lines } = await keepProjects(gh, { issues: [item(1, 'unstarted')], pulls: [], label: 'swarm/pr' });
+  assert.deepEqual(lines, ['project/abc: opened draft #90 to land Graph functions on main once its work is in.']);
 });
 
 test('once every open item of a project is Code Complete, the sweep marks the project\'s draft ready for review, once', async () => {

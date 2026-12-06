@@ -41,8 +41,9 @@ export interface ClientReads {
   inQA?(): Promise<WorkItem[]>;
   labelledItems?(name: string): Promise<WorkItem[]>;
   subIssues(ref: Ref, depth?: number): Promise<Key[]>;
-  blockers(item: Pick<WorkItem, 'key'> & Partial<Pick<WorkItem, 'id' | 'body' | 'project'>>): Promise<string[]>;           // keys, or `#12` and `owner/name#12` from the host
+  blockers(item: Pick<WorkItem, 'key'> & Partial<Pick<WorkItem, 'id' | 'body' | 'project' | 'repo'>>): Promise<string[]>;           // keys, or `#12` and `owner/name#12` from the host
   blocking(item: Pick<WorkItem, 'key'>): Promise<string[]>;
+  hasStage?(stage: Stage): Promise<boolean>;                  // whether the tracker has a state for it: a team may have no Code Complete
   links(ref: Ref): Promise<{ url: string; title: string }[]>;
   comments(ref: Ref): Promise<(Comment | HostComment)[]>;   // a work item's, or the host's on a PR
   events(ref: Ref): Promise<(LabelEvent | HostEvent)[]>;
@@ -68,7 +69,6 @@ export interface Client extends ClientReads {
   comment(ref: Ref, body: string): Promise<unknown>;
   editComment(id: string | number, body: string): Promise<unknown>;
   setStage(key: Key, stage: Stage): Promise<Stage>;
-  hasStage?(stage: Stage): Promise<boolean>;
   createReview(n: number, body: string): Promise<unknown>;
   setStatus(sha: string, status: CommitStatus): Promise<unknown>;
   enableAutoMerge(n: number, method?: MergeMethod): Promise<unknown>;   // by number: the adapter finds its own id

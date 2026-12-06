@@ -11,6 +11,7 @@
 
 import { readFileSync } from 'node:fs';
 import { config, configPath } from '../config.ts';
+import { PATTERN } from '../projects.ts';
 import { FOCUS, bodyBlockers, labelNames, oldName } from '../rules.ts';
 import type { Client } from '../client.ts';
 import type { Blocker } from '../rules.ts';
@@ -73,10 +74,12 @@ export const closedStage = (stage: string) => ['completed', 'cancelled', 'qa'].i
  * Code Complete has merged into its project's branch (PROTOCOL.md, "Project
  * branches"), so it no longer holds up work in the same project, which starts
  * from that branch; work outside the project waits until the project lands on
- * the base branch. A closed blocker never holds anything up.
+ * the base branch, and so does the project's work in another repository,
+ * whose branch of the project is not this one. With project branches off,
+ * Code Complete blocks like any open state. A closed blocker never holds anything up.
  */
-export const stillBlocks = (blocker: { state: string; stage?: string; project?: string | null }, item: { project?: string | null }) =>
-  blocker.state === 'open' && !(blocker.stage === 'code-complete' && Boolean(blocker.project) && blocker.project === item.project);
+export const stillBlocks = (blocker: { state: string; stage?: string; project?: string | null; repo?: string }, item: { project?: string | null; repo?: string }) =>
+  blocker.state === 'open' && !(Boolean(PATTERN) && blocker.stage === 'code-complete' && Boolean(blocker.project) && blocker.project === item.project && blocker.repo === item.repo);
 
 /**
  * What items moved between trackers used to be called: `{ "OLD-12":
@@ -120,7 +123,7 @@ export const currentKey = (ref: AnyRef, map: MovedMap = moved()): AnyRef => (isK
  * filters, focus, blockers and lookups every tracker shares.
  */
 /** What blockers() reads of an item: its key, and its id, description and project where it has them. */
-type Blocked = { key: Key; id?: string; body?: string | null; project?: string | null };
+type Blocked = { key: Key; id?: string; body?: string | null; project?: string | null; repo?: string };
 
 export function workItems(provider: WorkItemProvider, { map = moved() }: { map?: MovedMap } = {}) {
   assertProvider(provider);

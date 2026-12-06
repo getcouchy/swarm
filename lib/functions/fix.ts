@@ -4,6 +4,7 @@
 
 import { CONFLICT, FAILED, agentOf, fixReasons, freeFor, hoursSince, isReviewOnly, isSwarmPull, labelNames, providers, refText } from '../rules.ts';
 import { age, board, lastLabeled, passedOver } from '../work.ts';
+import { landsProject } from '../projects.ts';
 import type { FixOffer } from './jobs.ts';
 import type { SwarmFunction } from './types.ts';
 
@@ -25,7 +26,7 @@ export default {
       if (!reasons.length) continue;
       out.push({
         ref: pr.number, why: null, focus: await b.pullFocus(pr), lock: pr.number,
-        offer: async (): Promise<FixOffer> => ({ job: 'fix', pull: pr.number, title: pr.title, branch: pr.head.ref, reasons }),
+        offer: async (): Promise<FixOffer> => ({ job: 'fix', pull: pr.number, title: pr.title, branch: pr.head.ref, reasons, ...(landsProject(pr) ? { how: `${pr.head.ref} is a project's branch: push nothing to it. Fix this on a branch from it, in a pull request into it` } : {}) }),
       });
     }
     return out;
