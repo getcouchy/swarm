@@ -5,7 +5,25 @@
   "repos": ["getcouchy/couchy", "getcouchy/couchy-agent"],
   "designRepo": "getcouchy/couchy-design",
   "baseBranch": "main",
-  "projects": { "branching": { "strategy": "project_branches", "pattern": "project/%{project.id}/%{project.slug}", "pulls": { "labels": ["kind/project"] } } },
+  "projects": { 
+    "branching": { 
+      "strategy": "project_branches", 
+      "pattern": "project/%{project.id}/%{project.slug}", 
+      "pulls": { 
+        "labels": ["kind/project"], 
+        "body": "Closes [%{project.id}](%{project.url})"
+      } 
+    } 
+  },
+  "issues": { 
+    "branching": { 
+      "pattern": "issue/%{issue.id}/%{issue.slug}", 
+      "pulls": { 
+        "labels": ["kind/issue"], 
+        "title": "%{issue.title} (part of %{project.id})"
+      } 
+    } 
+  },
   "labels": {
     "namespace": "swarm/",
     "aliases": {
