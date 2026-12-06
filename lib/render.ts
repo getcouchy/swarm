@@ -90,6 +90,13 @@ export function vars(cfg: SwarmConfig): Record<string, Value> {
     'state.qa': cfg.linear.states.qa,
     'state.needsHuman': cfg.linear.states.needsHuman,
     'state.codeComplete': cfg.linear.states.codeComplete,
+    // The stages that follow Linear's types of state: the state the settings name for each, else the name Linear gives
+    // a new team's.
+    'state.backlog': cfg.linear.states.backlog ?? 'Backlog',
+    'state.unstarted': cfg.linear.states.unstarted ?? 'Todo',
+    'state.started': cfg.linear.states.started ?? 'In Progress',
+    'state.completed': cfg.linear.states.completed ?? 'Done',
+    'state.cancelled': cfg.linear.states.cancelled ?? 'Canceled',
     // What a project's branch is called, where projects are built on branches of their own; else unset,
     // and `projectBranches.pattern` is what a branch left from when they were is called.
     projectBranches: cfg.branching.strategy === 'project_branches' ? branchName(normalPattern(cfg.branching.pattern), '<identifier>', '<slug>') : null,

@@ -231,8 +231,8 @@ under "Decisions" and carries the design on.
 
 1. **Open one pull request in getcouchy/couchy-design** that adds the
    technical design, ready for review. Its title ends with the work item's key,
-   `<slug>: technical design (<key>)`: Linear moves the work item to In
-   Progress when the pull request opens and to Done when it merges, and finds
+   `<slug>: technical design (<key>)`: Linear moves the work item to
+   In Progress when the pull request opens and to Done when it merges, and finds
    it by that key. Its body is the plan card and asks nothing. Do not label it `swarm/pr` or turn on auto-merge: the owner reads the plan card and
    merges, and merging is the approval.
 2. **Finish**, filing no work items:

@@ -104,7 +104,9 @@ export const DEFAULTS: Defaults = {
     // The other five follow Linear's own types of state (Backlog, Unstarted, Started, Completed,
     // Canceled), whatever the team calls its states, and need no name: the swarm moves an item
     // to the first state of the type, in Linear's order. Name one here ("started": "In Dev")
-    // where a team has several of a type and the first is the wrong one.
+    // where a team has several of a type and the first is the wrong one, or where the team calls
+    // it something else: the documents call each stage by its name here, and one left out by the
+    // name Linear gives a new team's (Backlog, Todo, In Progress, Done, Canceled).
     states: {
       qa: 'Review', needsHuman: 'Needs Human', codeComplete: 'Code Complete',
       backlog: null, unstarted: null, started: null, completed: null, cancelled: null,

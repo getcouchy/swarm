@@ -24,8 +24,8 @@ Your prompt says "run your **architect tick** as `<name>`". Set
 (`{{l.agent}}claude-architect-1`).
 
 `agent.mjs next` gives you one job at a time: the work item you already hold,
-else the next one the owner labelled `{{l.techDesign}}` that is in Backlog or
-Todo, that nobody holds and that is not `{{l.handsOff}}`. Work in focus comes
+else the next one the owner labelled `{{l.techDesign}}` that is in {{state.backlog}} or
+{{state.unstarted}}, that nobody holds and that is not `{{l.handsOff}}`. Work in focus comes
 first, then priority. A pm tick never takes these, and you take nothing
 else: no `{{l.taskBreakdown}}`, no pull request, no build.
 
@@ -222,15 +222,15 @@ node ../swarm/agent.mjs needs-human <key> "<the questions, in that form>"
 ```
 
 Push your branch first, then take the next job. The owner answers on the work
-item and moves it back to Todo; the next architect tick records the answers
+item and moves it back to {{state.unstarted}}; the next architect tick records the answers
 under "Decisions" and carries the design on.
 
 ## Hand it on
 
 1. **Open one pull request in {{design}}** that adds the
    technical design, ready for review. Its title ends with the work item's key,
-   `<slug>: technical design (<key>)`: Linear moves the work item to In
-   Progress when the pull request opens and to Done when it merges, and finds
+   `<slug>: technical design (<key>)`: Linear moves the work item to
+   {{state.started}} when the pull request opens and to {{state.completed}} when it merges, and finds
    it by that key. Its body is the plan card and asks nothing. Do not label it `{{l.pr}}` or turn on auto-merge: the owner reads the plan card and
    merges, and merging is the approval.
 2. **Finish**, filing no work items:
@@ -244,12 +244,12 @@ under "Decisions" and carries the design on.
    and stops with the problems, changing nothing, while there are any. Then
    it comments the summary, moves the work item to {{state.qa}}, and takes
    your label off. `{{l.techDesign}}` stays on it for good, and you never move
-   it to Done: that is the merge. When the owner merges the design,
+   it to {{state.completed}}: that is the merge. When the owner merges the design,
    {{design.name}}'s hand-off workflow files a work item of its own for a pm
    tick, "Task breakdown: <slug>", labelled `{{l.taskBreakdown}}`, and a pm tick
    files the proposed issue sequence from it (`PROTOCOL.md`, "PM ticks").
 
-**When the work item comes back.** It is in Todo again: the owner reviewed
+**When the work item comes back.** It is in {{state.unstarted}} again: the owner reviewed
 or commented on the design's pull request ("When the owner reviews the pull
 request", below), the owner moved it, or the design merged and couldn't be
 filed as written. What to change is in
@@ -261,13 +261,13 @@ with each entry it couldn't file and why. Push the change to the same pull
 request and update its plan card; if that pull request has merged, open a new
 one that edits the design, and keep the work item's key in its title. Then
 finish as above. Its merge hands the design on again: the "Task breakdown:
-<slug>" work item goes back to Todo for a pm tick.
+<slug>" work item goes back to {{state.unstarted}} for a pm tick.
 
 ### When the owner reviews the pull request
 
 The owner reviews a design on its pull request: a question on a line, a
 comment in the conversation, a review that requests changes. Each one sends
-the work item back to Todo with a link to the review in a comment, and starts
+the work item back to {{state.unstarted}} with a link to the review in a comment, and starts
 your tick pointed at it, with a message naming the pull request
 ({{design.name}}'s `.github/workflows/tech-design-review.yml`). Only the
 owner's comments do this, so yours start nothing.

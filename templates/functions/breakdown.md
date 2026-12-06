@@ -3,14 +3,14 @@ says "run your **pm tick** as `<name>`" (with the tool:
 `AGENT_ROLE=pm`). It has a name and label of its own (`{{l.agent}}claude-pm-1`) and, like
 every tick, takes one job at a time until its time is spent: the work item
 it already holds, else the next one the owner labelled `{{l.taskBreakdown}}`
-or `{{l.design}}` that is in Backlog or Todo, nobody holds, and is not
+or `{{l.design}}` that is in {{state.backlog}} or {{state.unstarted}}, nobody holds, and is not
 `{{l.handsOff}}`. Labelled work in focus comes
 first; then priority; then the item more open work waits on. It reviews,
 fixes and merges nothing, and never moves a work item's state, except to close
 one it split or filed work from, and to send a merged technical design back
-to its architect (both below): the owner moves the finished work to Todo, and
+to its architect (both below): the owner moves the finished work to {{state.unstarted}}, and
 that is the approval. While an item carries
-either label no tick builds it, even in Todo.
+either label no tick builds it, even in {{state.unstarted}}.
 
 Read the work item, its comments and its images first: `agent.mjs show
 <key>`, then `agent.mjs images <key>` and read each file it saves. On a
@@ -40,7 +40,7 @@ checked without it.
 Work too big for one PR of a day or less becomes **slices**: work items of
 their own beside the item, never sub-issues of it. Set the item's labels
 first, then create each slice with `agent.mjs create <key> <file.md>` (first
-line `# <title>`, written as "Writing a work item" says). A slice is made in Backlog, with
+line `# <title>`, written as "Writing a work item" says). A slice is made in {{state.backlog}}, with
 the item's project, priority and sprint, and its product labels (those
 Linear hasn't retired), `{{l.focus}}` and `{{l.needs}}<thing>`.
 `--labels=area/api,-platform/web` changes the labels for one slice: a label
@@ -58,7 +58,7 @@ The item doesn't stay behind to hold its slices. It ends one of two ways:
 - **The work ends in several slices at once**: create them all, and finish
   with `agent.mjs submit <key> "<summary>" --replaced-by=<every slice's
   key>`. Whatever waited on the item then waits on the last slices (those no
-  other slice waits on), and the item is closed as Canceled with a comment
+  other slice waits on), and the item is closed as {{state.cancelled}} with a comment
   that lists them. A closed item blocks nothing, so never close one any
   other way.
 
@@ -82,7 +82,7 @@ node ../swarm/agent.mjs file-design <key> --design=../{{design.name}}/features/<
 ```
 
 It checks the design first (`design.mjs`) and files nothing while an entry
-lacks a part. Then, for each entry in order, it makes a work item in Backlog:
+lacks a part. Then, for each entry in order, it makes a work item in {{state.backlog}}:
 the entry's title; its goal paragraph with a line naming the technical design
 and the spec by path; its body with each `####` heading made `###`; under
 `### Design`, every contract its "Contracts" line names, in full, since a
@@ -90,7 +90,7 @@ builder's sandbox may not reach {{design.name}}. Each gets the labels of its
 Labels line and is blocked by what its "Waits on" names: the items made for
 earlier entries, and any keys it gives. An entry a tick filed before it
 stopped (same title, same project) is used again, not filed twice. Last it
-runs `submit --filed`: the work item is Done, keeps `{{l.taskBreakdown}}`, and
+runs `submit --filed`: the work item is {{state.completed}}, keeps `{{l.taskBreakdown}}`, and
 its comment lists each entry's number with its key. Its titles are filed as
 written, whatever the title check says.
 
@@ -102,9 +102,9 @@ node ../swarm/agent.mjs return-design <key> "<the entries, and what each lacks>"
 ```
 
 It comments that on both work items, moves the "Technical design" one (named
-in your item's description, or `--design-item=<key>`) to Todo, where an
-architect tick takes it, and parks yours in In Progress with your lock off. No
-pm tick takes it there; the merge of the fixed design moves it back to Todo.
+in your item's description, or `--design-item=<key>`) to {{state.unstarted}}, where an
+architect tick takes it, and parks yours in {{state.started}} with your lock off. No
+pm tick takes it there; the merge of the fixed design moves it back to {{state.unstarted}}.
 Change no entry's scope, acceptance or design yourself.
 
 **`{{l.design}}`** asks for the breakdown and the design. Clone
@@ -127,7 +127,7 @@ and the tick moves on.
 **Done:** `agent.mjs submit <key> "<summary>"` comments the summary (what
 changed, the slices, and the design PR),
 takes off `{{l.taskBreakdown}}` or `{{l.design}}`, and your lock. With
-`--replaced-by` the item is Canceled as well, and with `--filed` it is Done and
+`--replaced-by` the item is {{state.cancelled}} as well, and with `--filed` it is {{state.completed}} and
 keeps its label (above). A breakdown that isn't finished when the tick ends stays locked until
 `finish`, keeps its label, and the next pm tick carries it on from the
 comments and the PR.

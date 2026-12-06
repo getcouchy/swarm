@@ -57,7 +57,7 @@ that belongs to another than `<repo>`, clone that repository beside `<repo>`
 (once, with the same care as step 2) before you work in it.
 
 A general tick: fix `{{l.pr}}` PRs that need it,{{#if merge.byTicks}} keep auto-merge right,{{/if}}
-review, carry on unfinished drafts, then start one new work item from Todo,
+review, carry on unfinished drafts, then start one new work item from {{state.unstarted}},
 taking the first step that applies and repeating until the tick ends.
 
 {{#if merge.byTicks}}

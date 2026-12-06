@@ -46,7 +46,7 @@ What a work item's state means here:
 | --- | --- |
 | Backlog | not ready: being broken down, or waiting on the owner's approval |
 | Todo | ready for an agent to take |
-| In Progress, In Review | an agent has it, or a pull request for it is open, or it is split and its sub-issues are being built (see "Splitting a work item"); with none of these, it is ready again |
+| In Progress, or another state Linear files under Started | an agent has it, or a pull request for it is open, or it is split and its sub-issues are being built (see "Splitting a work item"); with none of these, it is ready again |
 | Code Complete | a pull request that closes it merged into its project's branch, and the project hasn't merged into `main` yet (see "Project branches"). It still counts as open, but no agent takes it, and it no longer holds up work in the same project |
 | Needs Human | waiting on a person: an agent asked a question only they can answer, or needs a step only they can take (see "When to call a person"); no agent takes it |
 | Review | waiting on the owner's review; no agent builds on it or reviews it, and only a ui tick takes it, to walk it in a browser first (see "UI ticks"). Either a pull request that closes it merged and the owner is walking its acceptance criteria (QA), and it blocks nothing; or it is a technical design whose pull request waits for the owner to merge it, and it blocks until then |
@@ -297,8 +297,8 @@ the top and do the next, until the tick ends (see "When a tick ends"):
    item is in focus again, or until a builder with nothing left to do in focus
    carries it on (see "Builder ticks"); non-draft PRs outside focus are still fixed and
    reviewed (steps 1 and 2), so written work lands.
-4. **Start one new work item in focus** (see "Focus"): one in Todo (or In
-   Progress with nobody on it and no PR open) that has no `swarm/agent/*`
+4. **Start one new work item in focus** (see "Focus"): one in Todo (or
+   In Progress with nobody on it and no PR open) that has no `swarm/agent/*`
    label, has no open sub-issues (it is split: take one of those, and see
    "Splitting a work item"), has no open blockers, and
    that you can take (see "What you may take") and that is not waiting for
