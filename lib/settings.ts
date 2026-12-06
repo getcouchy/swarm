@@ -66,7 +66,7 @@ export interface Settings {
   repos: RepoName[];
   designRepo: RepoName | null;
   baseBranch: string;
-  projectBranches: string | null;           // the prefix of a project's branch (project/), or null to merge everything into baseBranch
+  projectBranches: string | null;           // the projects' branches, as a ruleset pattern (project/**/*), or null to merge everything into baseBranch
   labels: {
     namespace: string;                      // a lower-case word and a slash: swarm/
     names: Partial<Record<LabelKey, string>>;

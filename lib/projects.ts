@@ -2,9 +2,11 @@
 // project merge into a branch of its own, and the project lands on the base
 // branch as one pull request once all of its work is in.
 //
-// - A project's branch is the settings' `projectBranches` prefix and the
-//   project's short id, which never changes (`project/0d35f3da79c1`). Work in
-//   no project, or with the setting off, merges into the base branch as before.
+// - A project's branch is the settings' `projectBranches` pattern, the one
+//   the ruleset protecting those branches uses (`project/**/*`), with the
+//   project's short id in place of its `*`, which never changes
+//   (`project/0d35f3da79c1`; branch-pattern.ts). Work in no project, or with
+//   the setting off, merges into the base branch as before.
 // - An item whose PR merges into its project's branch moves to Code Complete
 //   (sweep.ts, followPulls). It no longer holds up other work in the same
 //   project, which starts from that branch (trackers/index.ts, stillBlocks).
@@ -13,22 +15,24 @@
 //   request into the base branch once every open item of the project here is
 //   Code Complete (keepProjects). Its merge moves them on to Review or Done.
 
+import { branchName, normalPattern, patternRegex } from './branch-pattern.ts';
 import { config } from './config.ts';
 import type { PullRequest } from './hosts/types.ts';
 import type { WorkItem } from './trackers/types.ts';
 
 const BASE = config.baseBranch;
-/** The prefix of a project's branch, or null with project branches off. */
-export const PREFIX = config.projectBranches;
+/** The pattern of the projects' branches, or null with project branches off. */
+export const PATTERN = config.projectBranches === null ? null : normalPattern(config.projectBranches);
+const MATCH = PATTERN ? patternRegex(PATTERN) : null;
 
 type InProject = Pick<WorkItem, 'project'> & Partial<Pick<WorkItem, 'projectSlug'>>;
 type Branched = { base?: { ref: string } | null; head?: { ref: string } | null };
 
 /** The branch an item's work merges into when it is not the base branch: its project's. */
-export const projectBranch = (item: InProject): string | null => (PREFIX && item.project && item.projectSlug ? `${PREFIX}${item.projectSlug}` : null);
+export const projectBranch = (item: InProject): string | null => (PATTERN && item.project && item.projectSlug ? branchName(PATTERN, item.projectSlug) : null);
 /** The branch an item's work starts from and merges into. */
 export const baseFor = (item: InProject): string => projectBranch(item) ?? BASE;
-export const isProjectBranch = (ref: string | null | undefined): boolean => Boolean(PREFIX && ref?.startsWith(PREFIX));
+export const isProjectBranch = (ref: string | null | undefined): boolean => Boolean(MATCH && ref && MATCH.test(ref));
 /** A PR into a project's branch: one item's work. */
 export const intoProject = (pr: Branched): boolean => isProjectBranch(pr.base?.ref);
 /** A project's own PR: its branch into the base branch. */
@@ -80,7 +84,7 @@ export async function keepProjects(
 ): Promise<{ lines: string[]; flags: ProjectFlag[] }> {
   const lines: string[] = [];
   const flags: ProjectFlag[] = [];
-  if (!PREFIX) return { lines, flags };
+  if (!PATTERN) return { lines, flags };
   const mine = issues.filter((i) => i.state === 'open' && i.repo === gh.repo && projectBranch(i));
   const branches = new Map<string, WorkItem[]>();
   for (const item of mine) branches.set(projectBranch(item)!, [...(branches.get(projectBranch(item)!) ?? []), item]);

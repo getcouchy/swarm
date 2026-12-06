@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { baseFor, intoProject, keepProjects, landsProject, projectBranch } from '../lib/projects.ts';
+import { branchName, normalPattern, patternRegex, whyNotPattern } from '../lib/branch-pattern.ts';
 import type { Untyped } from './untyped.ts';
 
 const item = (n: number, stage: string, more: Untyped = {}): Untyped => ({
@@ -76,4 +77,22 @@ test('without a Code Complete state the sweep keeps no project branches and says
   const gh = fakeHost({ stage: false });
   const { lines, flags } = await keepProjects(gh, { issues: [item(1, 'unstarted')], pulls: [], label: 'swarm/pr' });
   assert.deepEqual([lines, gh.calls, flags.map((f) => f.key)], [[], [], ['projects:no-state']]);
+});
+
+test('projectBranches is a branch pattern as GitHub\'s rulesets write it, and names each project\'s branch from it', () => {
+  for (const p of ['project/**/*', 'project/*']) {
+    assert.equal(whyNotPattern(p), null, p);
+    assert.equal(branchName(p, '0d35f3da79c1'), 'project/0d35f3da79c1');
+  }
+  assert.equal(normalPattern('project/'), 'project/*', 'an older bare prefix still works');
+  assert.equal(branchName('swarm/**/proj-*', 'abc'), 'swarm/proj-abc');
+  const ruleset = patternRegex('project/**/*');
+  assert.ok(['project/abc', 'project/a/b'].every((b) => ruleset.test(b)), '`**/` takes any number of segments, none included');
+  assert.ok(!ruleset.test('projects/abc') && !ruleset.test('main'));
+  assert.ok(!patternRegex('project/*').test('project/a/b'), '`*` stays within one segment');
+  assert.match(whyNotPattern('project/**') ?? '', /whole segment/, 'it matches every branch below, but names none');
+  assert.match(whyNotPattern('project/*/*') ?? '', /exactly one `\*`/);
+  assert.match(whyNotPattern('project/?*') ?? '', /no `\?`/);
+  assert.match(whyNotPattern('project/a**/*') ?? '', /whole segment/);
+  assert.match(whyNotPattern('Project/*') ?? '', /lower-case/);
 });

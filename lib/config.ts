@@ -16,6 +16,7 @@
 // AGENT_CAN, the tick's times) and every credential. Where a variable and the
 // file both give a value, the variable wins.
 
+import { whyNotPattern } from './branch-pattern.ts';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,8 +45,10 @@ export const DEFAULTS: Defaults = {
   // The branch pull requests merge into.
   baseBranch: 'main',
   // Where a project's work merges before it lands on baseBranch as one pull
-  // request: a branch named this prefix and the project's short id
-  // (PROTOCOL.md, "Project branches"). null merges every pull request into baseBranch.
+  // request. A branch pattern as GitHub's rulesets write it, the same as the
+  // ruleset that protects those branches ("project/**/*"): the project's
+  // short id takes the place of its `*` (branch-pattern.ts; PROTOCOL.md,
+  // "Project branches"). null merges every pull request into baseBranch.
   projectBranches: null,
   labels: {
     // Every label the protocol owns starts with this, so a person can tell them from the product's.
@@ -175,7 +178,10 @@ function check(cfg: Raw): void {
   if (!Array.isArray(cfg.repos)) fail('repos must be a list of owner/name');
   (cfg.repos as unknown[]).forEach((r, i) => repo(r, `repos[${i}]`));
   string(cfg.baseBranch, 'baseBranch');
-  if (cfg.projectBranches !== null && !/^[a-z0-9][a-z0-9-]*\/$/.test(String(cfg.projectBranches))) fail('projectBranches must be null, or lower-case letters, digits and hyphens, then a slash ("project/")');
+  if (cfg.projectBranches !== null) {
+    const why = typeof cfg.projectBranches === 'string' ? whyNotPattern(cfg.projectBranches) : 'a string';
+    if (why) fail(`projectBranches must be null, or a branch pattern as GitHub's rulesets write it ("project/**/*"): ${why}`);
+  }
   // A lower-case word and a slash: the Linear groups and the documents are built on it.
   if (!/^[a-z0-9][a-z0-9-]*\/$/.test(cfg.labels.namespace ?? '')) fail('labels.namespace must be lower-case letters, digits and hyphens, then a slash ("swarm/")');
   for (const [key, name] of Object.entries<string>(cfg.labels.names)) {
