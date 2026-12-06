@@ -340,6 +340,26 @@ test('whether the other end of a relation is open is read from the list', async 
   assert.deepEqual(await client(fakeLinear({ issues: [item(1)] })).relations('COU-1'), { blocking: [], blockedBy: [] });
 });
 
+test('a stage is the state the settings name for it, and otherwise the first state of Linear\'s type for it', async () => {
+  // A team with two started states, and a "Ready" that Linear files under Backlog but the team starts work from.
+  const READY = { id: 's-ready', name: 'Ready', type: 'backlog', position: 0.5 };
+  const fake = fakeLinear({ states: [...STATES, READY], issues: [item(1), item(2, { stateId: 's-ready' }), item(3, { stateId: 's-review' })] });
+  const stages = async (c) => (await c.all()).map((i) => i.stage);
+  const stateIds = () => fake.issues.map((i) => i.stateId);
+  // Nothing named: Linear's types say where each item is, and `started` is the first started state.
+  const plain = client(fake);
+  assert.deepEqual(await stages(plain), ['unstarted', 'backlog', 'started']);
+  await plain.setStage('COU-1', 'started');
+  assert.deepEqual(stateIds(), ['s-doing', 's-ready', 's-review']);
+  // Named: an item in "Ready" is unstarted, and work moves to the states named, not the first of each type.
+  const named = client(fakeLinear({ states: [...STATES, READY], issues: fake.issues }), { states: { unstarted: 'Ready', started: 'In Review' } });
+  assert.deepEqual(await stages(named), ['started', 'unstarted', 'started']);
+  await named.setStage('COU-1', 'unstarted');
+  await named.setStage('COU-2', 'started');
+  await named.setStage('COU-3', 'backlog');
+  assert.deepEqual((await named.all()).map((i) => [i.key, i.stage]), [['COU-1', 'unstarted'], ['COU-2', 'started'], ['COU-3', 'backlog']]);
+});
+
 test('Code Complete is a stage of its own where the team has the state, and missing where it has none', async () => {
   const CODE_STATE = { id: 's-code', name: 'Code Complete', type: 'started', position: 2.5 };
   const fake = fakeLinear({ states: [...STATES, QA_STATE, CODE_STATE], issues: [item(1), item(2, { stateId: 's-code' })], relations: [{ from: 'i2', to: 'i1', type: 'blocks' }] });

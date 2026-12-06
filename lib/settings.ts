@@ -88,7 +88,8 @@ export interface Settings {
   tracker: string;
   linear: {
     teams: Record<RepoName, string>;
-    states: { qa: string; needsHuman: string; codeComplete: string };
+    // Which of the team's states each stage is, by name; null: the first state of Linear's type for it.
+    states: { qa: string; needsHuman: string; codeComplete: string } & Record<'backlog' | 'unstarted' | 'started' | 'completed' | 'cancelled', string | null>;
     groups: { agent: string | null; protocol: string | null; repo: string };
     workspace: string | null;
   };

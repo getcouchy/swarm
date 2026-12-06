@@ -97,10 +97,18 @@ export const DEFAULTS: Defaults = {
   linear: {
     // Which team holds each repository's work: { "owner/name": "KEY" }. LINEAR_TEAMS wins.
     teams: {},
-    // The states that are the `qa`, `needs-human` and `code-complete` stages. LINEAR_QA_STATE,
-    // LINEAR_NEEDS_HUMAN_STATE and LINEAR_CODE_COMPLETE_STATE win. A team with no code-complete
-    // state keeps today's blocking: the sweep moves nothing there.
-    states: { qa: 'Review', needsHuman: 'Needs Human', codeComplete: 'Code Complete' },
+    // Which of the team's states each of the swarm's stages is (trackers/types.ts, STAGES), by
+    // the state's name. `qa`, `needsHuman` and `codeComplete` are states of their own.
+    // LINEAR_QA_STATE, LINEAR_NEEDS_HUMAN_STATE and LINEAR_CODE_COMPLETE_STATE win. A team with
+    // no code-complete state keeps today's blocking: the sweep moves nothing there.
+    // The other five follow Linear's own types of state (Backlog, Unstarted, Started, Completed,
+    // Canceled), whatever the team calls its states, and need no name: the swarm moves an item
+    // to the first state of the type, in Linear's order. Name one here ("started": "In Dev")
+    // where a team has several of a type and the first is the wrong one.
+    states: {
+      qa: 'Review', needsHuman: 'Needs Human', codeComplete: 'Code Complete',
+      backlog: null, unstarted: null, started: null, completed: null, cancelled: null,
+    },
     // The label groups: the locks', the protocol's other labels', and the one that names a repository.
     // The first two default to the namespace: `swarm-agent` and `swarm`.
     groups: { agent: null, protocol: null, repo: 'repo' },
@@ -230,6 +238,10 @@ function check(cfg: Raw): void {
   string(cfg.linear.states.qa, 'linear.states.qa');
   string(cfg.linear.states.needsHuman, 'linear.states.needsHuman');
   string(cfg.linear.states.codeComplete, 'linear.states.codeComplete');
+  for (const stage of ['backlog', 'unstarted', 'started', 'completed', 'cancelled']) string(cfg.linear.states[stage], `linear.states.${stage}`, { nullable: true });
+  const stateNames = Object.values<string | null>(cfg.linear.states).filter(Boolean);
+  const stateTwice = stateNames.find((name, i) => stateNames.indexOf(name) !== i);
+  if (stateTwice) fail(`linear.states names "${stateTwice}" for two stages`);
   string(cfg.linear.groups.agent, 'linear.groups.agent', { nullable: true });
   string(cfg.linear.groups.protocol, 'linear.groups.protocol', { nullable: true });
   string(cfg.linear.groups.repo, 'linear.groups.repo');
