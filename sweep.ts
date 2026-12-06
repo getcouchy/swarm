@@ -38,7 +38,7 @@ import {
 } from './lib/rules.ts';
 import type { LabelLike } from './lib/rules.ts';
 import { isKey } from './lib/refs.ts';
-import { intoProject, keepProjects, landsProject, projectBranch } from './lib/projects.ts';
+import { intoProject, keepProjects, mergesProject, projectBranch } from './lib/projects.ts';
 import type { Key, Ref } from './lib/refs.ts';
 import type { JoinedClient } from './lib/client.ts';
 import type { Comment, WorkItem } from './lib/trackers/types.ts';
@@ -367,7 +367,7 @@ export async function sweep(
     .map((pr) => ({ number: pr.number, state: states.get(pr.number) ?? (pr.draft ? 'draft' : 'waiting'), agent: agentOf(pr) }));
   const stored = deskState(desk, stateComment);
   const { lines: followed, linked: linkedPairs, merged } = await followPulls(gh, { pulls: pulls.filter((p) => !handsOff(p)), stored, now });
-  // Project branches (projects.ts): made, kept current with the base branch, and landed once their work is in.
+  // Project branches (projects.ts): made, kept current with the base branch, and merged once their work is in.
   // After followPulls, which moves what merged into a project's branch to Code Complete.
   const projects = gh.findIssue ? await keepProjects(gh, { issues: await gh.openIssues(), pulls, label: SWARM_PR }) : { lines: [] as string[], flags: [] };
   for (const f of projects.flags) flag('Project branches', f.key, f.line);
@@ -465,12 +465,12 @@ export async function followPulls(
   const closed = await gh.closedPulls();
   for (const pr of closed) {
     if (!pr.merged_at || hoursSince(pr.merged_at, now) > 48) continue;
-    // A project's own PR landed its branch: what had merged into the branch by then moves on now. Once (a
+    // A project's own PR merged its branch: what had merged into the branch by then moves on now. Once (a
     // `branch>pr` entry in `seen`), and not what merged into the branch after it did: that is not on the base
-    // branch, and lands with the project's next PR. A split item waits with a part of it that does.
-    if (landsProject(pr)) {
-      const landed = `${pr.head.ref}>${pr.number}`;
-      if (seen.has(landed)) continue;
+    // branch, and merges with the project's next PR. A split item waits with a part of it that does.
+    if (mergesProject(pr)) {
+      const followed = `${pr.head.ref}>${pr.number}`;
+      if (seen.has(followed)) continue;
       const open = await gh.openIssues();
       const late = new Set<Ref>();
       for (const after of closed.filter((p) => p.merged_at && p.merged_at > pr.merged_at! && p.base.ref === pr.head.ref)) {
@@ -486,13 +486,13 @@ export async function followPulls(
         const stage = await gh.setStage(item.number, needsQA(item, open) ? 'qa' : 'completed');
         await link(item, pr);
         seen.add(moved);
-        lines.push(`${item.number} is ${stage === 'qa' ? 'in Review' : 'Done'}: PR #${pr.number} landed its project on ${pr.base.ref}.`);
+        lines.push(`${item.number} is ${stage === 'qa' ? 'in Review' : 'Done'}: PR #${pr.number} merged its project into ${pr.base.ref}.`);
         if (stage === 'qa') {
           intoReview(item, pr);
           lines.push(...await unwalk(gh, item, `PR #${pr.number} merged`));
         }
       }
-      seen.add(landed);
+      seen.add(followed);
       continue;
     }
     for (const ref of closingIssues(pr.body)) {
@@ -562,7 +562,7 @@ async function unwalk(gh: Pick<JoinedClient, 'removeLabel'>, item: WorkItem, why
  * it has new ones. It doesn't matter who closed the last: Linear's own GitHub
  * integration usually does, before the sweep sees the merge. One in a project
  * whose parts have all merged into the project's branch (Code Complete, or
- * closed) goes to Code Complete itself, and on with them when the project lands.
+ * closed) goes to Code Complete itself, and on with them when the project merges.
  */
 async function finishSplit(gh: SweepGh, { pulls, seen }: { pulls: PullRequest[]; seen: Set<string> }): Promise<string[]> {
   const lines: string[] = [];

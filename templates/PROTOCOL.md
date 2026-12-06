@@ -40,7 +40,7 @@ What a work item's state means here:
 | Backlog | not ready: being broken down, or waiting on the owner's approval |
 | Todo | ready for an agent to take |
 | In Progress, In Review | an agent has it, or a pull request for it is open, or it is split and its sub-issues are being built (see "Splitting a work item"); with none of these, it is ready again |
-{{#if projectBranches}}| {{state.codeComplete}} | a pull request that closes it merged into its project's branch, and the project hasn't landed on `{{base}}` yet (see "Project branches"). It still counts as open, but no agent takes it, and it no longer holds up work in the same project |
+{{#if projectBranches}}| {{state.codeComplete}} | a pull request that closes it merged into its project's branch, and the project hasn't merged into `{{base}}` yet (see "Project branches"). It still counts as open, but no agent takes it, and it no longer holds up work in the same project |
 {{/if}}| {{state.needsHuman}} | waiting on a person: an agent asked a question only they can answer, or needs a step only they can take (see "When to call a person"); no agent takes it |
 | {{state.qa}} | waiting on the owner's review; no agent {{#if role.ui}}builds on it or reviews it, and only a ui tick takes it, to walk it in a browser first (see "UI ticks"){{/if}}{{#unless role.ui}}takes it{{/unless}}. Either a pull request that closes it merged and the owner is walking its acceptance criteria (QA), and it blocks nothing; or it is a technical design whose pull request waits for the owner to merge it, and it blocks until then |
 | Done | a pull request that closes it merged, and it needed no QA or passed it |
@@ -393,8 +393,8 @@ only {{step-range:fix:resume}}, the pull request steps.
 
 A work item in a Linear project is built on that project's own branch,
 `{{projectBranches}}` (`<id>` is the project's short id, the end of its
-Linear address), not on `{{base}}`. The project lands on `{{base}}` all at
-once, when its last work is done. Work in no project goes straight to
+Linear address), not on `{{base}}`. The project merges into `{{base}}` all at
+once, as one pull request, when its last work is done. Work in no project goes straight to
 `{{base}}` as before.
 
 - **Starting.** `next` gives the branch as the job's `base`. Start your branch
@@ -408,7 +408,7 @@ once, when its last work is done. Work in no project goes straight to
   other, and its merge moves the items it closes to {{state.codeComplete}}.
   Work in the same project that was waiting on them is unblocked at once, and
   starts from the project's branch, which has their code. Work outside the
-  project keeps waiting until the project lands.
+  project keeps waiting until the project merges.
 - **Keeping current.** The sweep merges `{{base}}` into each project's branch
   whenever `{{base}}` moves on, but for one whose PR is ready and can merge as
   it is. It never rebases one, since open PRs are built on it. A merge that
@@ -416,12 +416,12 @@ once, when its last work is done. Work in no project goes straight to
   may push to the branch merges `{{base}}` into it and pushes that merge
   commit itself. Never do it in a PR into the branch: that is squashed, which
   records no merge, so the conflict comes back.
-- **Landing.** The project's PR, "Ship <project>", is a draft until every
+- **The project's pull request.** The project's PR, "Ship <project>", is a draft until every
   open item of the project in a repository is in {{state.codeComplete}}. The
   sweep then marks it ready and puts `{{l.pr}}` on it. Leave the draft alone
   until then. Once ready, it is reviewed and merged like any other, and its merge moves each of those items to
   {{state.qa}} or Done, as a single item's merge would. An item still in
-  Backlog or Todo in the project holds the landing back: finish it, or take it
+  Backlog or Todo in the project holds that PR back: finish it, or take it
   out of the project.
 - **Checks.** A repository may run its slowest checks only on the project's
   PR, not on each PR into its branch (its `AGENTS.md` says so). A failure
@@ -435,7 +435,7 @@ Projects are not built on branches of their own: every work item is built on
 `{{base}}`, and its PR goes into `{{base}}`. If a branch `{{projectBranches.pattern}}`
 is there from when they were, start nothing from it. The PRs already open into
 it are reviewed, fixed and merged like any other, and a conflict there is with
-that branch, as the fix job's reason names. The sweep lands it on `{{base}}` as
+that branch, as the fix job's reason names. The sweep merges it into `{{base}}` as
 one "Ship <project>" PR once none is left open; fix that PR on a branch from the
 project's branch, in a PR into it, and push nothing to the project's branch
 itself. A work item in {{state.codeComplete}} has merged into such a branch

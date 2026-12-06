@@ -1,7 +1,7 @@
 // node --test
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { baseFor, intoProject, jobBase, keepProjects, landsProject, projectBranch } from '../lib/projects.ts';
+import { baseFor, intoProject, jobBase, keepProjects, mergesProject, projectBranch } from '../lib/projects.ts';
 import { config } from '../lib/config.ts';
 import { stillBlocks } from '../lib/trackers/index.ts';
 import { branchName, normalPattern, patternRegex, whyNotPattern } from '../lib/branch-pattern.ts';
@@ -44,8 +44,8 @@ test('an item\'s work goes to its project\'s branch, and work in no project to m
   assert.equal(baseFor(item(1, 'unstarted')), 'project/abc');
   assert.equal(baseFor(item(2, 'unstarted', { project: null, projectSlug: null })), 'main');
   assert.ok(intoProject({ base: { ref: 'project/abc' } }) && !intoProject({ base: { ref: 'main' } }));
-  assert.ok(landsProject({ head: { ref: 'project/abc' }, base: { ref: 'main' } }));
-  assert.ok(!landsProject({ head: { ref: 'claude/x' }, base: { ref: 'project/abc' } }), 'an item\'s PR into the branch lands nothing');
+  assert.ok(mergesProject({ head: { ref: 'project/abc' }, base: { ref: 'main' } }));
+  assert.ok(!mergesProject({ head: { ref: 'claude/x' }, base: { ref: 'project/abc' } }), 'an item\'s PR into the branch is not the project\'s');
 });
 
 test('the sweep makes a project\'s branch once work is ready, with its PR into main as a draft, and none while it is all in Backlog', async () => {
@@ -54,7 +54,7 @@ test('the sweep makes a project\'s branch once work is ready, with its PR into m
   assert.deepEqual(backlog.calls, []);
   const gh = fakeHost();
   const { lines } = await keepProjects(gh, { issues: [item(1, 'unstarted'), item(2, 'backlog')], pulls: [], label: 'swarm/pr' });
-  assert.deepEqual(lines, ['project/abc: made from main for Graph functions.', 'project/abc: opened draft #90 to land Graph functions on main once its work is in.']);
+  assert.deepEqual(lines, ['project/abc: made from main for Graph functions.', 'project/abc: opened draft #90 to merge Graph functions into main once its work is in.']);
   assert.deepEqual(gh.calls, [
     'commit on main-sha: Start Graph functions', // GitHub opens no PR for a branch with nothing on it
     'branch project/abc from start-sha',
@@ -94,7 +94,7 @@ test('a project\'s PR that is ready keeps its head while it can merge as it is: 
 test('a branch an agent made a moment before the sweep could is not a failure', async () => {
   const gh = fakeHost({ taken: true });
   const { lines } = await keepProjects(gh, { issues: [item(1, 'unstarted')], pulls: [], label: 'swarm/pr' });
-  assert.deepEqual(lines, ['project/abc: opened draft #90 to land Graph functions on main once its work is in.']);
+  assert.deepEqual(lines, ['project/abc: opened draft #90 to merge Graph functions into main once its work is in.']);
 });
 
 test('once every open item of a project is Code Complete, the sweep marks the project\'s draft ready for review, once', async () => {
@@ -103,9 +103,9 @@ test('once every open item of a project is Code Complete, the sweep marks the pr
   const notYet = await keepProjects(gh, { issues: [item(1, 'code-complete'), item(2, 'unstarted')], pulls: draft, label: 'swarm/pr' });
   assert.deepEqual([notYet.lines, gh.calls], [[], []], 'an item still to do keeps it a draft');
   const ready = await keepProjects(gh, { issues: [item(1, 'code-complete'), item(3, 'code-complete')], pulls: draft, label: 'swarm/pr' });
-  assert.deepEqual(ready.lines, ['project/abc: #90 is ready to land Graph functions on main.']);
+  assert.deepEqual(ready.lines, ['project/abc: #90 is ready to merge Graph functions into main.']);
   assert.deepEqual(gh.calls, ['edit #90', 'ready #90', 'label #90 swarm/pr'], 'agents review and merge it like any other');
-  assert.match(gh.made[0].body, /- COU-1: Item 1\n- COU-3: Item 3/, 'its body lists what it lands now');
+  assert.match(gh.made[0].body, /- COU-1: Item 1\n- COU-3: Item 3/, 'its body lists what it merges now');
   gh.calls.length = 0;
   const open = [{ ...draft[0], draft: false }];
   const again = await keepProjects(gh, { issues: [item(1, 'code-complete')], pulls: open as Untyped, label: 'swarm/pr' });
@@ -140,8 +140,8 @@ test('branching.strategy none: new work is built on main, and nothing is made or
     assert.equal(baseFor(item(1, 'unstarted')), 'main');
     assert.deepEqual(await jobBase({}, item(1, 'unstarted')), {}, 'the job names no base: its PR goes into main');
     assert.equal(projectBranch(item(1, 'unstarted')), 'project/abc', 'a branch from before is still known for what it is');
-    assert.ok(intoProject({ base: { ref: 'project/abc' } }) && landsProject({ head: { ref: 'project/abc' }, base: { ref: 'main' } }));
-    assert.equal(stillBlocks(blocker, item(2, 'unstarted')), true, 'what waits starts from main, so it waits for the branch to land');
+    assert.ok(intoProject({ base: { ref: 'project/abc' } }) && mergesProject({ head: { ref: 'project/abc' }, base: { ref: 'main' } }));
+    assert.equal(stillBlocks(blocker, item(2, 'unstarted')), true, 'what waits starts from main, so it waits for the branch to merge');
     const gh = fakeHost();
     gh.branchHead = async () => { throw new Error('asked GitHub about a branch'); };
     assert.deepEqual(await keepProjects(gh, { issues: [item(1, 'unstarted'), item(2, 'started')], pulls: [], label: 'swarm/pr' }), { lines: [], flags: [] });
@@ -161,17 +161,17 @@ test('branching.strategy none: a branch with work on it is wound down, not stran
     const waiting = fakeHost({ branches: { 'project/abc': { ahead: 3, behind: 2 } } });
     const kept = await keepProjects(waiting, { issues, pulls: [draft, intoIt] as Untyped, label: 'swarm/pr' });
     assert.deepEqual([kept.lines, waiting.calls], [['project/abc: merged main into it.'], ['merge main into project/abc']], 'kept current, and a draft while a PR into it is open');
-    // That PR merged: nothing more is coming, so the branch lands, with what is on it. COU-3 doesn't hold it back.
+    // That PR merged: nothing more is coming, so the branch merges, with what is on it. COU-3 doesn't hold it back.
     const drained = fakeHost({ branches: { 'project/abc': { ahead: 4, behind: 0 } } });
-    const landed = await keepProjects(drained, { issues: [item(1, 'code-complete'), item(2, 'code-complete'), item(3, 'unstarted')], pulls: [draft] as Untyped, label: 'swarm/pr' });
-    assert.deepEqual(landed.lines, ['project/abc: #90 is ready to land Graph functions on main.']);
+    const ready = await keepProjects(drained, { issues: [item(1, 'code-complete'), item(2, 'code-complete'), item(3, 'unstarted')], pulls: [draft] as Untyped, label: 'swarm/pr' });
+    assert.deepEqual(ready.lines, ['project/abc: #90 is ready to merge Graph functions into main.']);
     assert.deepEqual(drained.calls, ['edit #90', 'ready #90', 'label #90 swarm/pr']);
-    assert.match(drained.made[0].body, /- COU-1: Item 1\n- COU-2: Item 2\n\nMerging/, 'its body lists what it lands, not the work now built on main');
-    // Landed: its items are no longer Code Complete, and the project's other work is main's. Nothing is asked again.
+    assert.match(drained.made[0].body, /- COU-1: Item 1\n- COU-2: Item 2\n\nMerging/, 'its body lists what it merges, not the work now built on main');
+    // Merged: its items are no longer Code Complete, and the project's other work is main's. Nothing is asked again.
     const after = fakeHost({ branches: { 'project/abc': { ahead: 5, behind: 1 } } });
     await keepProjects(after, { issues: [item(3, 'started')], pulls: [], label: 'swarm/pr' });
     assert.deepEqual(after.calls, []);
-    // A PR that merges into the branch after it landed is on no PR into main: it gets a draft, and is marked ready at once.
+    // A PR that merges into the branch after it merged is on no PR into main: it gets a draft, and is marked ready at once.
     const late = fakeHost({ branches: { 'project/abc': { ahead: 6, behind: 0 } } });
     await keepProjects(late, { issues: [item(4, 'code-complete'), item(3, 'started')], pulls: [], label: 'swarm/pr' });
     assert.deepEqual(late.calls, ['pull project/abc draft', 'edit #90', 'ready #90', 'label #90 swarm/pr']);

@@ -10,7 +10,7 @@
 import { config } from './config.ts';
 import type { LabelKey } from './settings.ts';
 import type { Gate } from './functions/types.ts';
-import { isProjectBranch, landsProject } from './projects.ts';
+import { isProjectBranch, mergesProject } from './projects.ts';
 
 /** A label as the host and the trackers give it, or by name alone. */
 export type LabelLike = string | { name: string };
@@ -556,7 +556,7 @@ export function reviewedStatus(pr: Pull, reviews: ReviewLike[] = [], gates: read
     ?? { state: 'success', description: parts.map((p) => p.description).join('; ') };
 }
 
-// A PR into the base branch, or into a project's branch (projects.ts), which lands on it.
+// A PR into the base branch, or into a project's branch (projects.ts), which merges into it.
 const intoMain = (pr: Pull) => (pr.base?.ref ?? BASE_BRANCH) === BASE_BRANCH || isProjectBranch(pr.base?.ref);
 
 /**
@@ -661,7 +661,7 @@ export function fixReasons(pr: Pull, { checks = [], reviews = [], pushedAt = nul
   if (!names.includes(HOLD)) {
     // Not a project's own PR: a PR into its branch is squashed, which records no merge of the base branch,
     // so that conflict is a person's, and on the desk (projects.ts, keepProjects).
-    if (names.includes(CONFLICT) && !landsProject(pr)) reasons.push(`conflicts with ${pr.base?.ref ?? BASE_BRANCH}`);
+    if (names.includes(CONFLICT) && !mergesProject(pr)) reasons.push(`conflicts with ${pr.base?.ref ?? BASE_BRANCH}`);
     const failed = checks.filter((c) => FAILED.has(c.conclusion ?? '')).map((c) => c.name);
     if (failed.length) reasons.push(`failed checks: ${[...new Set(failed)].join(', ')}`);
   }

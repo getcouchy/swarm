@@ -248,7 +248,7 @@ test('a work item in a project is built on its project\'s branch: the job says w
 
 test('a project\'s own PR is in focus through its items, and its fix goes into a PR of its own, not onto the project\'s branch', async () => {
   const done = issue(1, undefined, { stage: 'code-complete', project: 'p1', projectSlug: 'abc', projectName: 'Graph functions' });
-  const ship = pull(80, ['swarm/pr'], { title: 'Ship Graph functions', body: 'Lands the project.\n\n- 1: Issue 1', head: { sha: 'sha80', ref: 'project/abc' }, base: { ref: 'main' } });
+  const ship = pull(80, ['swarm/pr'], { title: 'Ship Graph functions', body: 'Merges the project.\n\n- 1: Issue 1', head: { sha: 'sha80', ref: 'project/abc' }, base: { ref: 'main' } });
   const job = await nextIn(repo({ issues: [done], pulls: [ship], checks: { sha80: [{ name: 'web-smoke', conclusion: 'failure' }] } }), { me: 'codex', role: 'builder', doClaim: false });
   assert.deepEqual([job.job, job.pull, job.branch, job.reasons], ['fix', 80, 'project/abc', ['failed checks: web-smoke']]);
   assert.match(job.how, /push nothing to it\. Fix this on a branch from it, in a pull request into it/);

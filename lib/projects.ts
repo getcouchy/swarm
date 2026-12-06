@@ -1,5 +1,5 @@
 // Project branches (PROTOCOL.md, "Project branches"): the work items of a
-// project merge into a branch of its own, and the project lands on the base
+// project merge into a branch of its own, and the project merges into the base
 // branch as one pull request once all of its work is in.
 //
 // The settings' `branching.strategy` says which way project work ships:
@@ -10,7 +10,7 @@
 //   strands nothing: it decides where work that starts from now on goes
 //   (onProjectBranches), and a project's branch that still has work on it or
 //   coming into it is wound down by the same sweep. Its open PRs merge into
-//   it, their items go to Code Complete, and it lands on the base branch once
+//   it, their items go to Code Complete, and it merges into the base branch once
 //   no PR into it is left. Code Complete blocks what waits on it until then,
 //   since that work now starts from the base branch.
 //
@@ -58,7 +58,7 @@ export const isProjectBranch = (ref: string | null | undefined): boolean => Bool
 /** A PR into a project's branch: one item's work. */
 export const intoProject = (pr: Branched): boolean => isProjectBranch(pr.base?.ref);
 /** A project's own PR: its branch into the base branch. */
-export const landsProject = (pr: Branched): boolean => isProjectBranch(pr.head?.ref) && (pr.base?.ref ?? BASE) === BASE;
+export const mergesProject = (pr: Branched): boolean => isProjectBranch(pr.head?.ref) && (pr.base?.ref ?? BASE) === BASE;
 /** Whether an item is in the project a branch belongs to. */
 export const inBranch = (item: InProject, ref: string | null | undefined): boolean => Boolean(ref) && projectBranch(item) === ref;
 
@@ -146,9 +146,9 @@ export async function keepProjects(
     const name = items.find((i) => i.projectName)?.projectName ?? branch;
     const done = items.filter((i) => DONE_HERE.has(i.stage));
     const coming = pulls.some((pr) => pr.base?.ref === branch); // an item's PR into the branch is still open
-    let landing: Pick<PullRequest, 'number' | 'draft'> | null | undefined = pulls.find((pr) => landsProject(pr) && pr.head?.ref === branch);
+    let pullRequest: Pick<PullRequest, 'number' | 'draft'> | null | undefined = pulls.find((pr) => mergesProject(pr) && pr.head?.ref === branch);
     // Not building on branches: a project with nothing on a branch and nothing coming into one costs no request.
-    if (!building && !done.length && !coming && !landing) continue;
+    if (!building && !done.length && !coming && !pullRequest) continue;
     if (!(await headOf(gh, branch))) {
       if (!building || !items.some((i) => STARTED.has(i.stage))) continue; // nothing ready yet: no branch to keep current
       const start = await gh.createCommit(await gh.branchHead(BASE), `Start ${name}`);
@@ -163,7 +163,7 @@ export async function keepProjects(
     const { behind_by: behind, ahead_by: ahead } = await gh.compare(BASE, branch);
     // A PR that is ready keeps its head, and the checks on it, while it can merge as it is: the base branch goes
     // in only once GitHub says the PR conflicts, or is behind a base branch that takes nothing out of date.
-    const settled = behind > 0 && landing && !landing.draft && !['behind', 'dirty'].includes((await gh.pull(landing.number)).mergeable_state ?? '');
+    const settled = behind > 0 && pullRequest && !pullRequest.draft && !['behind', 'dirty'].includes((await gh.pull(pullRequest.number)).mergeable_state ?? '');
     if (behind > 0 && !settled) {
       const merged = await gh.mergeBranch(branch, BASE, `Merge ${BASE} into ${branch}`);
       if (merged === 'conflict') {
@@ -173,28 +173,28 @@ export async function keepProjects(
         lines.push(`${branch}: merged ${BASE} into it.`);
       }
     }
-    if (!landing) {
+    if (!pullRequest) {
       if (ahead === 0) continue; // a branch made by hand, with nothing on it yet: GitHub opens no PR for it
-      landing = await gh.createPull({ title: `Ship ${name}`, head: branch, base: BASE, body: landingBody(name, building ? items : done), draft: true });
-      if (!landing) continue; // a dry run
-      lines.push(`${branch}: opened draft #${landing.number} to land ${name} on ${BASE} once its work is in.`);
+      pullRequest = await gh.createPull({ title: `Ship ${name}`, head: branch, base: BASE, body: pullRequestBody(name, building ? items : done), draft: true });
+      if (!pullRequest) continue; // a dry run
+      lines.push(`${branch}: opened draft #${pullRequest.number} to merge ${name} into ${BASE} once its work is in.`);
     }
-    // Ready to land: nothing of the project here is still to do or being built. Where new work is built on the
+    // Ready to merge: nothing of the project here is still to do or being built. Where new work is built on the
     // base branch, that is once nothing more is coming into the branch, for what is Code Complete on it.
     const ready = building ? done.length === items.length : done.length > 0 && !coming;
-    if (!landing.draft || !ready) continue;
-    await gh.editIssue(landing.number, { body: landingBody(name, done) });
-    await gh.markReady(landing.number);
-    await gh.addLabel(landing.number, label);
-    lines.push(`${branch}: #${landing.number} is ready to land ${name} on ${BASE}.`);
+    if (!pullRequest.draft || !ready) continue;
+    await gh.editIssue(pullRequest.number, { body: pullRequestBody(name, done) });
+    await gh.markReady(pullRequest.number);
+    await gh.addLabel(pullRequest.number, label);
+    lines.push(`${branch}: #${pullRequest.number} is ready to merge ${name} into ${BASE}.`);
   }
   return { lines, flags };
 }
 
-/** The project's PR: what it lands. Its merge moves each item on (sweep.ts, followPulls). */
-export function landingBody(name: string, items: Pick<WorkItem, 'number' | 'title'>[]): string {
+/** The body of the project's pull request: what it merges. Its merge moves each item on (sweep.ts, followPulls). */
+export function pullRequestBody(name: string, items: Pick<WorkItem, 'number' | 'title'>[]): string {
   return [
-    `Lands the project ${name} on \`${BASE}\`. Each item below was reviewed in its own pull request into this branch.`,
+    `Merges the project ${name} into \`${BASE}\`. Each item below was reviewed in its own pull request into this branch.`,
     '',
     ...items.map((i) => `- ${i.number}: ${i.title}`),
     '',

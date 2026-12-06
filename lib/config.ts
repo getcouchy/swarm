@@ -47,10 +47,10 @@ export const DEFAULTS: Defaults = {
   // How a project's work ships (projects.ts; PROTOCOL.md, "Project branches").
   branching: {
     // "project_branches": a work item in a project is built on the project's own
-    // branch, and the project lands on baseBranch as one pull request. "none":
+    // branch, and the project merges into baseBranch as one pull request. "none":
     // every pull request goes into baseBranch. Changing it is safe at any time:
     // it decides where work that starts from now on goes, and a project's
-    // branch that has work on it is still landed either way.
+    // branch that has work on it is still merged either way.
     strategy: 'none',
     // The projects' branches: a branch pattern as GitHub's rulesets write it,
     // the same as the ruleset that protects them. The project's short id

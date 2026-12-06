@@ -67,7 +67,7 @@ export interface Settings {
   designRepo: RepoName | null;
   baseBranch: string;
   branching: {
-    strategy: 'project_branches' | 'none';  // how a project's work ships: on its own branch, landed as one PR; or each PR into baseBranch
+    strategy: 'project_branches' | 'none';  // how a project's work ships: on its own branch, merged as one PR; or each PR into baseBranch
     pattern: string;                        // the projects' branches, as a ruleset pattern (project/**/*)
   };
   labels: {
