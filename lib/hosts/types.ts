@@ -106,7 +106,11 @@ export interface CodeHost {
   /** Merge `head` into branch `base` on the host, with `message`: what happened, a conflict included. */
   mergeBranch(base: string, head: string, message: string): Promise<'merged' | 'up to date' | 'conflict'>;
   /** Open a pull request from branch `head` into `base`. */
-  createPull(pull: { title: string; head: string; base: string; body: string }): Promise<PullRequest>;
+  createPull(pull: { title: string; head: string; base: string; body: string; draft?: boolean }): Promise<PullRequest>;
+  /** A commit on top of `parent` that changes nothing (its tree), so a new branch has something to open a PR for. Its sha. */
+  createCommit(parent: string, message: string): Promise<string>;
+  /** A draft pull request marked ready for review. */
+  markReady(n: number): Promise<unknown>;
   statuses(sha: string): Promise<PostedStatus[]>;
   setStatus(sha: string, status: CommitStatus): Promise<unknown>;
   requiredChecks(branch?: string): Promise<string[]>;

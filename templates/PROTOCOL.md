@@ -399,8 +399,11 @@ once, when its last work is done. Work in no project goes straight to
 
 - **Starting.** `next` gives the branch as the job's `base`. Start your branch
   from it and open your PR into it. The sweep makes the branch when the
-  project's first work is ready; if it isn't there yet, make it from
-  `{{base}}` (`git push origin origin/{{base}}:refs/heads/<base>`).
+  project's first work is ready, and opens the project's PR into `{{base}}`
+  with it as a draft, so no check runs on it until the project is done. If
+  the branch isn't there yet, make it from `{{base}}`
+  (`git push origin origin/{{base}}:refs/heads/<base>`); the sweep opens the
+  draft once your first PR has merged into it.
 - **Merging.** A PR into a project's branch is reviewed and merged like any
   other, and its merge moves the items it closes to {{state.codeComplete}}.
   Work in the same project that was waiting on them is unblocked at once, and
@@ -410,10 +413,10 @@ once, when its last work is done. Work in no project goes straight to
   whenever `{{base}}` moves on. It never rebases one, since open PRs are built
   on it. A merge that conflicts is listed on the Agent desk for a person or
   an agent to resolve on the branch.
-- **Landing.** Once every open item of the project in a repository is in
-  {{state.codeComplete}}, the sweep opens the project's PR from its branch into
-  `{{base}}`, titled "Ship <project>", with `{{l.pr}}`. It is reviewed and
-  merged like any other, and its merge moves each of those items to
+- **Landing.** The project's PR, "Ship <project>", is a draft until every
+  open item of the project in a repository is in {{state.codeComplete}}. The
+  sweep then marks it ready and puts `{{l.pr}}` on it. Leave the draft alone
+  until then. Once ready, it is reviewed and merged like any other, and its merge moves each of those items to
   {{state.qa}} or Done, as a single item's merge would. An item still in
   Backlog or Todo in the project holds the landing back: finish it, or take it
   out of the project.

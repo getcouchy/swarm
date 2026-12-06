@@ -196,7 +196,13 @@ export function client({ token, repo, dryRun = false, log = console.error, fetch
         throw e;
       }
     },
-    createPull: ({ title, head, base, body }) => api('POST', '/pulls', { title, head, base, body }),
+    createPull: ({ title, head, base, body, draft = false }) => api('POST', '/pulls', { title, head, base, body, draft }),
+    /** GitHub opens no pull request for a branch with nothing on it: this commit, with its parent's tree, is something. */
+    createCommit: async (parent, message) => {
+      const { tree } = await api('GET', `/git/commits/${parent}`);
+      return (await api('POST', '/git/commits', { message, tree: tree.sha, parents: [parent] }))?.sha ?? null;
+    },
+    markReady: async (n) => graphql('mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { clientMutationId } }', { id: await idOf(n) }),
     statuses: (sha) => all(`/commits/${sha}/statuses`),
     setStatus: (sha, status) => api('POST', `/statuses/${sha}`, status),
     pull,

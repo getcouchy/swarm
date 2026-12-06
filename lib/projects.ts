@@ -12,8 +12,10 @@
 //   project, which starts from that branch (trackers/index.ts, stillBlocks).
 // - The sweep makes the branch when the project's first work is ready, merges
 //   the base branch into it as the base moves on, and opens the project's pull
-//   request into the base branch once every open item of the project here is
-//   Code Complete (keepProjects). Its merge moves them on to Review or Done.
+//   request into the base branch at once, as a draft, so the project's work
+//   shows in one place and no check runs on it. It marks that PR ready once
+//   every open item of the project here is Code Complete (keepProjects), and
+//   its merge moves them on to Review or Done.
 
 import { branchName, normalPattern, patternRegex } from './branch-pattern.ts';
 import { config } from './config.ts';
@@ -47,7 +49,10 @@ export interface ProjectGh {
   compare(base: string, head: string): Promise<{ status: string; ahead_by: number; behind_by: number }>;
   createBranch(name: string, sha: string): Promise<unknown>;
   mergeBranch(base: string, head: string, message: string): Promise<'merged' | 'up to date' | 'conflict'>;
-  createPull(pull: { title: string; head: string; base: string; body: string }): Promise<PullRequest | null>;
+  createPull(pull: { title: string; head: string; base: string; body: string; draft?: boolean }): Promise<PullRequest | null>;
+  createCommit(parent: string, message: string): Promise<string | null>;
+  markReady(n: number): Promise<unknown>;
+  editIssue(n: number, patch: { body?: string }): Promise<unknown>;
   addLabel(ref: number, name: string): Promise<unknown>;
   hasStage?(stage: 'code-complete'): Promise<boolean>;
 }
@@ -69,14 +74,18 @@ async function headOf(gh: ProjectGh, branch: string): Promise<string | null> {
 }
 
 /**
- * Keep each project's branch in this repository: make it from the base
- * branch once an item of the project is ready (in Todo, In Progress or Code
- * Complete), merge the base branch into it whenever the base has moved on,
- * and open the project's PR into the base branch once every open item of the
- * project here is Code Complete and none is still to do. A merge that
- * conflicts is left for a person or an agent to resolve, and said on the desk.
- * `issues`: this repository's open work items; `pulls`: its open PRs; `label`:
- * the label every agents' PR carries. Returns the lines to log and the desk's flags.
+ * Keep each project's branch in this repository. Once an item of the project
+ * is ready (in Todo, In Progress or Code Complete), make the branch from the
+ * base branch, with a commit that changes nothing, since GitHub opens no PR
+ * for a branch with nothing on it, and open the project's PR into the base
+ * branch at once as a draft: no check runs on a draft, and its items' work
+ * shows there as it merges. Merge the base branch into the branch whenever the
+ * base has moved on. Once every open item of the project here is Code Complete
+ * and none is still to do, mark the PR ready, with the agents' label, so it is
+ * reviewed, checked and merged like any other. A merge that conflicts is left
+ * for a person or an agent to resolve, and said on the desk. `issues`: this
+ * repository's open work items; `pulls`: its open PRs; `label`: the label
+ * every agents' PR carries. Returns the lines to log and the desk's flags.
  */
 export async function keepProjects(
   gh: ProjectGh,
@@ -96,7 +105,9 @@ export async function keepProjects(
     const name = items.find((i) => i.projectName)?.projectName ?? branch;
     if (!(await headOf(gh, branch))) {
       if (!items.some((i) => STARTED.has(i.stage))) continue; // nothing ready yet: no branch to keep current
-      await gh.createBranch(branch, await gh.branchHead(BASE));
+      const start = await gh.createCommit(await gh.branchHead(BASE), `Start ${name}`);
+      if (!start) continue; // a dry run
+      await gh.createBranch(branch, start);
       lines.push(`${branch}: made from ${BASE} for ${name}.`);
     }
     const { behind_by: behind, ahead_by: ahead } = await gh.compare(BASE, branch);
@@ -108,13 +119,19 @@ export async function keepProjects(
         lines.push(`${branch}: merged ${BASE} into it.`);
       }
     }
-    if (ahead === 0 || pulls.some((pr) => landsProject(pr) && pr.head?.ref === branch)) continue;
+    let landing: Pick<PullRequest, 'number' | 'draft'> | null | undefined = pulls.find((pr) => landsProject(pr) && pr.head?.ref === branch);
+    if (!landing) {
+      if (ahead === 0) continue; // a branch made by hand, with nothing on it yet: GitHub opens no PR for it
+      landing = await gh.createPull({ title: `Ship ${name}`, head: branch, base: BASE, body: landingBody(name, items), draft: true });
+      if (!landing) continue; // a dry run
+      lines.push(`${branch}: opened draft #${landing.number} to land ${name} on ${BASE} once its work is in.`);
+    }
     // Ready to land: nothing of the project here is still to do or being built.
-    if (!items.length || !items.every((i) => DONE_HERE.has(i.stage))) continue;
-    const pr = await gh.createPull({ title: `Ship ${name}`, head: branch, base: BASE, body: landingBody(name, items) });
-    if (!pr) continue; // a dry run
-    await gh.addLabel(pr.number, label);
-    lines.push(`${branch}: opened #${pr.number} to land ${name} on ${BASE}.`);
+    if (!landing.draft || !items.every((i) => DONE_HERE.has(i.stage))) continue;
+    await gh.editIssue(landing.number, { body: landingBody(name, items) });
+    await gh.markReady(landing.number);
+    await gh.addLabel(landing.number, label);
+    lines.push(`${branch}: #${landing.number} is ready to land ${name} on ${BASE}.`);
   }
   return { lines, flags };
 }
