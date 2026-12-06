@@ -368,10 +368,12 @@ only {{step-range:fix:resume}}, the pull request steps.
 
 ## While you are on a work item
 
-- Open the pull request early, as a draft if need be, into the branch the
-  job's `base` names ({{#if projectBranches}}its project's branch, else {{/if}}`{{base}}`), with
-  `Closes {{KEY}}-<n>` in its body, a link to the work item, and the `{{l.pr}}`
-  label. Work that needs a second PR is split first ("Splitting a work item");
+- Build it on the branch the job's `branch` names (`{{issueBranch}}`; add
+  `-2` if that is taken). Open the pull request early, as a draft if need be,
+  into the branch the job's `base` names ({{#if projectBranches}}its project's branch, else {{/if}}`{{base}}`):
+  titled the job's `pr.title`, its body starting with `pr.body` (which says
+  `Closes {{KEY}}-<n>`), a link to the work item, and the `{{l.pr}}` label and
+  `pr.labels`. Work that needs a second PR is split first ("Splitting a work item");
   `Part of {{KEY}}-<n>` alone leaves what is left where nothing tracks it.
   While that PR is open the work item is in progress there and is not offered
   as new work; the PR is what the next agent carries on. The sweep links the

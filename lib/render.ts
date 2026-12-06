@@ -24,7 +24,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { branchName, normalPattern } from './branch-pattern.ts';
+import { fill } from './branch-pattern.ts';
 import { LABEL_NAMES, configPath, toolsRoot } from './config.ts';
 import { FUNCTIONS } from './functions/index.ts';
 import { DEFAULT_ROLE } from './roles/index.ts';
@@ -39,6 +39,7 @@ export type Parts = ReturnType<typeof roleParts>;
 export const DOCUMENTS = ['PROTOCOL.md', 'TICK.md', 'ARCHITECT.md'];
 
 const code = (s: string) => `\`${s}\``;
+const PROJECT_BRANCH = { 'project.id': '<identifier>', 'project.slug': '<slug>' };
 /** `a`, `b` and `c`, each as code. */
 const listed = (items: string[], last = 'and') => {
   const all = items.map(code);
@@ -99,8 +100,10 @@ export function vars(cfg: SwarmConfig): Record<string, Value> {
     'state.cancelled': cfg.linear.states.cancelled ?? 'Canceled',
     // What a project's branch is called, where projects are built on branches of their own; else unset,
     // and `projectBranches.pattern` is what a branch left from when they were is called.
-    projectBranches: cfg.projects.branching.strategy === 'project_branches' ? branchName(normalPattern(cfg.projects.branching.pattern), '<identifier>', '<slug>') : null,
-    'projectBranches.pattern': branchName(normalPattern(cfg.projects.branching.pattern), '<identifier>', '<slug>'),
+    projectBranches: cfg.projects.branching.strategy === 'project_branches' ? fill(cfg.projects.branching.pattern, PROJECT_BRANCH) : null,
+    'projectBranches.pattern': fill(cfg.projects.branching.pattern, PROJECT_BRANCH),
+    // What a work item's branch is called.
+    issueBranch: fill(cfg.issues.branching.pattern, { 'issue.id': '<key>', 'issue.slug': '<slug>' }),
     // The title of a project's pull request, as the settings write it.
     'projectBranches.title': cfg.projects.branching.pulls.title.replace(/%\{([\w.]+)\}/g, (_: string, field: string) => ({ 'project.id': '<identifier>', 'project.name': '<project>', 'project.url': '<url>' } as Record<string, string>)[field] ?? `<${field}>`),
     'linear.url': cfg.linear.workspace ? `https://linear.app/${cfg.linear.workspace}` : null,

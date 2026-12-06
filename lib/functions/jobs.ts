@@ -43,6 +43,8 @@ export interface UiReviewOffer extends OnItem {
 export interface ImplementItemOffer extends OnItem, Focused, PartOf, Returned {
   job: 'implement';
   base?: string;                // its project's branch (projects.ts): start from it, and open the PR into it
+  branch: string;               // the branch to build it on (issues.ts)
+  pr: { title: string; body: string; labels: string[] };   // its PR's title, first line of its body, and labels
   labels?: string[];
   resumed?: true;
 }

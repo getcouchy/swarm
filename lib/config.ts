@@ -16,7 +16,8 @@
 // AGENT_CAN, the tick's times) and every credential. Where a variable and the
 // file both give a value, the variable wins.
 
-import { whyNotPattern } from './branch-pattern.ts';
+import { fill, globOf, patternRegex, whyNotBranch } from './branch-pattern.ts';
+import { closingIssues } from './refs.ts';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +29,11 @@ export const toolsRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
 export { LABEL_NAMES };
 const PREFIXES = ['agent', 'needs'];
+// A value for each field a template may have, to try a setting with.
+const PROJECT = { 'project.id': 'P-ABC-2', 'project.name': 'A project', 'project.url': 'https://example.com/project/a-project-abc123' };
+const ISSUE = { 'issue.id': 'ABC-1', 'issue.name': 'A title', 'issue.url': 'https://example.com/issue/ABC-1' };
+const PROJECT_BRANCH = { 'project.id': 'P-ABC-2', 'project.slug': 'a-project-abc123' };
+const ISSUE_BRANCH = { 'issue.id': 'ABC-1', 'issue.slug': 'a-title' };
 
 export type { Defaults, LabelKey, RoleConfig, RoleSettings, Scope, Settings, SuppressionsSettings, SwarmConfig, SweepSettings, TickTimes } from './settings.ts';
 
@@ -53,12 +59,11 @@ export const DEFAULTS: Defaults = {
       // it decides where work that starts from now on goes, and a project's
       // branch that has work on it is still merged either way.
       strategy: 'none',
-      // The projects' branches: a branch pattern as GitHub's rulesets write it,
-      // the same as the ruleset that protects them. The project's identifier
-      // takes the place of its `**/` and the project's slug that of its `*`
-      // (project/P-COU-45/wan-lora-pairs-f7a71afe93f7; branch-pattern.ts). Read under either
-      // strategy, to know a project's branch when one is there.
-      pattern: 'project/**/*',
+      // The projects' branches, where %{project.id} is the project's identifier and %{project.slug} the end of
+      // its address in the tracker, its name and then its short id (project/P-COU-45/wan-lora-pairs-f7a71afe93f7;
+      // branch-pattern.ts). Each field stands for one path segment, so the ruleset that protects them is this
+      // with a `*` for each (project/*/*). Read under either strategy, to know a project's branch when one is there.
+      pattern: 'project/%{project.id}/%{project.slug}',
       // The project's pull request into baseBranch: the labels it carries, and its title and the first line of its
       // body, where %{project.id}, %{project.name} and %{project.url} are the project's identifier, name and address
       // in the tracker. GitHub shows a title as plain text, so a link belongs in the body.
@@ -66,6 +71,24 @@ export const DEFAULTS: Defaults = {
         labels: [],
         title: '%{project.id}: Ship %{project.name}',
         body: 'Shipping %{project.name} [%{project.name}](%{project.url})',
+      },
+    },
+  },
+  // What a work item's branch and pull request are called. The agent makes both; its job gives them filled in.
+  issues: {
+    branching: {
+      // %{issue.id} is the item's key and %{issue.slug} its title in lower case. It must name other branches
+      // than projects.branching.pattern does.
+      pattern: 'issue/%{issue.id}/%{issue.slug}',
+      // The labels its pull request carries, its title and the first line of its body, where %{issue.id},
+      // %{issue.name} and %{issue.url} are the item's key, title and address, and %{project.id}, %{project.name}
+      // and %{project.url} its project's. In an item in no project, a part in brackets that names the project
+      // is left out: "%{issue.name} (part of %{project.id})". The body must close the item ("Closes %{issue.id}"):
+      // that is how the sweep knows which item a pull request is for.
+      pulls: {
+        labels: [],
+        title: '%{issue.name}',
+        body: 'Closes %{issue.id}.',
       },
     },
   },
@@ -209,15 +232,29 @@ function check(cfg: Raw): void {
   string(cfg.baseBranch, 'baseBranch');
   const branching = cfg.projects.branching;
   if (!['project_branches', 'none'].includes(branching.strategy)) fail('projects.branching.strategy must be project_branches or none');
-  const notPattern = typeof branching.pattern === 'string' ? whyNotPattern(branching.pattern) : 'a string';
-  if (notPattern) fail(`projects.branching.pattern must be a branch pattern as GitHub's rulesets write it ("project/**/*"): ${notPattern}`);
-  if (!Array.isArray(branching.pulls.labels) || branching.pulls.labels.some((l: unknown) => typeof l !== 'string' || !l)) fail('projects.branching.pulls.labels must be a list of label names');
-  for (const key of ['title', 'body']) {
-    const at = `projects.branching.pulls.${key}`;
-    string(branching.pulls[key], at);
-    const noField = [...(branching.pulls[key] as string).matchAll(/%\{([^}]*)\}/g)].find((m) => !['project.id', 'project.name', 'project.url'].includes(m[1]!));
-    if (noField) fail(`${at}: no such field as ${noField[0]} (%{project.id}, %{project.name}, %{project.url})`);
-  }
+  const pulls = (at: string, given: Raw, fields: Record<string, string>) => {
+    if (!Array.isArray(given.labels) || given.labels.some((l: unknown) => typeof l !== 'string' || !l)) fail(`${at}.labels must be a list of label names`);
+    for (const key of ['title', 'body']) {
+      string(given[key], `${at}.${key}`);
+      const noField = [...(given[key] as string).matchAll(/%\{([^}]*)\}/g)].find((m) => !(m[1]! in fields));
+      if (noField) fail(`${at}.${key}: no such field as ${noField[0]} (${Object.keys(fields).map((f) => `%{${f}}`).join(', ')})`);
+    }
+  };
+  const branch = (at: string, setting: unknown, sample: Record<string, string>, needs: string) => {
+    const why = typeof setting === 'string' ? whyNotBranch(setting, sample, needs) : 'a string';
+    if (why) fail(`${at} must name each branch: ${why}`);
+  };
+  branch('projects.branching.pattern', branching.pattern, PROJECT_BRANCH, 'project.slug');
+  // A branch is known as its project's by the short id its last segment ends in (projects.ts, inBranch).
+  if (!branching.pattern.endsWith('%{project.slug}')) fail('projects.branching.pattern must end in %{project.slug}: a project\'s branch is known by the short id it ends in');
+  pulls('projects.branching.pulls', branching.pulls, PROJECT);
+  const issues = cfg.issues.branching;
+  branch('issues.branching.pattern', issues.pattern, ISSUE_BRANCH, 'issue.id');
+  const projectBranch = patternRegex(globOf(branching.pattern));
+  if (projectBranch.test(fill(issues.pattern, ISSUE_BRANCH)) || patternRegex(globOf(issues.pattern)).test(fill(branching.pattern, PROJECT_BRANCH))) fail('issues.branching.pattern must name other branches than projects.branching.pattern');
+  pulls('issues.branching.pulls', issues.pulls, { ...ISSUE, ...PROJECT });
+  const closes = closingIssues(fill(issues.pulls.body, { ...ISSUE, ...PROJECT }));
+  if (closes.length !== 1 || closes[0] !== ISSUE['issue.id']) fail('issues.branching.pulls.body must close its item and nothing else ("Closes %{issue.id}"): the sweep knows a pull request\'s item by it');
   // A lower-case word and a slash: the Linear groups and the documents are built on it.
   if (!/^[a-z0-9][a-z0-9-]*\/$/.test(cfg.labels.namespace ?? '')) fail('labels.namespace must be lower-case letters, digits and hyphens, then a slash ("swarm/")');
   for (const [key, name] of Object.entries<string>(cfg.labels.names)) {
