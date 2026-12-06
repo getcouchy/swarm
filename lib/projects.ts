@@ -131,7 +131,7 @@ export interface ProjectGh {
   createCommit(parent: string, message: string): Promise<string | null>;
   markReady(n: number): Promise<unknown>;
   editPull(n: number, patch: { base: string }): Promise<unknown>;
-  editIssue(n: number, patch: { body?: string }): Promise<unknown>;
+  editIssue(n: number, patch: { title?: string; body?: string }): Promise<unknown>;
   addLabel(ref: number, name: string): Promise<unknown>;
   hasStage?(stage: 'code-complete'): Promise<boolean>;
 }
@@ -201,10 +201,11 @@ export async function keepProjects(
   }
   for (const items of projects.values()) {
     const branch = branchOf(items[0]!, pulls)!;
-    const name = items.find((i) => i.projectName)?.projectName ?? branch;
+    const project = items.find((i) => i.projectName) ?? items[0]!;
+    const name = project.projectName ?? branch;
     const done = items.filter((i) => DONE_HERE.has(i.stage));
     const coming = pulls.some((pr) => pr.base?.ref === branch); // an item's PR into the branch is still open
-    let pullRequest: Pick<PullRequest, 'number' | 'draft'> | null | undefined = pulls.find((pr) => mergesProject(pr) && pr.head?.ref === branch);
+    let pullRequest: Pick<PullRequest, 'number' | 'draft' | 'title' | 'body'> | null | undefined = pulls.find((pr) => mergesProject(pr) && pr.head?.ref === branch);
     // Not building on branches: a project with nothing on a branch and nothing coming into one costs no request.
     if (!building && !done.length && !coming && !pullRequest) continue;
     if (!(await headOf(gh, branch))) {
@@ -243,17 +244,23 @@ export async function keepProjects(
         lines.push(`${branch}: merged ${BASE} into it.`);
       }
     }
+    const title = pullRequestTitle(project);
+    // What it merges: every open item of the project here, or, where new work is built on the base branch, what is on the branch.
+    const body = pullRequestBody(project, building ? items : done);
     if (!pullRequest) {
       if (ahead === 0) continue; // a branch made by hand, with nothing on it yet: GitHub opens no PR for it
-      pullRequest = await gh.createPull({ title: `Ship ${name}`, head: branch, base: BASE, body: pullRequestBody(name, building ? items : done), draft: true });
+      pullRequest = await gh.createPull({ title, head: branch, base: BASE, body, draft: true });
       if (!pullRequest) continue; // a dry run
       lines.push(`${branch}: opened draft #${pullRequest.number} to merge ${name} into ${BASE} once its work is in.`);
     }
     // Ready to merge: nothing of the project here is still to do or being built. Where new work is built on the
     // base branch, that is once nothing more is coming into the branch, for what is Code Complete on it.
     const ready = building ? done.length === items.length : done.length > 0 && !coming;
-    if (!pullRequest.draft || !ready) continue;
-    await gh.editIssue(pullRequest.number, { body: pullRequestBody(name, done) });
+    if (!pullRequest.draft) continue;
+    // A draft is the sweep's own: its title and body follow the project, renamed or with an item more or less.
+    // The body is the sweep's as far as it wrote it: what a reviewing bot adds below is left.
+    if (pullRequest.title !== title || !(pullRequest.body ?? '').startsWith(body)) await gh.editIssue(pullRequest.number, { title, body });
+    if (!ready) continue;
     await gh.markReady(pullRequest.number);
     await gh.addLabel(pullRequest.number, label);
     lines.push(`${branch}: #${pullRequest.number} is ready to merge ${name} into ${BASE}.`);
@@ -261,10 +268,28 @@ export async function keepProjects(
   return { lines, flags };
 }
 
-/** The body of the project's pull request: what it merges. Its merge moves each item on (sweep.ts, followPulls). */
-export function pullRequestBody(name: string, items: Pick<WorkItem, 'number' | 'title'>[]): string {
+/**
+ * The title of the project's pull request: the settings' `branching.pullRequestTitle`, with the project's
+ * identifier (its short id where the tracker gives none), name and address in the tracker in place of
+ * `%{project.id}`, `%{project.name}` and `%{project.url}`.
+ */
+export function pullRequestTitle(project: InProject): string {
+  const fields: Record<string, string> = {
+    'project.id': project.projectIdentifier || project.projectSlug || '',
+    'project.name': project.projectName ?? 'the project',
+    'project.url': project.projectUrl ?? '',
+  };
+  return config.branching.pullRequestTitle.replace(/%\{([\w.]+)\}/g, (whole, field: string) => fields[field] ?? whole).trim();
+}
+
+/**
+ * The body of the project's pull request: the project, as a link to it in the tracker (a title shows no link),
+ * and what it merges. Its merge moves each item on (sweep.ts, followPulls).
+ */
+export function pullRequestBody(project: InProject, items: Pick<WorkItem, 'number' | 'title'>[]): string {
+  const name = [project.projectIdentifier, project.projectName ?? 'this branch'].filter(Boolean).join(': ');
   return [
-    `Merges the project ${name} into \`${BASE}\`. Each item below was reviewed in its own pull request into this branch.`,
+    `Merges the project ${project.projectUrl ? `[${name}](${project.projectUrl})` : name} into \`${BASE}\`. Each item below was reviewed in its own pull request into this branch.`,
     '',
     ...items.map((i) => `- ${i.number}: ${i.title}`),
     '',

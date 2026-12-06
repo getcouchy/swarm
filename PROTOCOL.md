@@ -485,10 +485,10 @@ once, as one pull request, when its last work is done. Work in no project goes s
   may push to the branch merges `main` into it and pushes that merge
   commit itself. Never do it in a PR into the branch: that is squashed, which
   records no merge, so the conflict comes back.
-- **The project's pull request.** The project's PR, "Ship <project>", is a draft until every
+- **The project's pull request.** The project's PR, "<identifier>: Ship <project>", is a draft until every
   open item of the project in a repository is in Code Complete. The
   sweep then marks it ready and puts `swarm/pr` on it. Leave the draft alone
-  until then. Once ready, it is reviewed and merged like any other, and its merge moves each of those items to
+  until then: the sweep keeps its title and its list of items as the project is now. Once ready, it is reviewed and merged like any other, and its merge moves each of those items to
   Review or Done, as a single item's merge would. An item still in
   Backlog or Todo in the project holds that PR back: finish it, or take it
   out of the project.
