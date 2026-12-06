@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { baseFor, branchOf, inBranch, intoProject, jobBase, keepProjects, mergesProject, projectBranch, pullRequestBody, pullRequestTitle } from '../lib/projects.ts';
 import { config } from '../lib/config.ts';
-import { issueBranch, issueJob } from '../lib/issues.ts';
+import { issueBranch, issueJob, keepIssuePulls } from '../lib/issues.ts';
 import { stillBlocks } from '../lib/trackers/index.ts';
-import { fill, globOf, patternRegex, whyNotBranch } from '../lib/branch-pattern.ts';
+import { BODY_END, fill, globOf, patternRegex, whyNotBranch, withHead } from '../lib/branch-pattern.ts';
 import type { Untyped } from './untyped.ts';
 
 const item = (n: number, stage: string, more: Untyped = {}): Untyped => ({
@@ -16,7 +16,7 @@ const item = (n: number, stage: string, more: Untyped = {}): Untyped => ({
 /** The project's own PR as the sweep last left it for these items, so there is nothing in it to bring up to date. */
 const projectPull = (items: Untyped[], more: Untyped = {}): Untyped => ({
   number: 90, draft: true, head: { ref: 'project/P-COU-7/graph-functions-abc' }, base: { ref: 'main' },
-  title: pullRequestTitle(items[0]), body: pullRequestBody(items[0], items), ...more,
+  title: pullRequestTitle(items[0]), body: withHead('', pullRequestBody(items[0], items)), ...more,
 });
 
 /** A code host with branches as heads and what each is ahead and behind main by. */
@@ -123,7 +123,7 @@ test('the sweep merges main into a project\'s branch as main moves on, and puts 
 });
 
 test('a project\'s PR that is ready keeps its head while it can merge as it is: main goes in only once it is behind or conflicts', async () => {
-  const ready = [{ number: 90, draft: false, head: { ref: 'project/P-COU-7/graph-functions-abc' }, base: { ref: 'main' } }] as Untyped;
+  const ready = [projectPull([item(1, 'code-complete')], { draft: false })] as Untyped;
   const kept = async (mergeable: string) => {
     const gh = fakeHost({ branches: { 'project/P-COU-7/graph-functions-abc': { ahead: 4, behind: 3 } }, mergeable });
     await keepProjects(gh, { issues: [item(1, 'code-complete')], pulls: ready, label: 'swarm/pr' });
@@ -153,7 +153,7 @@ test('once every open item of a project is Code Complete, the sweep marks the pr
   gh.calls.length = 0;
   const open = [{ ...draft[0], draft: false }];
   const again = await keepProjects(gh, { issues: [item(1, 'code-complete')], pulls: open as Untyped, label: 'swarm/pr' });
-  assert.deepEqual([again.lines, gh.calls], [[], []]);
+  assert.deepEqual([again.lines, gh.calls], [[], ['edit #90']], 'ready, its body still follows its items, and it is not marked ready again');
   // A project branch with work on it and no PR yet (made by hand) gets its draft, and is marked ready at once if all is in.
   const late = fakeHost({ branches: { 'project/P-COU-7/graph-functions-abc': { ahead: 2, behind: 0 } } });
   await keepProjects(late, { issues: [item(1, 'code-complete')], pulls: [], label: 'swarm/pr' });
@@ -163,7 +163,7 @@ test('once every open item of a project is Code Complete, the sweep marks the pr
   const now = [item(1, 'code-complete', { projectName: 'Graph pieces' }), item(2, 'unstarted', { projectName: 'Graph pieces' })];
   await keepProjects(renamed, { issues: now, pulls: draft, label: 'swarm/pr' });
   assert.deepEqual(renamed.calls, ['edit #90']);
-  assert.deepEqual([renamed.made[0].title, renamed.made[0].body], ['P-COU-7: Ship Graph pieces', pullRequestBody(now[0], now)]);
+  assert.deepEqual([renamed.made[0].title, renamed.made[0].body], ['P-COU-7: Ship Graph pieces', withHead('', pullRequestBody(now[0], now))]);
   // An item ticks once it is Code Complete, and the draft's checklist follows it.
   assert.match(pullRequestBody(now[0], now), /\n- \[x\] COU-1: Item 1\n- \[ \] COU-2: Item 2\n/);
   renamed.calls.length = 0;
@@ -173,12 +173,24 @@ test('once every open item of a project is Code Complete, the sweep marks the pr
   renamed.calls.length = 0;
   // What a reviewing bot adds below the sweep's own text is left, and is no reason to write the body again.
   renamed.calls.length = 0;
+  const kept = withHead('', pullRequestBody(now[0], now));
+  await keepProjects(renamed, { issues: now, pulls: [{ ...draft[0], title: pullRequestTitle(now[0]), body: `${kept}\n\nSummary by a bot` }], label: 'swarm/pr' });
+  assert.deepEqual(renamed.calls, []);
+  // One written before the mark keeps a bot's text below the sweep's, where the sweep's is unchanged.
   await keepProjects(renamed, { issues: now, pulls: [{ ...draft[0], title: pullRequestTitle(now[0]), body: `${pullRequestBody(now[0], now)}\n\n---\nSummary by a bot` }], label: 'swarm/pr' });
-  assert.deepEqual(renamed.calls, []);
-  // Once it is ready it is a person's to word: the sweep leaves it.
+  assert.equal(renamed.made.at(-1).body, `${kept}\n\n---\nSummary by a bot`);
+  // Ready, a template changed still applies on the next run, below the mark left as it is.
   renamed.calls.length = 0;
-  await keepProjects(renamed, { issues: now, pulls: [{ ...draft[0], draft: false }], label: 'swarm/pr' });
-  assert.deepEqual(renamed.calls, []);
+  const was = config.projects.branching.pulls;
+  config.projects.branching.pulls = { ...was, title: '%{project.name} (%{project.id})', body: 'Ships %{project.id}.' };
+  try {
+    await keepProjects(renamed, { issues: now, pulls: [{ ...draft[0], draft: false, title: 'old', body: `${kept}\n\nSummary by a bot` }], label: 'swarm/pr' });
+    assert.deepEqual(renamed.calls, ['edit #90']);
+    assert.equal(renamed.made.at(-1).title, 'Graph pieces (P-COU-7)');
+    assert.match(renamed.made.at(-1).body, /^Ships P-COU-7\.\n\n- \[x\] COU-1[^]*\n<!-- the swarm keeps[^]*-->\n\nSummary by a bot$/);
+  } finally {
+    config.projects.branching.pulls = was;
+  }
 });
 
 test('without a Code Complete state the sweep keeps no project branches and says so on the desk', async () => {
@@ -321,14 +333,47 @@ test('a project\'s branch is named from its identifier and the end of its addres
 
 test('issues.branching names an item\'s branch and fills in its PR, the project\'s fields included', () => {
   const inProject = item(12, 'unstarted', { title: 'Add the thing!', html_url: 'https://linear.app/couchy/issue/COU-12/add-the-thing' });
-  assert.deepEqual(issueJob(inProject), { branch: 'issue/COU-12/add-the-thing', pr: { title: 'Add the thing!', body: 'Closes COU-12.', labels: [] } });
+  assert.deepEqual(issueJob(inProject), { branch: 'issue/COU-12/add-the-thing', pr: { title: 'Add the thing!', body: `Closes COU-12.\n${BODY_END}`, labels: [] } });
   assert.equal(issueBranch(item(13, 'unstarted', { title: '???' })), 'issue/COU-13/cou-13', 'a title with nothing to slug: the key');
   const was = config.issues.branching.pulls;
   config.issues.branching.pulls = { labels: ['kind/item'], title: '%{issue.name} (part of %{project.id})', body: 'Closes [%{issue.id}](%{issue.url}) of [%{project.name}](%{project.url}).' };
   try {
-    assert.deepEqual(issueJob(inProject).pr, { title: 'Add the thing! (part of P-COU-7)', body: 'Closes [COU-12](https://linear.app/couchy/issue/COU-12/add-the-thing) of Graph functions.', labels: ['kind/item'] });
+    assert.deepEqual(issueJob(inProject).pr, { title: 'Add the thing! (part of P-COU-7)', body: `Closes [COU-12](https://linear.app/couchy/issue/COU-12/add-the-thing) of Graph functions.\n${BODY_END}`, labels: ['kind/item'] });
     const alone = item(14, 'unstarted', { project: null, projectSlug: null, projectIdentifier: null, projectName: null });
     assert.equal(issueJob(alone).pr.title, 'Item 14', 'in no project, the part in brackets that names it is left out');
+  } finally {
+    config.issues.branching.pulls = was;
+  }
+});
+
+test('the sweep keeps an agents\' PR\'s title and the top of its body to issues.branching.pulls, and leaves the rest', async () => {
+  const edits: Untyped[] = [];
+  const gh = { editIssue: async (n: number, patch: Untyped) => { edits.push({ n, ...patch }); } };
+  const it = item(12, 'started', { title: 'Add the thing' });
+  const pull = (body: string, more: Untyped = {}): Untyped => ({ number: 7, title: 'Add the thing', body, head: { ref: 'issue/COU-12/add-the-thing' }, base: { ref: 'main' }, ...more });
+  const current = `Closes COU-12.\n${BODY_END}\n\nDid the thing.`;
+  assert.deepEqual(await keepIssuePulls(gh, [{ pull: pull(current), items: [it] }]), [], 'as the settings have it: no request');
+  const was = config.issues.branching.pulls;
+  config.issues.branching.pulls = { ...was, title: '%{issue.name} (part of %{project.id})', body: 'Closes %{issue.id}, in %{project.name}.' };
+  try {
+    const lines = await keepIssuePulls(gh, [{ pull: pull(current), items: [it] }]);
+    assert.deepEqual(lines, ['#7: its title and the top of its body follow issues.branching.pulls for COU-12.']);
+    assert.deepEqual(edits.at(-1), { n: 7, title: 'Add the thing (part of P-COU-7)', body: `Closes COU-12, in Graph functions.\n${BODY_END}\n\nDid the thing.` }, 'a template changed applies; the agent\'s text below is kept');
+    // A body from before the mark: a first line that only closes the item was the old top; anything else stays below the new one.
+    await keepIssuePulls(gh, [{ pull: pull('Closes COU-12\n\nDid the thing.'), items: [it] }]);
+    assert.equal(edits.at(-1).body, `Closes COU-12, in Graph functions.\n${BODY_END}\n\nDid the thing.`);
+    await keepIssuePulls(gh, [{ pull: pull('## Summary\nCloses COU-12'), items: [it] }]);
+    assert.equal(edits.at(-1).body, `Closes COU-12, in Graph functions.\n${BODY_END}\n\n## Summary\nCloses COU-12`);
+    await keepIssuePulls(gh, [{ pull: pull('Closes COU-12 (part of COU-11)'), items: [it] }]);
+    assert.match(edits.at(-1).body, /\n\nCloses COU-12 \(part of COU-11\)$/, 'a part keeps saying what it is part of');
+    // Not one that closes no item, or several, or a project's own PR.
+    const before = edits.length;
+    await keepIssuePulls(gh, [
+      { pull: pull('Part of COU-12'), items: [it] },
+      { pull: pull('Closes COU-12, COU-13'), items: [it, item(13, 'started')] },
+      { pull: pull('Closes COU-12', { head: { ref: 'project/P-COU-7/graph-functions-abc' }, base: { ref: 'main' } }), items: [it] },
+    ]);
+    assert.equal(edits.length, before);
   } finally {
     config.issues.branching.pulls = was;
   }
