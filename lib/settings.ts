@@ -66,7 +66,10 @@ export interface Settings {
   repos: RepoName[];
   designRepo: RepoName | null;
   baseBranch: string;
-  projectBranches: string | null;           // the projects' branches, as a ruleset pattern (project/**/*), or null to merge everything into baseBranch
+  branching: {
+    strategy: 'project_branches' | 'none';  // how a project's work ships: on its own branch, merged as one PR; or each PR into baseBranch
+    pattern: string;                        // the projects' branches, as a ruleset pattern (project/**/*): <identifier>/<slug>
+  };
   labels: {
     namespace: string;                      // a lower-case word and a slash: swarm/
     names: Partial<Record<LabelKey, string>>;
@@ -85,7 +88,8 @@ export interface Settings {
   tracker: string;
   linear: {
     teams: Record<RepoName, string>;
-    states: { qa: string; needsHuman: string; codeComplete: string };
+    // Which of the team's states each stage is, by name; null: the first state of Linear's type for it.
+    states: { qa: string; needsHuman: string; codeComplete: string } & Record<'backlog' | 'unstarted' | 'started' | 'completed' | 'cancelled', string | null>;
     groups: { agent: string | null; protocol: string | null; repo: string };
     workspace: string | null;
   };

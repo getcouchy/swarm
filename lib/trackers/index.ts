@@ -11,7 +11,7 @@
 
 import { readFileSync } from 'node:fs';
 import { config, configPath } from '../config.ts';
-import { PATTERN } from '../projects.ts';
+import { onProjectBranches } from '../projects.ts';
 import { FOCUS, bodyBlockers, labelNames, oldName } from '../rules.ts';
 import type { Client } from '../client.ts';
 import type { Blocker } from '../rules.ts';
@@ -73,13 +73,15 @@ export const closedStage = (stage: string) => ['completed', 'cancelled', 'qa'].i
  * Whether an open blocker still holds up an item that waits on it. One in
  * Code Complete has merged into its project's branch (PROTOCOL.md, "Project
  * branches"), so it no longer holds up work in the same project, which starts
- * from that branch; work outside the project waits until the project lands on
+ * from that branch; work outside the project waits until the project merges into
  * the base branch, and so does the project's work in another repository,
- * whose branch of the project is not this one. With project branches off,
- * Code Complete blocks like any open state. A closed blocker never holds anything up.
+ * whose branch of the project is not this one. Where work is not built on
+ * project branches (the strategy `none`, with a branch from before being
+ * wound down), what waits starts from the base branch, so Code Complete blocks
+ * like any open state until the branch merges. A closed blocker never holds anything up.
  */
 export const stillBlocks = (blocker: { state: string; stage?: string; project?: string | null; repo?: string }, item: { project?: string | null; repo?: string }) =>
-  blocker.state === 'open' && !(Boolean(PATTERN) && blocker.stage === 'code-complete' && Boolean(blocker.project) && blocker.project === item.project && blocker.repo === item.repo);
+  blocker.state === 'open' && !(onProjectBranches() && blocker.stage === 'code-complete' && Boolean(blocker.project) && blocker.project === item.project && blocker.repo === item.repo);
 
 /**
  * What items moved between trackers used to be called: `{ "OLD-12":
@@ -155,7 +157,7 @@ export function workItems(provider: WorkItemProvider, { map = moved() }: { map?:
     }
     for (const r of (await provider.relations(item.key)).blockedBy) {
       if (!r.open) continue;
-      // Another team's item isn't in this list: its project's branch isn't this one's, so it holds the item up until it lands.
+      // Another team's item isn't in this list: its project's branch isn't this one's, so it holds the item up until it merges.
       const other = await find({ key: r.key });
       open.set(r.key as Key, stillBlocks(other ?? { state: 'open', stage: r.stage, project: null }, item));
     }

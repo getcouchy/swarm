@@ -24,6 +24,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { branchName, normalPattern } from './branch-pattern.ts';
 import { LABEL_NAMES, configPath, toolsRoot } from './config.ts';
 import { FUNCTIONS } from './functions/index.ts';
 import { DEFAULT_ROLE } from './roles/index.ts';
@@ -89,7 +90,17 @@ export function vars(cfg: SwarmConfig): Record<string, Value> {
     'state.qa': cfg.linear.states.qa,
     'state.needsHuman': cfg.linear.states.needsHuman,
     'state.codeComplete': cfg.linear.states.codeComplete,
-    projectBranches: cfg.projectBranches,
+    // The stages that follow Linear's types of state: the state the settings name for each, else the name Linear gives
+    // a new team's.
+    'state.backlog': cfg.linear.states.backlog ?? 'Backlog',
+    'state.unstarted': cfg.linear.states.unstarted ?? 'Todo',
+    'state.started': cfg.linear.states.started ?? 'In Progress',
+    'state.completed': cfg.linear.states.completed ?? 'Done',
+    'state.cancelled': cfg.linear.states.cancelled ?? 'Canceled',
+    // What a project's branch is called, where projects are built on branches of their own; else unset,
+    // and `projectBranches.pattern` is what a branch left from when they were is called.
+    projectBranches: cfg.branching.strategy === 'project_branches' ? branchName(normalPattern(cfg.branching.pattern), '<identifier>', '<slug>') : null,
+    'projectBranches.pattern': branchName(normalPattern(cfg.branching.pattern), '<identifier>', '<slug>'),
     'linear.url': cfg.linear.workspace ? `https://linear.app/${cfg.linear.workspace}` : null,
     'linear.workspace': cfg.linear.workspace,
     // "The work for `a/b` and `a/c` is in team `ABC`.", a sentence for each team.

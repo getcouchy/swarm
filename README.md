@@ -118,6 +118,7 @@ two can't disagree.
 | `repos` | the repositories the swarm works in, the home repository first |
 | `designRepo` | where specs and technical designs are written |
 | `baseBranch` | the branch pull requests merge into |
+| `branching.strategy`, `branching.pattern` | how a project's work ships: `project_branches` (built on the project's own branch, which merges into `baseBranch` as one PR) or `none` (every PR into `baseBranch`); and what the projects' branches are called, as the ruleset that protects them writes it (`project/**/*`): the project's identifier goes in place of `**/` and its slug in place of `*` (`project/P-COU-45/wan-lora-pairs-f7a71afe93f7`). Changing the strategy strands nothing: it decides where work that starts from now on goes, and a branch with work on it is still merged |
 | `labels.namespace`, `labels.names` | the prefix of every label the protocol owns (`swarm/`), and another name for any one of them |
 | `labels.conflict`, `review.status` | the label CI puts on a conflicting PR, and the commit status `reviewed.mjs` writes |
 | `labels.aliases` | names labels had before, which are still read and which the sweep renames |
@@ -129,7 +130,7 @@ two can't disagree.
 | `suppressions` | the home repository's lint suppressions `file`, which the sweep reports per rule (`swarm_eslint_suppressions`, [docs/metrics.md](docs/metrics.md)); the `escapeLabel` a pull request carries to keep a suppressed file's count; and `stallDays`, how long a rule's total stays flat, while such pull requests merge, before the desk says it stalls. With no file, nothing is read |
 | `bots` | the prefix of each agent's GitHub App, its org, and the first word of its sandbox's variables |
 | `host` | where the pull requests are: `github`, the one code host there is |
-| `tracker`, `linear` | where the work items are; for Linear, each repository's team, the state names and the label groups |
+| `tracker`, `linear` | where the work items are; for Linear, each repository's team, the label groups, and `linear.states`: which of the team's states each of the swarm's stages is. `qa`, `needsHuman` and `codeComplete` name a state each; `backlog`, `unstarted`, `started`, `completed` and `cancelled` follow Linear's types of state whatever the team calls them, and take a name only where the first state of the type is the wrong one. `PROTOCOL.md`, `TICK.md` and `ARCHITECT.md` call each stage by the name given here, and one of those five left out by the name Linear gives a new team's (Backlog, Todo, In Progress, Done, Canceled) |
 | `moved`, `notes` | a file of what moved work items used to be called, and a directory of this deployment's own paragraphs for the documents |
 | `roles` | the roles a tick runs as (`AGENT_ROLE`), each the functions in `lib/functions/` it runs, in order, with its `scope` (`all`, `focus`, or `focus-first`: work in focus, and the rest when none in focus can be taken; not for a role that runs `ui-review`, whose work is neither), whether it leaves a `heartbeat`, its own `tick` times, and the `aliases` it had before; `general` is the role when none is named, and `node agent.mjs roles` prints them |
 

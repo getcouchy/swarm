@@ -4,12 +4,17 @@
 
 import type { Key, RepoName } from '../refs.ts';
 /**
- * Where a work item is. `qa` is its own stage whatever the tracker files it under: its PR has
- * merged, so no agent takes it, and it blocks nothing. `needs-human` is too: it waits on a person
- * (an agent's needs-human), so no agent takes it until the owner moves it on; it is open, and blocks
- * what waits on it. `code-complete` is open too: its pull request is open with an ok review, and
- * the sweep moves it there and back (ready.ts). No agent starts it, and it blocks nothing: what
- * waits on it builds on its branch.
+ * Where a work item is. These are the swarm's own names, the same for every tracker: none is a
+ * state or a label in Linear or GitHub. The tracker's adapter says which of its states each one
+ * is, from the settings (for Linear, `linear.states`: client.ts, stageOf and stateFor), so a team
+ * keeps the states it has and names them there.
+ *
+ * `qa` is its own stage whatever the tracker files it under: its PR has merged, so no agent takes
+ * it, and it blocks nothing. `needs-human` is too: it waits on a person (an agent's needs-human),
+ * so no agent takes it until the owner moves it on; it is open, and blocks what waits on it.
+ * `code-complete` is open too: a pull request that closes it has merged into its project's branch,
+ * and the sweep moves it there (sweep.ts, followPulls). No agent takes it, and it blocks nothing
+ * in its own project, which builds on that branch (trackers/index.ts, stillBlocks).
  */
 export const STAGES = ['backlog', 'unstarted', 'started', 'code-complete', 'needs-human', 'qa', 'completed', 'cancelled'] as const;
 export const PRIORITIES = ['urgent', 'high', 'medium', 'low', 'none'] as const;
@@ -31,7 +36,9 @@ export interface WorkItem {
   aliases: (string | number)[]; // what PRs and descriptions may still call it (moved.json): old keys, and an old GitHub issue's number
   parent: string | null;       // the parent item's `id`
   project: string | null;      // the tracker's id for the project (the epic) it is in
-  projectSlug?: string | null; // the project's short id that never changes (Linear's slugId), which names its branch (projects.ts)
+  projectSlug?: string | null; // the project's short id that never changes (Linear's slugId): its branch's name ends in it (projects.ts)
+  projectIdentifier?: string | null; // the project's identifier (Linear's `P-COU-45`), the first part of its branch's name
+  projectUrl?: string | null;  // the project's address in the tracker, which ends in its slug: its name in lower case, then its short id
   projectName?: string | null; // the project's name, for its pull request's title
   cycle: string | null;        // the tracker's id for the cycle it is in, current or not
   sprint: boolean;             // in the team's current cycle

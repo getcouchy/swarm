@@ -5,7 +5,7 @@
 
 import { isKey } from './trackers/index.ts';
 import { snapshot } from './snapshot.ts';
-import { inBranch, landsProject } from './projects.ts';
+import { inBranch, mergesProject } from './projects.ts';
 import {
   BASE_BRANCH, FOCUS, REVIEWED, blockGraph, canonical, closingIssues, downstream, handsOff, isReviewable, linkedPulls,
   partOfIssues, priorityRank, providers, refsOf, splitFrom, uiVerdictIn, workItemOf,
@@ -112,7 +112,7 @@ export function board(given: ClientReads): Board {
         if (owner != null) return owner;
       }
       // A project's own PR closes nothing: it is in focus through any item of its branch that is.
-      if (landsProject(pr)) {
+      if (mergesProject(pr)) {
         for (const item of (await b.open()).filter((i) => inBranch(i, pr.head.ref))) {
           const owner = focused.of(item);
           if (owner != null) return owner;

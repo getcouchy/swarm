@@ -148,7 +148,7 @@ async function hostContract(make: (opts: { fetchImpl: typeof fetch; dryRun?: boo
   assert.equal(await host.mergeBranch('project/abc', 'main', 'Merge main into project/abc'), 'merged');
   assert.equal(await host.mergeBranch('project/abc', 'same', 'x'), 'up to date');
   assert.equal(await host.mergeBranch('project/abc', 'clash', 'x'), 'conflict');
-  await host.createPull({ title: 'Ship it', head: 'project/abc', base: 'main', body: 'Lands it.', draft: true });
+  await host.createPull({ title: 'Ship it', head: 'project/abc', base: 'main', body: 'Merges it.', draft: true });
   await host.createCommit('sha40', 'Start it');
   await host.markReady(40);
   assert.deepEqual(api.sent.slice(branched).map((w) => [`${w.method} ${w.path}`, w.body?.ref ?? w.body?.head ?? w.body?.tree ?? w.body?.variables?.id ?? null]), [

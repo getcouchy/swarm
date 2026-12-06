@@ -46,8 +46,8 @@ What a work item's state means here:
 | --- | --- |
 | Backlog | not ready: being broken down, or waiting on the owner's approval |
 | Todo | ready for an agent to take |
-| In Progress, In Review | an agent has it, or a pull request for it is open, or it is split and its sub-issues are being built (see "Splitting a work item"); with none of these, it is ready again |
-| Code Complete | a pull request that closes it merged into its project's branch, and the project hasn't landed on `main` yet (see "Project branches"). It still counts as open, but no agent takes it, and it no longer holds up work in the same project |
+| In Progress, or another state Linear files under Started | an agent has it, or a pull request for it is open, or it is split and its sub-issues are being built (see "Splitting a work item"); with none of these, it is ready again |
+| Code Complete | a pull request that closes it merged into its project's branch, and the project hasn't merged into `main` yet (see "Project branches"). It still counts as open, but no agent takes it, and it no longer holds up work in the same project |
 | Needs Human | waiting on a person: an agent asked a question only they can answer, or needs a step only they can take (see "When to call a person"); no agent takes it |
 | Review | waiting on the owner's review; no agent builds on it or reviews it, and only a ui tick takes it, to walk it in a browser first (see "UI ticks"). Either a pull request that closes it merged and the owner is walking its acceptance criteria (QA), and it blocks nothing; or it is a technical design whose pull request waits for the owner to merge it, and it blocks until then |
 | Done | a pull request that closes it merged, and it needed no QA or passed it |
@@ -297,8 +297,8 @@ the top and do the next, until the tick ends (see "When a tick ends"):
    item is in focus again, or until a builder with nothing left to do in focus
    carries it on (see "Builder ticks"); non-draft PRs outside focus are still fixed and
    reviewed (steps 1 and 2), so written work lands.
-4. **Start one new work item in focus** (see "Focus"): one in Todo (or In
-   Progress with nobody on it and no PR open) that has no `swarm/agent/*`
+4. **Start one new work item in focus** (see "Focus"): one in Todo (or
+   In Progress with nobody on it and no PR open) that has no `swarm/agent/*`
    label, has no open sub-issues (it is split: take one of those, and see
    "Splitting a work item"), has no open blockers, and
    that you can take (see "What you may take") and that is not waiting for
@@ -452,9 +452,12 @@ only steps 1 to 3, the pull request steps.
 ## Project branches
 
 A work item in a Linear project is built on that project's own branch,
-`project/**/*<id>` (`<id>` is the project's short id, the end of its
-Linear address), not on `main`. The project lands on `main` all at
-once, when its last work is done. Work in no project goes straight to
+`project/<identifier>/<slug>`, not on `main`: `<identifier>` is the project's
+identifier in Linear (`P-COU-45`) and `<slug>` the end of its Linear
+address, its name and then its short id (`wan-lora-pairs-f7a71afe93f7`). A
+branch keeps the name it was made with if the project is renamed, so take
+the name from the job's `base`, never from the project's name. The project merges into `main` all at
+once, as one pull request, when its last work is done. Work in no project goes straight to
 `main` as before.
 
 - **Starting.** `next` gives the branch as the job's `base`. Start your branch
@@ -464,11 +467,17 @@ once, when its last work is done. Work in no project goes straight to
   the branch isn't there yet, make it from `main`
   (`git push origin origin/main:refs/heads/<base>`); the sweep opens the
   draft once your first PR has merged into it.
+- **Work already open.** A PR that is open into `main` for a work item of a
+  project has its base changed to the project's branch by the sweep, whether
+  it was opened before the project had a branch or into `main` by
+  mistake. Its commits stay as they are. The sweep leaves one that is
+  `swarm/hands-off` or `swarm/review-only`, one an agent holds until the lock
+  is off, and one that also closes work outside the project.
 - **Merging.** A PR into a project's branch is reviewed and merged like any
   other, and its merge moves the items it closes to Code Complete.
   Work in the same project that was waiting on them is unblocked at once, and
   starts from the project's branch, which has their code. Work outside the
-  project keeps waiting until the project lands.
+  project keeps waiting until the project merges.
 - **Keeping current.** The sweep merges `main` into each project's branch
   whenever `main` moves on, but for one whose PR is ready and can merge as
   it is. It never rebases one, since open PRs are built on it. A merge that
@@ -476,12 +485,12 @@ once, when its last work is done. Work in no project goes straight to
   may push to the branch merges `main` into it and pushes that merge
   commit itself. Never do it in a PR into the branch: that is squashed, which
   records no merge, so the conflict comes back.
-- **Landing.** The project's PR, "Ship <project>", is a draft until every
+- **The project's pull request.** The project's PR, "Ship <project>", is a draft until every
   open item of the project in a repository is in Code Complete. The
   sweep then marks it ready and puts `swarm/pr` on it. Leave the draft alone
   until then. Once ready, it is reviewed and merged like any other, and its merge moves each of those items to
   Review or Done, as a single item's merge would. An item still in
-  Backlog or Todo in the project holds the landing back: finish it, or take it
+  Backlog or Todo in the project holds that PR back: finish it, or take it
   out of the project.
 - **Checks.** A repository may run its slowest checks only on the project's
   PR, not on each PR into its branch (its `AGENTS.md` says so). A failure

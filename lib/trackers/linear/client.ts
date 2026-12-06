@@ -42,6 +42,8 @@ const SCOPES = 'read,write';
 const PRIORITY = ['none', 'urgent', 'high', 'medium', 'low'] as const;
 const STAGE_OF: Record<string, Stage> = { triage: 'backlog', backlog: 'backlog', unstarted: 'unstarted', started: 'started', completed: 'completed', canceled: 'cancelled', duplicate: 'cancelled' };
 const TYPE_OF: Record<string, string> = { backlog: 'backlog', unstarted: 'unstarted', started: 'started', completed: 'completed', cancelled: 'canceled' };
+/** The stages that are one of Linear's types of state, which the settings may name a state for (`linear.states`). */
+const TYPED = ['backlog', 'unstarted', 'started', 'completed', 'cancelled'] as const;
 
 // Colours for the labels the tools create; anything else gets grey.
 const COLORS: [string, string][] = [[AGENT_PREFIX, '#5319e7'], [NEEDS_HUMAN, '#d93f0b'], [HOLD, '#fbca04'], [FOCUS, '#b60205'], [HANDS_OFF, '#000000'], [DESK, '#bec2c8'], [BLOCKED, '#e99695'], [QA, '#0e8a16'], [TASK_BREAKDOWN, '#c5def5'], [DESIGN, '#d4c5f9'], [TECH_DESIGN, '#1d76db']];
@@ -83,7 +85,7 @@ export function linearPlace(name: string): { group: string; child: string } | nu
 const groupTaken = (e: LinearError) => e.errors?.find((x) => /not exclusive/i.test(x.message ?? ''));
 
 const ITEM = `id identifier title description priority url createdAt updatedAt
-  state { id name type } labels(first: 20) { nodes { id name retiredAt parent { name } } } parent { id } cycle { id isActive } project { id name slugId }`;
+  state { id name type } labels(first: 20) { nodes { id name retiredAt parent { name } } } parent { id } cycle { id isActive } project { id name slugId identifier url }`;
 const COMMENT = 'id body createdAt updatedAt';
 
 /** What `ITEM` asks Linear for, field for field: if the two disagree, the mistake is here. */
@@ -100,7 +102,7 @@ interface IssueNode {
   labels: { nodes: { id: string; name: string; retiredAt: string | null; parent: { name: string } | null }[] };
   parent: { id: string } | null;
   cycle: { id: string; isActive: boolean } | null;
-  project: { id: string; name?: string; slugId?: string } | null;
+  project: { id: string; name?: string; slugId?: string; identifier?: string; url?: string } | null;
 }
 
 /** A GraphQL answer: the data, or what went wrong. */
@@ -159,6 +161,8 @@ export interface LinearOptions {
   qaState?: string;
   humanState?: string;
   codeState?: string;
+  /** The state that is each stage that follows Linear's types, where the first of its type is not the one: the settings' `linear.states`. */
+  states?: Partial<Record<(typeof TYPED)[number], string | null>>;
   map?: MovedMap;
   apiUrl?: string;
   dryRun?: boolean;
@@ -235,7 +239,7 @@ const ASK_AGAIN = 15_000;
 const FINISHED = ['completed', 'canceled', 'duplicate'];
 
 export function linearClient({
-  auth, team, repo, defaultRepo = repo, qaState = config.linear.states.qa, humanState = config.linear.states.needsHuman, codeState = config.linear.states.codeComplete, map = moved(), apiUrl = API,
+  auth, team, repo, defaultRepo = repo, qaState = config.linear.states.qa, humanState = config.linear.states.needsHuman, codeState = config.linear.states.codeComplete, states = config.linear.states, map = moved(), apiUrl = API,
   dryRun = false, log = console.error, fetchImpl = fetch,
   sleep = (ms: number) => new Promise((r) => setTimeout(r, ms)), now = () => Date.now(), shared = sharedReads(),
 }: LinearOptions): LinearProvider {
@@ -343,8 +347,10 @@ export function linearClient({
     const name = tag.slice(REPO_PREFIX.length);
     return name.includes('/') ? name : `${owner}/${name}`;
   };
+  // The states the settings name for a stage that otherwise follows Linear's types.
+  const named = new Map<string, Stage>(TYPED.flatMap((stage) => (states[stage] ? [[states[stage]!, stage] as const] : [])));
   const stageOf = (state: { name: string; type: string } | null | undefined): Stage => (state?.name === qaState ? 'qa' : state?.name === humanState ? 'needs-human'
-    : state?.name === codeState ? 'code-complete' : STAGE_OF[state?.type ?? ''] ?? 'backlog');
+    : state?.name === codeState ? 'code-complete' : named.get(state?.name ?? '') ?? STAGE_OF[state?.type ?? ''] ?? 'backlog');
 
   // Work in Review has merged; a technical design there has not, so it still blocks.
   const closed = (stage: Stage, names: string[]) => closedStage(stage) && !(stage === 'qa' && names.includes(TECH_DESIGN));
@@ -371,6 +377,8 @@ export function linearClient({
       parent: raw.parent?.id ?? null,
       project: raw.project?.id ?? null,
       projectSlug: raw.project?.slugId ?? null,
+      projectIdentifier: raw.project?.identifier ?? null,
+      projectUrl: raw.project?.url ?? null,
       projectName: raw.project?.name ?? null,
       cycle: raw.cycle?.id ?? null,
       sprint: Boolean(raw.cycle?.isActive),
@@ -454,12 +462,15 @@ export function linearClient({
   }
 
   // `qa` is the Review state, or Done in a team that has none; `needs-human` the Needs Human state and `code-complete`
-  // the Code Complete state, with no fallback; otherwise the first state of the type, by Linear's order, that is none of them.
+  // the Code Complete state, with no fallback; otherwise the state the settings name for the stage, or the first state
+  // of the type, by Linear's order, that is named for no stage.
   const stateFor = (c: TeamContext, stage: Stage | string): StateNode | undefined => {
     if (stage === 'needs-human') return c.states.find((s) => s.name === humanState);
     if (stage === 'code-complete') return c.states.find((s) => s.name === codeState);
+    const name = [...named].find(([, of]) => of === stage)?.[0];
     return (stage === 'qa' && c.states.find((s) => s.name === qaState))
-      || c.states.filter((s) => s.type === TYPE_OF[stage === 'qa' ? 'completed' : stage] && ![qaState, humanState, codeState].includes(s.name))
+      || (name && c.states.find((s) => s.name === name))
+      || c.states.filter((s) => s.type === TYPE_OF[stage === 'qa' ? 'completed' : stage] && ![qaState, humanState, codeState, ...named.keys()].includes(s.name))
         .sort((a, b) => a.position - b.position)[0];
   };
 

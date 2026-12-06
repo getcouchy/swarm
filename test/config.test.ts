@@ -27,7 +27,7 @@ const acme = {
   tick: { minutes: 30, ceiling: 60 },
   sweep: { claimMinutes: 120 },
   bots: { prefix: 'acme-', org: 'acme', env: 'ACME' },
-  linear: { teams: { 'acme/app': 'APP', 'acme/api': 'API' }, states: { qa: 'QA' } },
+  linear: { teams: { 'acme/app': 'APP', 'acme/api': 'API' }, states: { qa: 'QA', unstarted: 'Ready', started: 'In Dev', completed: 'Shipped' } },
 };
 
 test('config: with no file, the protocol\'s defaults and no repository', () => {
@@ -51,12 +51,24 @@ test('config: a deployment renames the namespace and a label, and the rest follo
   assert.equal(cfg.sweep.claimMinutes, 120);
   assert.equal(cfg.sweep.readyHours, 4, 'a setting left out keeps its default');
   assert.equal(cfg.linear.states.needsHuman, 'Needs Human');
+  // The stages that follow Linear's types of state need no name, and take one.
+  assert.deepEqual([resolveConfig().linear.states.started, cfg.linear.states.started, cfg.linear.states.cancelled], [null, 'In Dev', null]);
+  assert.equal(resolveConfig({ linear: { states: { started: 'In Dev' } } }).linear.states.started, 'In Dev');
+  // Projects ship the old way unless the settings say otherwise, and the switch is one word: the pattern has a default.
+  assert.deepEqual(cfg.branching, { strategy: 'none', pattern: 'project/**/*' });
+  assert.deepEqual(resolveConfig({ branching: { strategy: 'project_branches' } }).branching, { strategy: 'project_branches', pattern: 'project/**/*' });
 });
 
 test('config: a mistake is named, not ignored', () => {
   const bad = (given, re) => assert.throws(() => resolveConfig(given), re);
   bad({ lables: {} }, /lables: no such setting/);
+  bad({ branching: { strategy: 'feature_branches' } }, /branching\.strategy must be project_branches or none/);
+  bad({ branching: { pattern: 'project/**' } }, /branching\.pattern must be a branch pattern.*whole segment/);
+  bad({ projectBranches: 'project/' }, /projectBranches: no such setting/);
   bad({ tick: { minuets: 5 } }, /tick\.minuets: no such setting/);
+  bad({ linear: { states: { doing: 'In Dev' } } }, /linear\.states\.doing: no such setting/);
+  bad({ linear: { states: { started: 'Review' } } }, /linear\.states names "Review" for two stages/);
+  bad({ linear: { states: { started: 3 } } }, /linear\.states\.started must be a string/);
   bad({ labels: { namespace: 'Swarm' } }, /labels\.namespace/);
   bad({ labels: { names: { hodl: 'x' } } }, /labels\.names\.hodl: no such label/);
   bad({ labels: { names: { agent: 'bot' } } }, /prefix and must end with a slash/);
@@ -207,6 +219,11 @@ test('render: every document renders for the defaults and for another deployment
   assert.match(theirs, /QA when it carries `bots\/qa`, `ui`; the settings\nname no label that skips it, so every item goes to QA\./);
   assert.match(theirs, /`on-hold` for `bots\/wait`, `bot\/<name>` for `bots\/agent\/<name>`/);
   assert.match(theirs, /`origin\/trunk`/);
+  // The states are the team's own: the ones the settings name, and Linear's names for the rest.
+  assert.match(theirs, /\| Ready \| ready for an agent to take \|/);
+  assert.match(theirs, /The owner moves work from Backlog to Ready; that is the approval\. The tools\nmove it to In Dev when an agent claims it/);
+  assert.match(theirs, /moves it to QA if it changes what people see and use, and to Shipped if not/);
+  for (const doc of DOCUMENTS) assert.doesNotMatch(renderDocument(doc, resolveConfig({ ...acme, notes: null })), /\b(Todo|In Progress)\b|(?<!\*\*)\bDone\b/, `${doc}: a state by another team's name`);
   assert.match(theirs, /`features\/<slug>\/tech-design\.md` on `trunk`/);
   assert.match(renderDocument('ARCHITECT.md', resolveConfig({ ...acme, notes: null })), /\*\*The spec and its wireframes\*\*, on .*'s `trunk`\./);
   // The one `main` left is the tools' own repository's, which every command runs a copy of

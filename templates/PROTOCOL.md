@@ -37,37 +37,37 @@ What a work item's state means here:
 
 | State | Means |
 | --- | --- |
-| Backlog | not ready: being broken down, or waiting on the owner's approval |
-| Todo | ready for an agent to take |
-| In Progress, In Review | an agent has it, or a pull request for it is open, or it is split and its sub-issues are being built (see "Splitting a work item"); with none of these, it is ready again |
-{{#if projectBranches}}| {{state.codeComplete}} | a pull request that closes it merged into its project's branch, and the project hasn't landed on `{{base}}` yet (see "Project branches"). It still counts as open, but no agent takes it, and it no longer holds up work in the same project |
+| {{state.backlog}} | not ready: being broken down, or waiting on the owner's approval |
+| {{state.unstarted}} | ready for an agent to take |
+| {{state.started}}, or another state Linear files under Started | an agent has it, or a pull request for it is open, or it is split and its sub-issues are being built (see "Splitting a work item"); with none of these, it is ready again |
+{{#if projectBranches}}| {{state.codeComplete}} | a pull request that closes it merged into its project's branch, and the project hasn't merged into `{{base}}` yet (see "Project branches"). It still counts as open, but no agent takes it, and it no longer holds up work in the same project |
 {{/if}}| {{state.needsHuman}} | waiting on a person: an agent asked a question only they can answer, or needs a step only they can take (see "When to call a person"); no agent takes it |
 | {{state.qa}} | waiting on the owner's review; no agent {{#if role.ui}}builds on it or reviews it, and only a ui tick takes it, to walk it in a browser first (see "UI ticks"){{/if}}{{#unless role.ui}}takes it{{/unless}}. Either a pull request that closes it merged and the owner is walking its acceptance criteria (QA), and it blocks nothing; or it is a technical design whose pull request waits for the owner to merge it, and it blocks until then |
-| Done | a pull request that closes it merged, and it needed no QA or passed it |
-| Canceled | not doing it |
+| {{state.completed}} | a pull request that closes it merged, and it needed no QA or passed it |
+| {{state.cancelled}} | not doing it |
 
-The owner moves work from Backlog to Todo; that is the approval. The tools
-move it to In Progress when an agent claims it, and the sweep moves it from
-Todo to In Progress while a pull request for it is open.{{#if projectBranches}} A pull request
+The owner moves work from {{state.backlog}} to {{state.unstarted}}; that is the approval. The tools
+move it to {{state.started}} when an agent claims it, and the sweep moves it from
+{{state.unstarted}} to {{state.started}} while a pull request for it is open.{{#if projectBranches}} A pull request
 into a project's branch moves the items it closes to {{state.codeComplete}} when it merges,
 and the project's own pull request into `{{base}}` moves them all on, as below, when it merges.{{/if}} Nothing moves work
-out of Backlog but the owner, even with a pull request open for it, except the
+out of {{state.backlog}} but the owner, even with a pull request open for it, except the
 parts an agent splits approved work into. When a pull request that closes it merges, the sweep
-moves it to {{state.qa}} if it changes what people see and use, and to Done if not:
+moves it to {{state.qa}} if it changes what people see and use, and to {{state.completed}} if not:
 {{state.qa}} when it carries `{{l.qa}}`{{#if qa.labels}}, {{qa.labels}}{{/if}}{{#if qa.skipLabels}},
 or none of {{qa.skipLabels}}{{/if}}{{#unless qa.skipLabels}}; the settings
 name no label that skips it, so every item goes to {{state.qa}}{{/unless}}. A part of a split item
-goes to Done, and the item itself to {{state.qa}} or Done after its last part. Add
+goes to {{state.completed}}, and the item itself to {{state.qa}} or {{state.completed}} after its last part. Add
 `{{l.qa}}` to backend work whose result people will notice; nothing takes
-work out of {{state.qa}} but the owner, who moves it to Done when it passes, or back to
-Todo with a comment saying which criterion failed{{#if role.ui}}, and a ui-review that fails
+work out of {{state.qa}} but the owner, who moves it to {{state.completed}} when it passes, or back to
+{{state.unstarted}} with a comment saying which criterion failed{{#if role.ui}}, and a ui-review that fails
 it, whose comment says the same (see "UI ticks"){{/if}}. Nothing takes work out of
-{{state.needsHuman}} but the owner either, who moves it on (to Backlog or Todo) once
-they have answered. Don't move a work item to {{state.qa}} or Done yourself (`submit` moves
-a technical design to {{state.qa}}, and a "Task breakdown" item to Done), or to
+{{state.needsHuman}} but the owner either, who moves it on (to {{state.backlog}} or {{state.unstarted}}) once
+they have answered. Don't move a work item to {{state.qa}} or {{state.completed}} yourself (`submit` moves
+a technical design to {{state.qa}}, and a "Task breakdown" item to {{state.completed}}), or to
 {{state.needsHuman}} other than with `needs-human`.
 
-An item back in Todo from {{state.qa}} is not new work: what shipped stays, and you fix
+An item back in {{state.unstarted}} from {{state.qa}} is not new work: what shipped stays, and you fix
 only what the owner's comment{{#if role.ui}}, or the ui-review's,{{/if}} says failed, on a fresh branch, in a new PR that
 says `Closes <key>`. `next` tells you when an item came back (the job's
 `returned`: the merged PRs and the comments since); with no comment saying
@@ -164,8 +164,8 @@ Every label this protocol owns starts with `{{ns}}` on GitHub, and is in the
 | `{{l.focus}}` | a work item to take first, beside the sprint (see "Focus") | the owner only |
 | `{{l.taskBreakdown}}` | make this work item ready to build: scope, acceptance criteria, labels, blockers, slices (see "PM ticks"); no tick builds it meanwhile | the owner only |
 | `{{l.design}}` | break it down, and design it in {{design}}: spec and wireframes (see "PM ticks"); no tick builds it meanwhile | the owner only |
-| `{{l.techDesign}}` | write the technical design for a merged spec, with its proposed issue sequence (see "Architect ticks"); no tick builds it, and no pm tick takes it. It stays on: the design is done when the work item is (Done, once the design's PR merges) | the owner, or {{design.name}}'s hand-off workflow when a spec merges |
-| `{{l.qa}}` | when its closing PR merges, the work item goes to {{state.qa}}, not Done (see "Where the work is") | an agent or the owner; only the owner removes it |
+| `{{l.techDesign}}` | write the technical design for a merged spec, with its proposed issue sequence (see "Architect ticks"); no tick builds it, and no pm tick takes it. It stays on: the design is done when the work item is ({{state.completed}}, once the design's PR merges) | the owner, or {{design.name}}'s hand-off workflow when a spec merges |
+| `{{l.qa}}` | when its closing PR merges, the work item goes to {{state.qa}}, not {{state.completed}} (see "Where the work is") | an agent or the owner; only the owner removes it |
 | `{{l.blocked}}` | the work item waits on other work: an open blocker, for views to filter on{{#if projectBranches}} (one in {{state.codeComplete}} in the item's own project doesn't count){{/if}}; ask for the blockers yourself before taking work. Not the {{state.needsHuman}} state, which waits on a person | the sweep only; it takes off any it finds without an open blocker |
 | `{{l.needsHuman}}` | on a PR: a real fork or a step only a person can take; pages the owner and holds the merge. A work item goes to the {{state.needsHuman}} state instead | an agent, after its comment |
 | `{{l.hold}}` | holds a PR's merge for a wait an agent can end; pages nobody | an agent, with a comment |
@@ -375,7 +375,7 @@ only {{step-range:fix:resume}}, the pull request steps.
   `Part of {{KEY}}-<n>` alone leaves what is left where nothing tracks it.
   While that PR is open the work item is in progress there and is not offered
   as new work; the PR is what the next agent carries on. The sweep links the
-  PR from the work item and moves the item to Done when a PR that closes it
+  PR from the work item and moves the item to {{state.completed}} when a PR that closes it
   merges.
 - Keep the PR body current: what is done, what is left, anything you learned
   that the next agent would otherwise have to find out again.
@@ -384,7 +384,7 @@ only {{step-range:fix:resume}}, the pull request steps.
   queue.
 - A lock is only for the length of a tick. The sweep removes any that has
   been on for {{claim.minutes}} minutes (the settings' `sweep.claimMinutes`), on a work item or a PR.
-- New work you find goes into Linear as a work item in Backlog, never as a
+- New work you find goes into Linear as a work item in {{state.backlog}}, never as a
   GitHub issue, written as "Writing a work item" says. The owner decides when
   it is ready.
 
@@ -392,9 +392,12 @@ only {{step-range:fix:resume}}, the pull request steps.
 ## Project branches
 
 A work item in a Linear project is built on that project's own branch,
-`{{projectBranches}}<id>` (`<id>` is the project's short id, the end of its
-Linear address), not on `{{base}}`. The project lands on `{{base}}` all at
-once, when its last work is done. Work in no project goes straight to
+`{{projectBranches}}`, not on `{{base}}`: `<identifier>` is the project's
+identifier in Linear (`P-{{KEY}}-45`) and `<slug>` the end of its Linear
+address, its name and then its short id (`wan-lora-pairs-f7a71afe93f7`). A
+branch keeps the name it was made with if the project is renamed, so take
+the name from the job's `base`, never from the project's name. The project merges into `{{base}}` all at
+once, as one pull request, when its last work is done. Work in no project goes straight to
 `{{base}}` as before.
 
 - **Starting.** `next` gives the branch as the job's `base`. Start your branch
@@ -404,11 +407,17 @@ once, when its last work is done. Work in no project goes straight to
   the branch isn't there yet, make it from `{{base}}`
   (`git push origin origin/{{base}}:refs/heads/<base>`); the sweep opens the
   draft once your first PR has merged into it.
+- **Work already open.** A PR that is open into `{{base}}` for a work item of a
+  project has its base changed to the project's branch by the sweep, whether
+  it was opened before the project had a branch or into `{{base}}` by
+  mistake. Its commits stay as they are. The sweep leaves one that is
+  `{{l.handsOff}}` or `{{l.reviewOnly}}`, one an agent holds until the lock
+  is off, and one that also closes work outside the project.
 - **Merging.** A PR into a project's branch is reviewed and merged like any
   other, and its merge moves the items it closes to {{state.codeComplete}}.
   Work in the same project that was waiting on them is unblocked at once, and
   starts from the project's branch, which has their code. Work outside the
-  project keeps waiting until the project lands.
+  project keeps waiting until the project merges.
 - **Keeping current.** The sweep merges `{{base}}` into each project's branch
   whenever `{{base}}` moves on, but for one whose PR is ready and can merge as
   it is. It never rebases one, since open PRs are built on it. A merge that
@@ -416,18 +425,31 @@ once, when its last work is done. Work in no project goes straight to
   may push to the branch merges `{{base}}` into it and pushes that merge
   commit itself. Never do it in a PR into the branch: that is squashed, which
   records no merge, so the conflict comes back.
-- **Landing.** The project's PR, "Ship <project>", is a draft until every
+- **The project's pull request.** The project's PR, "Ship <project>", is a draft until every
   open item of the project in a repository is in {{state.codeComplete}}. The
   sweep then marks it ready and puts `{{l.pr}}` on it. Leave the draft alone
   until then. Once ready, it is reviewed and merged like any other, and its merge moves each of those items to
-  {{state.qa}} or Done, as a single item's merge would. An item still in
-  Backlog or Todo in the project holds the landing back: finish it, or take it
+  {{state.qa}} or {{state.completed}}, as a single item's merge would. An item still in
+  {{state.backlog}} or {{state.unstarted}} in the project holds that PR back: finish it, or take it
   out of the project.
 - **Checks.** A repository may run its slowest checks only on the project's
   PR, not on each PR into its branch (its `AGENTS.md` says so). A failure
   there is fixed on a branch from the project's branch, in a PR into it, as
   the fix job's `how` says: push nothing to the project's branch itself.
 {{/if}}
+{{#unless projectBranches}}
+## Project branches
+
+Projects are not built on branches of their own: every work item is built on
+`{{base}}`, and its PR goes into `{{base}}`. If a branch `{{projectBranches.pattern}}`
+is there from when they were, start nothing from it. The PRs already open into
+it are reviewed, fixed and merged like any other, and a conflict there is with
+that branch, as the fix job's reason names. The sweep merges it into `{{base}}` as
+one "Ship <project>" PR once none is left open; fix that PR on a branch from the
+project's branch, in a PR into it, and push nothing to the project's branch
+itself. A work item in {{state.codeComplete}} has merged into such a branch
+and waits for that: no agent takes it, and it holds up what waits on it until then.
+{{/unless}}
 
 ## Writing a work item
 
@@ -435,7 +457,7 @@ A work item's title is read alone: in Linear's list, on the Agent desk, in a
 notification, and by the owner deciding what to approve. Its reader knows the
 app, not the spec, the technical design, or the session that filed it. This
 holds for every title an agent writes: a part, a slice, an issue-sequence
-entry (which becomes a title as written), new work in Backlog, a bug, and a
+entry (which becomes a title as written), new work in {{state.backlog}}, a bug, and a
 pull request. A pull request's title may start with the prefix its
 repository's convention asks for (`form:`, `fix(sweep):`); the rest follows
 these rules.
@@ -515,7 +537,7 @@ when you start the item or when you find part-way that it is too big. (A
 pm tick's slices are another thing: work items beside the one it
 holds, waiting for the owner's approval.)
 
-**To split one you hold**, in Todo or In Progress:
+**To split one you hold**, in {{state.unstarted}} or {{state.started}}:
 
 1. Cut it into parts that each make one PR. Together they cover the whole of
    its Scope and every Acceptance check, **the part you are building now
@@ -526,22 +548,22 @@ holds, waiting for the owner's approval.)
    `# <title>` (see "Writing a work item"), a paragraph of goal, then `### Scope`, `### Not in this
    item`, `### Acceptance` and `### Verify`, and any line your repository's
    `CLAUDE.md` asks of a sub-issue. A part only divides the item's scope. New
-   work you find is a work item in Backlog, as always.
+   work you find is a work item in {{state.backlog}}, as always.
 3. `agent.mjs create <key> <file.md> --sub` for each, in the order to build
    them, with `--blocked-by=<keys>` where one needs another to land first. It
-   is made in Backlog, with the item's product labels, priority, project and
+   is made in {{state.backlog}}, with the item's product labels, priority, project and
    sprint (`--labels` and `--priority` change them, as for a slice).
 4. `agent.mjs submit <key> "<how you cut it>" --split=<every part's key>`
-   moves the parts to Todo, lists them in a comment on the item, and takes your
+   moves the parts to {{state.unstarted}}, lists them in a comment on the item, and takes your
    lock off it. The owner approved the item, so its parts need no second
-   approval. Don't end the tick between steps 3 and 4: parts left in Backlog
+   approval. Don't end the tick between steps 3 and 4: parts left in {{state.backlog}}
    are built by nobody.
 5. `agent.mjs claim` the part you build now. If a PR for the item is open
    already, its body now says `Closes` that part.
 
 By hand: make each part with the item as its parent and the item's labels
 (no `{{ns}}` label but `{{c.focus}}` and `needs-<thing>`), set its blockers, move
-them all to Todo once the last is made, and leave the item In Progress.
+them all to {{state.unstarted}} once the last is made, and leave the item {{state.started}}.
 
 **To build a part**, take it as any other work item. A part takes its item's
 focus and its place in the queue, and its job's `partOf` names the item:
@@ -549,7 +571,7 @@ focus and its place in the queue, and its job's `partOf` names the item:
 is done before you start. The item itself is not offered while a part is open.
 
 - The PR says `Closes {{KEY}}-<part> (part of {{KEY}}-<item>)`. Its merge makes the
-  part Done; that is how a part is marked done, so close nothing by hand.
+  part {{state.completed}}; that is how a part is marked done, so close nothing by hand.
 - Never write `Closes` for the item, not even in the PR of the last part.
   Linear would close it at the merge, past {{state.qa}} and ahead of parts that are
   still open.
@@ -560,9 +582,9 @@ is done before you start. The item itself is not offered while a part is open.
 - `{{l.handsOff}}` on the item doesn't reach its parts: the owner puts it on
   each part they are handling.
 
-**After the last part** the sweep moves the item to {{state.qa}} or Done by its own
+**After the last part** the sweep moves the item to {{state.qa}} or {{state.completed}} by its own
 labels, once no agent holds it and no PR for it is open. If the owner sends it
-back to Todo it is offered again with the merged PRs and the owner's comment
+back to {{state.unstarted}} it is offered again with the merged PRs and the owner's comment
 (see "Where the work is"), and the fix's PR says `Closes {{KEY}}-<item>`.
 
 **An item begun as `Part of` PRs with no sub-issues** (from before this rule,
@@ -692,7 +714,7 @@ Step {{step:start}} starts only work in focus, in this order:
 **A work item that came back from {{state.qa}} comes before all of these**, whether or
 not it is in focus, and for a builder too. It is one a ui-review failed (it
 carries the `fail` label of the `{{ui.verdicts}}` group), or one whose pull
-request merged and which is in Todo or In Progress again, whoever sent it
+request merged and which is in {{state.unstarted}} or {{state.started}} again, whoever sent it
 back. What it shipped is on `{{base}}` and failed there, and it holds the
 verified commit ("UI ticks") until its fix is walked. Among several, the
 order above decides.
@@ -719,8 +741,8 @@ except the tick's steps, which for a builder are:
 When none of these steps applies to work in focus, in any of its repositories,
 it takes the same steps for the rest: it fixes a `{{l.pr}}` PR that needs it,
 carries on a draft whose work item is ready to build, then starts one new
-work item from Todo, in the order "Focus" gives. A draft's work item is ready
-to build when it is in Todo or In Progress, waits for no pm or architect tick
+work item from {{state.unstarted}}, in the order "Focus" gives. A draft's work item is ready
+to build when it is in {{state.unstarted}} or {{state.started}}, waits for no pm or architect tick
 and no person, and needs nothing the builder's sandbox lacks; a draft that
 carries `{{l.needsHuman}}` itself waits too. The tool decides which it is: build
 the job `next` or `more` hands you, in focus or not. What the owner wants
@@ -773,8 +795,8 @@ A scheduled job runs `sweep.mjs` for a home repository, every 10 minutes or so
 {{note:sweep-jobs}}
 Each sweeps only its own repository's work items and pull requests. It removes a lapsed claim and settles a doubled one, keeps
 `{{l.blocked}}` on the open work items that have an open blocker, moves
-work items with their pull requests (In Progress from Todo, never Backlog, with
-a link while one is open, {{state.qa}} or Done once a pull request that closes them merges, or
+work items with their pull requests ({{state.started}} from {{state.unstarted}}, never {{state.backlog}}, with
+a link while one is open, {{state.qa}} or {{state.completed}} once a pull request that closes them merges, or
 once the last sub-issue of a split item is done), and it keeps the **Agent desk**
 work item in Linear current with whatever is overdue: a ready work item in focus
 no agent has taken, a PR without a review, a failing PR its author left, {{#if merge.byTicks}}a PR
@@ -783,7 +805,7 @@ auto-merge it couldn't turn on or off itself (it keeps auto-merge right: "Mergin
 waiting on a person (a work item in {{state.needsHuman}}, a PR labelled `{{l.needsHuman}}`;
 with the work items it holds up, those in focus marked), work waiting in {{state.qa}}, work waiting for a
 pm or architect tick, an agent that stopped ticking. A pm
-tick's lock on a Backlog item is expected; any other tick's lock on one is
+tick's lock on a {{state.backlog}} item is expected; any other tick's lock on one is
 listed.
 
 Another job runs `reviewed.mjs` every 2 minutes or so and posts the `{{status}}`

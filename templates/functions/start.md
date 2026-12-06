@@ -1,5 +1,5 @@
-**Start one new work item in focus** (see "Focus"): one in Todo (or In
-Progress with nobody on it and no PR open) that has no `{{l.agent}}*`
+**Start one new work item in focus** (see "Focus"): one in {{state.unstarted}} (or
+{{state.started}} with nobody on it and no PR open) that has no `{{l.agent}}*`
 label, has no open sub-issues (it is split: take one of those, and see
 "Splitting a work item"), has no open blockers, and
 that you can take (see "What you may take") and that is not waiting for

@@ -44,12 +44,21 @@ export const DEFAULTS: Defaults = {
   designRepo: null,
   // The branch pull requests merge into.
   baseBranch: 'main',
-  // Where a project's work merges before it lands on baseBranch as one pull
-  // request. A branch pattern as GitHub's rulesets write it, the same as the
-  // ruleset that protects those branches ("project/**/*"): the project's
-  // short id takes the place of its `*` (branch-pattern.ts; PROTOCOL.md,
-  // "Project branches"). null merges every pull request into baseBranch.
-  projectBranches: null,
+  // How a project's work ships (projects.ts; PROTOCOL.md, "Project branches").
+  branching: {
+    // "project_branches": a work item in a project is built on the project's own
+    // branch, and the project merges into baseBranch as one pull request. "none":
+    // every pull request goes into baseBranch. Changing it is safe at any time:
+    // it decides where work that starts from now on goes, and a project's
+    // branch that has work on it is still merged either way.
+    strategy: 'none',
+    // The projects' branches: a branch pattern as GitHub's rulesets write it,
+    // the same as the ruleset that protects them. The project's identifier
+    // takes the place of its `**/` and the project's slug that of its `*`
+    // (project/P-COU-45/wan-lora-pairs-f7a71afe93f7; branch-pattern.ts). Read under either
+    // strategy, to know a project's branch when one is there.
+    pattern: 'project/**/*',
+  },
   labels: {
     // Every label the protocol owns starts with this, so a person can tell them from the product's.
     namespace: 'swarm/',
@@ -88,10 +97,20 @@ export const DEFAULTS: Defaults = {
   linear: {
     // Which team holds each repository's work: { "owner/name": "KEY" }. LINEAR_TEAMS wins.
     teams: {},
-    // The states that are the `qa`, `needs-human` and `code-complete` stages. LINEAR_QA_STATE,
-    // LINEAR_NEEDS_HUMAN_STATE and LINEAR_CODE_COMPLETE_STATE win. A team with no code-complete
-    // state keeps today's blocking: the sweep moves nothing there.
-    states: { qa: 'Review', needsHuman: 'Needs Human', codeComplete: 'Code Complete' },
+    // Which of the team's states each of the swarm's stages is (trackers/types.ts, STAGES), by
+    // the state's name. `qa`, `needsHuman` and `codeComplete` are states of their own.
+    // LINEAR_QA_STATE, LINEAR_NEEDS_HUMAN_STATE and LINEAR_CODE_COMPLETE_STATE win. A team with
+    // no code-complete state keeps today's blocking: the sweep moves nothing there.
+    // The other five follow Linear's own types of state (Backlog, Unstarted, Started, Completed,
+    // Canceled), whatever the team calls its states, and need no name: the swarm moves an item
+    // to the first state of the type, in Linear's order. Name one here ("started": "In Dev")
+    // where a team has several of a type and the first is the wrong one, or where the team calls
+    // it something else: the documents call each stage by its name here, and one left out by the
+    // name Linear gives a new team's (Backlog, Todo, In Progress, Done, Canceled).
+    states: {
+      qa: 'Review', needsHuman: 'Needs Human', codeComplete: 'Code Complete',
+      backlog: null, unstarted: null, started: null, completed: null, cancelled: null,
+    },
     // The label groups: the locks', the protocol's other labels', and the one that names a repository.
     // The first two default to the namespace: `swarm-agent` and `swarm`.
     groups: { agent: null, protocol: null, repo: 'repo' },
@@ -178,10 +197,9 @@ function check(cfg: Raw): void {
   if (!Array.isArray(cfg.repos)) fail('repos must be a list of owner/name');
   (cfg.repos as unknown[]).forEach((r, i) => repo(r, `repos[${i}]`));
   string(cfg.baseBranch, 'baseBranch');
-  if (cfg.projectBranches !== null) {
-    const why = typeof cfg.projectBranches === 'string' ? whyNotPattern(cfg.projectBranches) : 'a string';
-    if (why) fail(`projectBranches must be null, or a branch pattern as GitHub's rulesets write it ("project/**/*"): ${why}`);
-  }
+  if (!['project_branches', 'none'].includes(cfg.branching.strategy)) fail('branching.strategy must be project_branches or none');
+  const notPattern = typeof cfg.branching.pattern === 'string' ? whyNotPattern(cfg.branching.pattern) : 'a string';
+  if (notPattern) fail(`branching.pattern must be a branch pattern as GitHub's rulesets write it ("project/**/*"): ${notPattern}`);
   // A lower-case word and a slash: the Linear groups and the documents are built on it.
   if (!/^[a-z0-9][a-z0-9-]*\/$/.test(cfg.labels.namespace ?? '')) fail('labels.namespace must be lower-case letters, digits and hyphens, then a slash ("swarm/")');
   for (const [key, name] of Object.entries<string>(cfg.labels.names)) {
@@ -222,6 +240,10 @@ function check(cfg: Raw): void {
   string(cfg.linear.states.qa, 'linear.states.qa');
   string(cfg.linear.states.needsHuman, 'linear.states.needsHuman');
   string(cfg.linear.states.codeComplete, 'linear.states.codeComplete');
+  for (const stage of ['backlog', 'unstarted', 'started', 'completed', 'cancelled']) string(cfg.linear.states[stage], `linear.states.${stage}`, { nullable: true });
+  const stateNames = Object.values<string | null>(cfg.linear.states).filter(Boolean);
+  const stateTwice = stateNames.find((name, i) => stateNames.indexOf(name) !== i);
+  if (stateTwice) fail(`linear.states names "${stateTwice}" for two stages`);
   string(cfg.linear.groups.agent, 'linear.groups.agent', { nullable: true });
   string(cfg.linear.groups.protocol, 'linear.groups.protocol', { nullable: true });
   string(cfg.linear.groups.repo, 'linear.groups.repo');
