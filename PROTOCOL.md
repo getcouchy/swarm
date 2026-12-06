@@ -452,8 +452,11 @@ only steps 1 to 3, the pull request steps.
 ## Project branches
 
 A work item in a Linear project is built on that project's own branch,
-`project/<id>` (`<id>` is the project's short id, the end of its
-Linear address), not on `main`. The project merges into `main` all at
+`project/<identifier>/<slug>`, not on `main`: `<identifier>` is the project's
+identifier in Linear (`P-COU-45`) and `<slug>` the end of its Linear
+address, its name and then its short id (`wan-lora-pairs-f7a71afe93f7`). A
+branch keeps the name it was made with if the project is renamed, so take
+the name from the job's `base`, never from the project's name. The project merges into `main` all at
 once, as one pull request, when its last work is done. Work in no project goes straight to
 `main` as before.
 

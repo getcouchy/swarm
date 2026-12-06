@@ -31,7 +31,9 @@ export interface WorkItem {
   aliases: (string | number)[]; // what PRs and descriptions may still call it (moved.json): old keys, and an old GitHub issue's number
   parent: string | null;       // the parent item's `id`
   project: string | null;      // the tracker's id for the project (the epic) it is in
-  projectSlug?: string | null; // the project's short id that never changes (Linear's slugId), which names its branch (projects.ts)
+  projectSlug?: string | null; // the project's short id that never changes (Linear's slugId): its branch's name ends in it (projects.ts)
+  projectIdentifier?: string | null; // the project's identifier (Linear's `P-COU-45`), the first part of its branch's name
+  projectUrl?: string | null;  // the project's address in the tracker, which ends in its slug: its name in lower case, then its short id
   projectName?: string | null; // the project's name, for its pull request's title
   cycle: string | null;        // the tracker's id for the cycle it is in, current or not
   sprint: boolean;             // in the team's current cycle

@@ -38,7 +38,7 @@ import {
 } from './lib/rules.ts';
 import type { LabelLike } from './lib/rules.ts';
 import { isKey } from './lib/refs.ts';
-import { intoProject, keepProjects, mergesProject, projectBranch } from './lib/projects.ts';
+import { inBranch, intoProject, keepProjects, mergesProject, projectBranch } from './lib/projects.ts';
 import type { Key, Ref } from './lib/refs.ts';
 import type { JoinedClient } from './lib/client.ts';
 import type { Comment, WorkItem } from './lib/trackers/types.ts';
@@ -480,7 +480,7 @@ export async function followPulls(
         }
       }
       const isLate = (i: WorkItem) => late.has(i.number) || open.some((p) => p.parent === i.id && late.has(p.number));
-      for (const item of open.filter((i) => i.stage === 'code-complete' && projectBranch(i) === pr.head.ref && !isLate(i))) {
+      for (const item of open.filter((i) => i.stage === 'code-complete' && inBranch(i, pr.head.ref) && !isLate(i))) {
         const moved = `${item.number}>${pr.number}`;
         if (seen.has(moved)) continue;
         const stage = await gh.setStage(item.number, needsQA(item, open) ? 'qa' : 'completed');
@@ -569,10 +569,10 @@ async function finishSplit(gh: SweepGh, { pulls, seen }: { pulls: PullRequest[];
   const linked = linkedPulls(pulls);
   const open = await gh.openIssues();
   for (const item of open.filter((i) => i.stage === 'started' && !handsOff(i) && !providers(i).length && !linkedTo(linked, i).length)) {
-    const inBranch = projectBranch(item) ? await codeCompleteParts(gh, item) : null;
-    if (inBranch) {
+    const onItsBranch = projectBranch(item) ? await codeCompleteParts(gh, item) : null;
+    if (onItsBranch) {
       await gh.setStage(item.number, 'code-complete');
-      lines.push(`${item.number} is Code Complete: its sub-issues merged into ${projectBranch(item)}.`);
+      lines.push(`${item.number} is Code Complete: its sub-issues merged into its project's branch.`);
       continue;
     }
     const parts = await finishedParts(gh, item);

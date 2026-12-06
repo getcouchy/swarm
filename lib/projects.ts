@@ -18,9 +18,13 @@
 //
 // - A project's branch is the settings' `branching.pattern`, the one
 //   the ruleset protecting those branches uses (`project/**/*`), with the
-//   project's short id in place of its `*`, which never changes
-//   (`project/0d35f3da79c1`; branch-pattern.ts). Work in no project merges
-//   into the base branch as before.
+//   project's identifier in place of its `**/` and the project's slug, the
+//   end of its address in the tracker, in place of its `*`
+//   (`project/P-COU-45/wan-lora-pairs-f7a71afe93f7`; branch-pattern.ts). The
+//   slug has the project's name in it, which can change, and ends in its
+//   short id, which can't: a branch is known by that id (inBranch), and one
+//   that is already there keeps the name it was made with (branchOf). Work in
+//   no project merges into the base branch as before.
 // - An item whose PR merges into its project's branch moves to Code Complete
 //   (sweep.ts, followPulls). It no longer holds up other work in the same
 //   project, which starts from that branch (trackers/index.ts, stillBlocks).
@@ -47,29 +51,68 @@ const MATCH = patternRegex(PATTERN);
  */
 export const onProjectBranches = (): boolean => config.branching.strategy === 'project_branches';
 
-type InProject = Pick<WorkItem, 'project'> & Partial<Pick<WorkItem, 'projectSlug'>>;
+type InProject = Pick<WorkItem, 'project'> & Partial<Pick<WorkItem, 'projectSlug' | 'projectIdentifier' | 'projectName' | 'projectUrl'>>;
 type Branched = { base?: { ref: string } | null; head?: { ref: string } | null };
 
-/** The branch of an item's project, whether or not new work is built on it; null for an item in no project. */
-export const projectBranch = (item: InProject): string | null => (item.project && item.projectSlug ? branchName(PATTERN, item.projectSlug) : null);
-/** The branch an item's work starts from and merges into, when it starts now. */
+/**
+ * A project's slug: the segment of its address in the tracker that ends in its short id
+ * (`wan-lora-pairs-f7a71afe93f7`). Without an address, the same made from its name.
+ */
+function slugOf(item: InProject): string {
+  const id = item.projectSlug!;
+  const inUrl = (item.projectUrl ?? '').split(/[?#]/)[0]!.split('/').find((part) => part.endsWith(id) && /^[a-z0-9-]+$/.test(part));
+  if (inUrl) return inUrl;
+  const name = (item.projectName ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+  return name ? `${name}-${id}` : id;
+}
+
+/**
+ * The name the settings give the branch of an item's project, from the project as the tracker has it now:
+ * its identifier (`P-COU-45`; its short id where the tracker gives none), then its slug. Null for an item in
+ * no project. Whether or not new work is built on it. Ask branchOf for the branch a project already has.
+ */
+export const projectBranch = (item: InProject): string | null => (item.project && item.projectSlug
+  ? branchName(PATTERN, (item.projectIdentifier ?? '').replace(/[^A-Za-z0-9_-]+/g, '-') || item.projectSlug, slugOf(item))
+  : null);
+/** The branch an item's work starts from and merges into, when it starts now and its project has no branch yet. */
 export const baseFor = (item: InProject): string => (onProjectBranches() ? projectBranch(item) : null) ?? BASE;
 export const isProjectBranch = (ref: string | null | undefined): boolean => Boolean(ref && MATCH.test(ref));
 /** A PR into a project's branch: one item's work. */
 export const intoProject = (pr: Branched): boolean => isProjectBranch(pr.base?.ref);
 /** A project's own PR: its branch into the base branch. */
 export const mergesProject = (pr: Branched): boolean => isProjectBranch(pr.head?.ref) && (pr.base?.ref ?? BASE) === BASE;
-/** Whether an item is in the project a branch belongs to. */
-export const inBranch = (item: InProject, ref: string | null | undefined): boolean => Boolean(ref) && projectBranch(item) === ref;
+/**
+ * Whether an item is in the project a branch belongs to: the branch's name ends in the project's short id.
+ * Not by the whole name, which has the project's name in it and so is another once the project is renamed.
+ */
+export function inBranch(item: InProject, ref: string | null | undefined): boolean {
+  if (!item.project || !item.projectSlug || !ref || !isProjectBranch(ref)) return false;
+  const last = ref.slice(ref.lastIndexOf('/') + 1);
+  return last === item.projectSlug || last.endsWith(`-${item.projectSlug}`);
+}
+/**
+ * The branch of an item's project: the one it already has, under the name it was made with, when an open pull
+ * request shows it (the project's own, or an item's into the branch); else the name the project gives it now.
+ */
+export function branchOf(item: InProject, pulls: Branched[]): string | null {
+  for (const pr of pulls) {
+    const ref = mergesProject(pr) ? pr.head?.ref : pr.base?.ref;
+    if (inBranch(item, ref)) return ref!;
+  }
+  return projectBranch(item);
+}
 
 /**
  * The `base` of a job that builds an item: its project's branch, where projects are built on branches and the
  * tracker has the Code Complete state a merge into one moves the item to. Without either, the item is built on the
  * base branch as before. {} for any other.
  */
-export async function jobBase(gh: { hasStage?(stage: 'code-complete'): Promise<boolean> }, item: InProject): Promise<{ base?: string }> {
-  const branch = onProjectBranches() ? projectBranch(item) : null;
-  return branch && ((await gh.hasStage?.('code-complete')) ?? true) ? { base: branch } : {};
+export async function jobBase(
+  gh: { hasStage?(stage: 'code-complete'): Promise<boolean>; openPulls?(): Promise<Branched[]> },
+  item: InProject,
+): Promise<{ base?: string }> {
+  if (!onProjectBranches() || !projectBranch(item) || !((await gh.hasStage?.('code-complete')) ?? true)) return {};
+  return { base: branchOf(item, (await gh.openPulls?.()) ?? [])! };
 }
 
 /** What keepProjects needs of the sweep's client. */
@@ -136,13 +179,15 @@ export async function keepProjects(
   const flags: ProjectFlag[] = [];
   const building = onProjectBranches();
   const mine = issues.filter((i) => i.state === 'open' && i.repo === gh.repo && projectBranch(i));
-  const branches = new Map<string, WorkItem[]>();
-  for (const item of mine) branches.set(projectBranch(item)!, [...(branches.get(projectBranch(item)!) ?? []), item]);
-  if (building && branches.size && gh.hasStage && !(await gh.hasStage('code-complete'))) {
+  // By the project's short id, not by its branch's name, which is another once the project is renamed.
+  const projects = new Map<string, WorkItem[]>();
+  for (const item of mine) projects.set(item.projectSlug!, [...(projects.get(item.projectSlug!) ?? []), item]);
+  if (building && projects.size && gh.hasStage && !(await gh.hasStage('code-complete'))) {
     flags.push({ key: 'projects:no-state', line: `Project branches need a "${config.linear.states.codeComplete}" state in the tracker (a Started state after In Progress): without it, work merged into a project's branch looks unfinished.` });
     return { lines, flags };
   }
-  for (const [branch, items] of branches) {
+  for (const items of projects.values()) {
+    const branch = branchOf(items[0]!, pulls)!;
     const name = items.find((i) => i.projectName)?.projectName ?? branch;
     const done = items.filter((i) => DONE_HERE.has(i.stage));
     const coming = pulls.some((pr) => pr.base?.ref === branch); // an item's PR into the branch is still open

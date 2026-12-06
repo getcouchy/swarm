@@ -53,8 +53,9 @@ export const DEFAULTS: Defaults = {
     // branch that has work on it is still merged either way.
     strategy: 'none',
     // The projects' branches: a branch pattern as GitHub's rulesets write it,
-    // the same as the ruleset that protects them. The project's short id
-    // takes the place of its `*` (branch-pattern.ts). Read under either
+    // the same as the ruleset that protects them. The project's identifier
+    // takes the place of its `**/` and the project's slug that of its `*`
+    // (project/P-COU-45/wan-lora-pairs-f7a71afe93f7; branch-pattern.ts). Read under either
     // strategy, to know a project's branch when one is there.
     pattern: 'project/**/*',
   },

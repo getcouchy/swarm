@@ -83,7 +83,7 @@ export function linearPlace(name: string): { group: string; child: string } | nu
 const groupTaken = (e: LinearError) => e.errors?.find((x) => /not exclusive/i.test(x.message ?? ''));
 
 const ITEM = `id identifier title description priority url createdAt updatedAt
-  state { id name type } labels(first: 20) { nodes { id name retiredAt parent { name } } } parent { id } cycle { id isActive } project { id name slugId }`;
+  state { id name type } labels(first: 20) { nodes { id name retiredAt parent { name } } } parent { id } cycle { id isActive } project { id name slugId identifier url }`;
 const COMMENT = 'id body createdAt updatedAt';
 
 /** What `ITEM` asks Linear for, field for field: if the two disagree, the mistake is here. */
@@ -100,7 +100,7 @@ interface IssueNode {
   labels: { nodes: { id: string; name: string; retiredAt: string | null; parent: { name: string } | null }[] };
   parent: { id: string } | null;
   cycle: { id: string; isActive: boolean } | null;
-  project: { id: string; name?: string; slugId?: string } | null;
+  project: { id: string; name?: string; slugId?: string; identifier?: string; url?: string } | null;
 }
 
 /** A GraphQL answer: the data, or what went wrong. */
@@ -371,6 +371,8 @@ export function linearClient({
       parent: raw.parent?.id ?? null,
       project: raw.project?.id ?? null,
       projectSlug: raw.project?.slugId ?? null,
+      projectIdentifier: raw.project?.identifier ?? null,
+      projectUrl: raw.project?.url ?? null,
       projectName: raw.project?.name ?? null,
       cycle: raw.cycle?.id ?? null,
       sprint: Boolean(raw.cycle?.isActive),

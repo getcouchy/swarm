@@ -7,6 +7,7 @@ import { joinClient as tracker } from '../lib/client.ts';
 import { bodyBlockers, closingIssues, linkedPulls, linkedTo, needsQA, partOfIssues, whyNotClaimable } from '../lib/rules.ts';
 import { claim } from '../lib/locks.ts';
 import { focusOf } from '../lib/work.ts';
+import { projectBranch } from '../lib/projects.ts';
 import { queueOf } from '../lib/roles/lines.ts';
 import { next, run } from './runner.ts';
 import { findDesk, moveHandedOff, followPulls as followPullsOf, readLinked, writeDesk } from '../sweep.ts';
@@ -46,7 +47,7 @@ function fakeLinear({ issues = [], labels = [], states = STATES, relations = [],
     labels: { nodes: i.labelIds.map((id) => labels.find((l) => l.id === id)) },
     parent: i.parentId ? { id: i.parentId } : null,
     cycle: i.sprint ? { id: 'cy1', isActive: true } : i.cycleId ? { id: i.cycleId, isActive: false } : null,
-    project: i.projectId ? { id: i.projectId, slugId: i.projectSlug ?? null, name: i.projectName ?? null } : null,
+    project: i.projectId ? { id: i.projectId, slugId: i.projectSlug ?? null, name: i.projectName ?? null, identifier: i.projectIdentifier ?? null, url: `https://linear.app/couchy/project/graph-functions-${i.projectSlug}` } : null,
   });
   const rel = (i) => ({ identifier: i.key ?? `COU-${i.number}` });
   const page = (nodes) => ({ nodes, pageInfo: { hasNextPage: false, endCursor: null } });
@@ -529,7 +530,7 @@ test('Review state: no agent takes an item there and it blocks nothing; merges m
 
 test('project branches: a merge into one makes its item Code Complete, unblocks its project\'s work only, and the project\'s own PR moves them on', async () => {
   const CODE_STATE = { id: 's-code', name: 'Code Complete', type: 'started', position: 2.5 };
-  const inP = { projectId: 'p1', projectSlug: 'abc', projectName: 'Graph functions' };
+  const inP = { projectId: 'p1', projectSlug: 'abc', projectIdentifier: 'P-COU-7', projectName: 'Graph functions' };
   const fake = fakeLinear({
     states: [...STATES, QA_STATE, CODE_STATE],
     labels: [{ id: 'l-app', name: 'area/app' }],
@@ -543,14 +544,16 @@ test('project branches: a merge into one makes its item Code Complete, unblocks 
     ],
   });
   const now = Date.parse('2026-11-16T12:00:00Z');
-  const merged = (number, body, more = {}) => ({ number, title: `PR ${number}`, body, merged_at: '2026-11-16T10:00:00Z', html_url: `https://github.com/x/${number}`, base: { ref: 'project/abc' }, head: { ref: `b${number}` }, ...more });
+  const merged = (number, body, more = {}) => ({ number, title: `PR ${number}`, body, merged_at: '2026-11-16T10:00:00Z', html_url: `https://github.com/x/${number}`, base: { ref: 'project/P-COU-7/graph-functions-abc' }, head: { ref: `b${number}` }, ...more });
   const intoBranch = [merged(70, 'Closes COU-1'), merged(71, 'Closes COU-5')];
   const items = t({ repo: 'getcouchy/couchy', closedPulls: async () => intoBranch }, client(fake));
+  // The branch's name is read from Linear: the project's identifier, then the end of its address.
+  assert.equal(projectBranch((await items.openIssues()).find((i) => i.number === 'COU-1')), 'project/P-COU-7/graph-functions-abc');
   const first = await followPulls(items, { pulls: [], now });
   assert.deepEqual(first.lines, [
-    'COU-1 is Code Complete: PR #70 merged into project/abc.',
-    'COU-5 is Code Complete: PR #71 merged into project/abc.',
-    'COU-4 is Code Complete: its sub-issues merged into project/abc.',
+    'COU-1 is Code Complete: PR #70 merged into project/P-COU-7/graph-functions-abc.',
+    'COU-5 is Code Complete: PR #71 merged into project/P-COU-7/graph-functions-abc.',
+    'COU-4 is Code Complete: its sub-issues merged into its project\'s branch.',
   ]);
   assert.deepEqual(first.merged, [], 'nothing reached main, so nothing waits for a walk');
   assert.deepEqual(fake.issues.map((i) => i.stateId), ['s-code', 's-todo', 's-todo', 's-code', 's-code', 's-done']);
@@ -560,7 +563,7 @@ test('project branches: a merge into one makes its item Code Complete, unblocks 
   assert.deepEqual(await items.blockers(byNumber('COU-3')), ['COU-1'], 'outside the project it still blocks');
 
   // The project's own PR, its branch into main, moves what was Code Complete on: Review for what people use, else Done.
-  const projectPull = merged(80, 'Merges the project Graph functions into `main`.', { base: { ref: 'main' }, head: { ref: 'project/abc' } });
+  const projectPull = merged(80, 'Merges the project Graph functions into `main`.', { base: { ref: 'main' }, head: { ref: 'project/P-COU-7/graph-functions-abc' } });
   const stored = `<!-- swarm-linked: ${JSON.stringify(first.linked)} -->`;
   const after = await followPulls(t({ repo: 'getcouchy/couchy', closedPulls: async () => [...intoBranch, projectPull] }, client(fake)), { pulls: [], stored, now });
   assert.deepEqual(after.lines, [
@@ -576,7 +579,7 @@ test('project branches: a merge into one makes its item Code Complete, unblocks 
 
 test('project branches: only what was in the branch merges with it, a finished item comes back, and another repository\'s blocker still blocks', async () => {
   const CODE_STATE = { id: 's-code', name: 'Code Complete', type: 'started', position: 2.5 };
-  const inP = { projectId: 'p1', projectSlug: 'abc', projectName: 'Graph functions' };
+  const inP = { projectId: 'p1', projectSlug: 'abc', projectIdentifier: 'P-COU-7', projectName: 'Graph functions' };
   const issues = () => [
     item(1, { ...inP, stateId: 's-code' }), // in the branch when the project merged
     item(2, { ...inP, stateId: 's-doing' }), // its PR merged into the branch after the project's PR did
@@ -586,17 +589,17 @@ test('project branches: only what was in the branch merges with it, a finished i
   ];
   const fake = fakeLinear({ states: [...STATES, QA_STATE, CODE_STATE], labels: [{ id: 'l-agent', name: 'repo/couchy-agent' }], issues: issues() });
   const now = Date.parse('2026-11-16T12:00:00Z');
-  const merged = (number, body, at, more = {}) => ({ number, title: `PR ${number}`, body, merged_at: at, html_url: `https://github.com/x/${number}`, base: { ref: 'project/abc' }, head: { ref: `b${number}` }, ...more });
+  const merged = (number, body, at, more = {}) => ({ number, title: `PR ${number}`, body, merged_at: at, html_url: `https://github.com/x/${number}`, base: { ref: 'project/P-COU-7/graph-functions-abc' }, head: { ref: `b${number}` }, ...more });
   const closed = [
     merged(81, 'Closes COU-2', '2026-11-16T11:00:00Z'),
     merged(82, 'Closes COU-3', '2026-11-16T09:00:00Z'),
-    merged(80, 'Merges the project Graph functions into `main`.', '2026-11-16T10:00:00Z', { base: { ref: 'main' }, head: { ref: 'project/abc' } }),
+    merged(80, 'Merges the project Graph functions into `main`.', '2026-11-16T10:00:00Z', { base: { ref: 'main' }, head: { ref: 'project/P-COU-7/graph-functions-abc' } }),
   ];
   const items = t({ repo: 'getcouchy/couchy', closedPulls: async () => closed }, client(fake));
   const first = await followPulls(items, { pulls: [], now });
   assert.deepEqual(first.lines, [
-    'COU-2 is Code Complete: PR #81 merged into project/abc.',
-    'COU-3 is Code Complete: PR #82 merged into project/abc.',
+    'COU-2 is Code Complete: PR #81 merged into project/P-COU-7/graph-functions-abc.',
+    'COU-3 is Code Complete: PR #82 merged into project/P-COU-7/graph-functions-abc.',
     'COU-1 is in Review: PR #80 merged its project into main.',
     'COU-3 is in Review: PR #80 merged its project into main.',
   ]);

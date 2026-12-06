@@ -92,8 +92,8 @@ export function vars(cfg: SwarmConfig): Record<string, Value> {
     'state.codeComplete': cfg.linear.states.codeComplete,
     // What a project's branch is called, where projects are built on branches of their own; else unset,
     // and `projectBranches.pattern` is what a branch left from when they were is called.
-    projectBranches: cfg.branching.strategy === 'project_branches' ? branchName(normalPattern(cfg.branching.pattern), '<id>') : null,
-    'projectBranches.pattern': branchName(normalPattern(cfg.branching.pattern), '<id>'),
+    projectBranches: cfg.branching.strategy === 'project_branches' ? branchName(normalPattern(cfg.branching.pattern), '<identifier>', '<slug>') : null,
+    'projectBranches.pattern': branchName(normalPattern(cfg.branching.pattern), '<identifier>', '<slug>'),
     'linear.url': cfg.linear.workspace ? `https://linear.app/${cfg.linear.workspace}` : null,
     'linear.workspace': cfg.linear.workspace,
     // "The work for `a/b` and `a/c` is in team `ABC`.", a sentence for each team.

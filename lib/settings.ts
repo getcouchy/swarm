@@ -68,7 +68,7 @@ export interface Settings {
   baseBranch: string;
   branching: {
     strategy: 'project_branches' | 'none';  // how a project's work ships: on its own branch, merged as one PR; or each PR into baseBranch
-    pattern: string;                        // the projects' branches, as a ruleset pattern (project/**/*)
+    pattern: string;                        // the projects' branches, as a ruleset pattern (project/**/*): <identifier>/<slug>
   };
   labels: {
     namespace: string;                      // a lower-case word and a slash: swarm/
