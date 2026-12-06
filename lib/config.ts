@@ -66,7 +66,8 @@ export const DEFAULTS: Defaults = {
       pattern: 'project/%{project.id}/%{project.slug}',
       // The project's pull request into baseBranch: the labels it carries, and its title and the first line of its
       // body, where %{project.id}, %{project.name} and %{project.url} are the project's identifier, name and address
-      // in the tracker. GitHub shows a title as plain text, so a link belongs in the body.
+      // in the tracker. GitHub shows a title as plain text, so a link belongs in the body. The sweep keeps an open
+      // project PR's title and the top of its body to these, so a change applies on its next run.
       pulls: {
         labels: [],
         title: '%{project.id}: Ship %{project.name}',
@@ -84,7 +85,8 @@ export const DEFAULTS: Defaults = {
       // %{issue.name} and %{issue.url} are the item's key, title and address, and %{project.id}, %{project.name}
       // and %{project.url} its project's. In an item in no project, a part in brackets that names the project
       // is left out: "%{issue.name} (part of %{project.id})". The body must close the item ("Closes %{issue.id}"):
-      // that is how the sweep knows which item a pull request is for.
+      // that is how the sweep knows which item a pull request is for. The sweep keeps the title and the top of the
+      // body of each agents' PR that nobody holds to these, so a change applies on its next run.
       pulls: {
         labels: [],
         title: '%{issue.name}',

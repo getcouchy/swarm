@@ -372,15 +372,17 @@ only {{step-range:fix:resume}}, the pull request steps.
   `-2` if that is taken). Open the pull request early, as a draft if need be,
   into the branch the job's `base` names ({{#if projectBranches}}its project's branch, else {{/if}}`{{base}}`):
   titled the job's `pr.title`, its body starting with `pr.body` (which says
-  `Closes {{KEY}}-<n>`), a link to the work item, and the `{{l.pr}}` label and
-  `pr.labels`. Work that needs a second PR is split first ("Splitting a work item");
+  `Closes {{KEY}}-<n>` and ends in a hidden line), a link to the work item, and
+  the `{{l.pr}}` label and `pr.labels`. The sweep keeps the title and the body
+  above that hidden line to the settings: write yours below it. Work that needs a second PR is split first ("Splitting a work item");
   `Part of {{KEY}}-<n>` alone leaves what is left where nothing tracks it.
   While that PR is open the work item is in progress there and is not offered
   as new work; the PR is what the next agent carries on. The sweep links the
   PR from the work item and moves the item to {{state.completed}} when a PR that closes it
   merges.
-- Keep the PR body current: what is done, what is left, anything you learned
-  that the next agent would otherwise have to find out again.
+- Keep the PR body current, below that line: what is done, what is left,
+  anything you learned that the next agent would otherwise have to find out
+  again.
 - If you stop before there is anything worth a PR, take your label off and
   comment on the work item with why and what you learned. It goes back in the
   queue.
@@ -430,7 +432,7 @@ once, as one pull request, when its last work is done. Work in no project goes s
 - **The project's pull request.** The project's PR, "{{projectBranches.title}}", is a draft until every
   open item of the project in a repository is in {{state.codeComplete}}. The
   sweep then marks it ready and puts `{{l.pr}}` on it. Leave the draft alone
-  until then: the sweep keeps its title and its list of items as the project is now. Once ready, it is reviewed and merged like any other, and its merge moves each of those items to
+  until then: the sweep keeps its title and its list of items, each ticked once it is in {{state.codeComplete}}, as the project is now, ready or not; anything below its hidden line is left. Once ready, it is reviewed and merged like any other, and its merge moves each of those items to
   {{state.qa}} or {{state.completed}}, as a single item's merge would. An item still in
   {{state.backlog}} or {{state.unstarted}} in the project holds that PR back: finish it, or take it
   out of the project.

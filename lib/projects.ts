@@ -38,7 +38,7 @@
 //   its base changed to the project's branch by the same sweep, so the project
 //   merges whole.
 
-import { fill, globOf, patternRegex, slugify } from './branch-pattern.ts';
+import { fill, globOf, patternRegex, slugify, withHead } from './branch-pattern.ts';
 import { config } from './config.ts';
 import type { PullRequest } from './hosts/types.ts';
 import type { WorkItem } from './trackers/types.ts';
@@ -244,10 +244,10 @@ export async function keepProjects(
     }
     const title = pullRequestTitle(project);
     // What it merges: every open item of the project here, or, where new work is built on the base branch, what is on the branch.
-    const body = pullRequestBody(project, building ? items : done);
+    const head = pullRequestBody(project, building ? items : done);
     if (!pullRequest) {
       if (ahead === 0) continue; // a branch made by hand, with nothing on it yet: GitHub opens no PR for it
-      pullRequest = await gh.createPull({ title, head: branch, base: BASE, body, draft: true });
+      pullRequest = await gh.createPull({ title, head: branch, base: BASE, body: withHead('', head), draft: true });
       if (!pullRequest) continue; // a dry run
       lines.push(`${branch}: opened draft #${pullRequest.number} to merge ${name} into ${BASE} once its work is in.`);
     }
@@ -257,11 +257,12 @@ export async function keepProjects(
     // Ready to merge: nothing of the project here is still to do or being built. Where new work is built on the
     // base branch, that is once nothing more is coming into the branch, for what is Code Complete on it.
     const ready = building ? done.length === items.length : done.length > 0 && !coming;
-    if (!pullRequest.draft) continue;
-    // A draft is the sweep's own: its title and body follow the project, renamed or with an item more or less.
-    // The body is the sweep's as far as it wrote it: what a reviewing bot adds below is left.
-    if (pullRequest.title !== title || !(pullRequest.body ?? '').startsWith(body)) await gh.editIssue(pullRequest.number, { title, body });
-    if (!ready) continue;
+    // Its title and the top of its body follow the settings and the project, renamed, with an item more or less, or
+    // ticked; ready or not. What a reviewing bot adds below is left. One written before the mark keeps what follows
+    // the sweep's text, where that is unchanged.
+    const body = withHead(pullRequest.body, head, (b) => (b.startsWith(head) ? b.slice(head.length) : ''));
+    if (pullRequest.title !== title || pullRequest.body !== body) await gh.editIssue(pullRequest.number, { title, body });
+    if (!pullRequest.draft || !ready) continue;
     await gh.markReady(pullRequest.number);
     await gh.addLabel(pullRequest.number, label);
     lines.push(`${branch}: #${pullRequest.number} is ready to merge ${name} into ${BASE}.`);
@@ -285,7 +286,7 @@ export const pullRequestTitle = (project: InProject): string => fill(config.proj
 /**
  * The body of the project's pull request: the settings' `projects.branching.pulls.body`, filled in (a title
  * shows no link, so this is where the project's is), then what it merges, as a checklist: an item is ticked once
- * it is Code Complete, merged into the branch. The sweep writes it again as items move, while the PR is a draft.
+ * it is Code Complete, merged into the branch. The sweep writes it again as items move. The top of the body, above BODY_END.
  * Its merge moves each item on (sweep.ts, followPulls).
  */
 export function pullRequestBody(project: InProject, items: Pick<WorkItem, 'number' | 'title' | 'stage'>[]): string {

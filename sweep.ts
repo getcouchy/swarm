@@ -39,6 +39,7 @@ import {
 import type { LabelLike } from './lib/rules.ts';
 import { isKey } from './lib/refs.ts';
 import { inBranch, intoProject, keepProjects, mergesProject, projectBranch } from './lib/projects.ts';
+import { keepIssuePulls } from './lib/issues.ts';
 import type { Key, Ref } from './lib/refs.ts';
 import type { JoinedClient } from './lib/client.ts';
 import type { Comment, WorkItem } from './lib/trackers/types.ts';
@@ -369,7 +370,10 @@ export async function sweep(
   const { lines: followed, linked: linkedPairs, merged } = await followPulls(gh, { pulls: pulls.filter((p) => !handsOff(p)), stored, now });
   // Project branches (projects.ts): made, kept current with the base branch, and merged once their work is in.
   // After followPulls, which moves what merged into a project's branch to Code Complete.
-  const projects = gh.findIssue ? await keepProjects(gh, { issues: await gh.openIssues(), pulls, label: SWARM_PR, moving: await movablePulls(gh, pulls) }) : { lines: [] as string[], flags: [] };
+  const moving = await movablePulls(gh, pulls);
+  const projects = gh.findIssue ? await keepProjects(gh, { issues: await gh.openIssues(), pulls, label: SWARM_PR, moving }) : { lines: [] as string[], flags: [] };
+  // The agents' PRs' titles and the tops of their bodies, as the settings fill them in now (issues.ts).
+  const issuePulls = await keepIssuePulls(gh, moving);
   for (const f of projects.flags) flag('Project branches', f.key, f.line);
   // The verified commit, where some role's function walks merged work: without one, nothing ever gives a verdict.
   const walked = functions.some((f) => f.holds?.includes('qa'));
@@ -378,7 +382,7 @@ export async function sweep(
     : { waiting: {} as Record<Key, Waiting>, verified: null as Verified | null, lines: [] as string[] };
   // The lint suppressions per rule, and the rules that stall (suppressions.ts).
   const suppressions = await trackSuppressions(gh, { stored, now });
-  return { fixed, overdue, desk, stateComment, pulls: pullStates, issues: issueStates, locks, heartbeats, fixedCounts, labelled, followed: [...followed, ...projects.lines], linked: linkedPairs, merges, waiting, verified, verifiedLines, suppressions };
+  return { fixed, overdue, desk, stateComment, pulls: pullStates, issues: issueStates, locks, heartbeats, fixedCounts, labelled, followed: [...followed, ...projects.lines, ...issuePulls], linked: linkedPairs, merges, waiting, verified, verifiedLines, suppressions };
 }
 
 const LINKED = /<!-- swarm-linked: (.*?) -->/s;

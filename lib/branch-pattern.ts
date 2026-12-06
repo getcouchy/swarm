@@ -48,3 +48,17 @@ export function whyNotBranch(setting: string, sample: Record<string, string>, ne
   if (!patternRegex(globOf(setting)).test(fill(setting, sample))) return 'the branch names it gives must match it';
   return null;
 }
+
+/** Ends the text at the top of a pull request's body that the sweep keeps to the settings' templates. What is below is anyone's. */
+export const BODY_END = '<!-- the swarm keeps the text above to its settings: write below this line -->';
+
+/**
+ * A pull request's body with `head` at its top, above BODY_END, and what was below that kept. A body without the mark
+ * yet keeps what `unmarked` leaves of it: by default all of it, below the new head.
+ */
+export function withHead(body: string | null | undefined, head: string, unmarked: (body: string) => string = (b) => b): string {
+  const text = body ?? '';
+  const at = text.indexOf(BODY_END);
+  const rest = (at >= 0 ? text.slice(at + BODY_END.length) : unmarked(text)).replace(/^\s+/, '');
+  return rest ? `${head}\n${BODY_END}\n\n${rest}` : `${head}\n${BODY_END}`;
+}
