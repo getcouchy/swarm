@@ -17,6 +17,7 @@
 //   {{step:name}}                 a function's number among the general tick's steps; {{step:end}} the one after
 //   {{step-range:a:b}}            "steps 1 to 3" from a's to b's, or "steps 1 and 2", or "step 1"
 //   {{#if role.name}}…{{/if}}     kept when the settings have that role
+//   {{#if step.name}}…{{/if}}     kept when the general role runs that function: guard a {{step:name}} the role may lack
 //   {{#if role.name.focusFirst}}  kept when that role goes on to work outside focus once none in focus is left
 //   {{roles}}                     the Roles table
 //   {{role-phrases}}              what a prompt says for each role, for TICK.md
@@ -120,6 +121,7 @@ export function vars(cfg: SwarmConfig): Record<string, Value> {
     values[`role.${name}`] = true;
     values[`role.${name}.focusFirst`] = r.scope === 'focus-first' ? true : null;
   }
+  for (const f of cfg.roles[DEFAULT_ROLE]!.functions) values[`step.${f}`] = true;
   for (const k of Object.keys(LABEL_NAMES) as LabelKey[]) {
     values[`l.${k}`] = cfg.label[k]; // swarm/needs-human
     values[`c.${k}`] = cfg.label[k].slice(ns.length); // needs-human: what Linear calls it inside its group
@@ -211,7 +213,7 @@ const noParts = new Proxy({} as Parts, { get: (_, kind) => () => { throw new Err
 export function render(template: string, values: Record<string, Value>, note: (slot: string) => string = () => '', parts: Parts = noParts): string {
   const value = (name: string): Value => {
     if (!(name in values)) {
-      if (name.startsWith('role.')) return null; // a role the settings don't have
+      if (/^(role|step)\./.test(name)) return null; // a role the settings don't have, or a step the general role doesn't
       throw new Error(`{{${name}}}: no such value (lib/render.ts, vars)`);
     }
     return values[name]!;

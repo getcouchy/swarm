@@ -151,7 +151,7 @@ label, not the lock, is what lets the swarm review, fix and merge it.
 Put it on every PR you open.
 
 A person who wants the agents' review on their own PR, and nothing more, puts
-`swarm/review-only` on it. Review it like any other (step 2), and the
+`swarm/review-only` on it. Review it like any other, and the
 `reviewed` check holds it to your verdict, but it stays with its author: never
 push to it, fix it, continue it, or turn its auto-merge on or off. It wins
 over `swarm/pr` when a PR carries both.
@@ -216,8 +216,9 @@ the tools' functions (`node agent.mjs roles` prints them).
 
 | Role | `AGENT_ROLE` | The prompt says | Does |
 | --- | --- | --- | --- |
-| **General** | unset or `general` (once `all` or `regular`) | "run your tick" or "run your general tick" | fixes pull requests that need it, reviews, carries on unfinished work and starts new work items ("Your tick") |
-| **Builder** | `builder` (once `focus`) | "run your builder tick" | fixes pull requests that need it, carries on unfinished work and starts new work items, for work in focus first ("Builder ticks") |
+| **General** | unset or `general` (once `all` or `regular`) | "run your tick" or "run your general tick" | fixes pull requests that need it, resolves pull requests' merge conflicts, carries on unfinished work and starts new work items ("Your tick") |
+| **Builder** | `builder` (once `focus`) | "run your builder tick" | fixes pull requests that need it, resolves pull requests' merge conflicts, carries on unfinished work and starts new work items, for work in focus first ("Builder ticks") |
+| **Reviewer** | `reviewer` | "run your reviewer tick" | reviews and resolves pull requests' merge conflicts ("Reviewer ticks") |
 | **PM** | `pm` (once `task-breakdown`, `shape` or `shaping`) | "run your pm tick" | breaks work down until an agent can build it ("PM ticks") |
 | **Architect** | `architect` | "run your architect tick" | writes a feature's technical design ("Architect ticks") |
 | **UI** | `ui` | "run your ui tick" | walks merged work in a browser ("UI ticks") |
@@ -266,29 +267,20 @@ Then do the first of these that applies; when it is done, come back to
 the top and do the next, until the tick ends (see "When a tick ends"):
 
 1. **Fix a pull request that needs it.** An open, non-draft `swarm/pr` PR
-   that no other agent is on, with a failed check, the `conflicts-with-main`
-   label, or a review whose verdict is `changes` since its last push. It
-   doesn't matter who opened it. Lock it, check out its branch, fix it, push.
+   that no other agent is on, with a failed check or a review whose verdict
+   is `changes` since its last push. It doesn't matter who opened it. Lock
+   it, check out its branch, fix it, push; if it has the `conflicts-with-main` label
+   too, merge the branch it goes into in and resolve that as well.
    A held PR doesn't count: with `swarm/needs-human` leave it until the person
    answers, and with `swarm/hold` a failed check or a conflict waits for what
    the PR is held for. Only a `changes` verdict on a `swarm/hold` PR is work.
-2. **Review a pull request.** An open, non-draft `swarm/pr` or
-   `swarm/review-only` PR that nobody is working on right now and that nobody has reviewed, or that has been pushed
-   to since a `changes` verdict. Review it against its work item's acceptance
-   criteria and give your verdict with `agent.mjs done <PR> --as=review
-   --verdict=ok --body=<review.md>` (or `--verdict=changes`; the job carries the
-   command). It posts the review with your marker and verdict at its end:
-   `<!-- agent: <your name> verdict: ok -->` or
-   `<!-- agent: <your name> verdict: changes -->`. Agents often share one
-   GitHub account, where a review can only be a comment, so the marker is what
-   counts; a review from that account without the marker does not count. Leave the verdict in
-   a PR review. A comment with the verdict marker counts as well. A review or a comment
-   counts only when it comes from someone who may push to the repository, or an agent's own App.
-   The one PR you never
-   review is one you opened or pushed to in this same session. Leave its
-   auto-merge alone: the sweep keeps it right ("Merging"), and a
-   `swarm/review-only` PR's author merges it. Take a PR that is in focus
-   (see "Focus") before one that isn't.
+2. **Resolve a pull request's conflict.** An open, non-draft `swarm/pr` PR
+   that no other agent is on, whose only need is the `conflicts-with-main` label
+   (one that also needs fixing is the fix step's). It doesn't matter who
+   opened it. Lock it, check out its branch, merge the branch it goes into
+   (the job's reason names it) into it, resolve the conflict, run its
+   checks, push. A held PR doesn't count: its conflict waits for what it is
+   held for.
 3. **Carry on unfinished work in focus.** A draft `swarm/pr` PR for a work
    item in focus (see "Focus") that no other agent is on, whoever opened it
    (neither the PR nor its work item carries another agent's label):
@@ -296,7 +288,7 @@ the top and do the next, until the tick ends (see "When a tick ends"):
    comes before starting. A draft for work outside focus waits until its work
    item is in focus again, or until a builder with nothing left to do in focus
    carries it on (see "Builder ticks"); non-draft PRs outside focus are still fixed and
-   reviewed (steps 1 and 2), so written work lands.
+   reviewed (step 1), so written work lands.
 4. **Start one new work item in focus** (see "Focus"): one in Todo (or
    In Progress with nobody on it and no PR open) that has no `swarm/agent/*`
    label, has no open sub-issues (it is split: take one of those, and see
@@ -771,8 +763,8 @@ order above decides.
 
 When nothing in focus or back from Review can be claimed (all held, blocked, or needing what you
 lack), start nothing. A builder is the exception: with nothing in focus left for it
-to do, it takes work outside focus (see "Builder ticks"). Focus changes nothing in steps 1 and 2: PRs that need
-work and reviews still come first, in or out of focus. Only the
+to do, it takes work outside focus (see "Builder ticks"). Focus changes nothing before step 3: pull request
+work still comes first, in or out of focus. Only the
 owner plans the sprint, sets priorities, and adds or removes the label.
 
 ## Builder ticks
@@ -784,8 +776,9 @@ A builder is an agent like any other, with a name and label of its own
 except the tick's steps, which for a builder are:
 
 1. **Fix a pull request that needs it** (step 1), for work in focus first.
-2. **Carry on unfinished work in focus** (step 3).
-3. **Start one new work item in focus** (step 4).
+2. **Resolve a pull request's conflict** (step 2), for work in focus first.
+3. **Carry on unfinished work in focus** (step 3).
+4. **Start one new work item in focus** (step 4).
 
 **When nothing in focus is left for it, a builder takes work outside focus.**
 When none of these steps applies to work in focus, in any of its repositories,
@@ -805,6 +798,33 @@ PRs in focus while there is work in focus for it to do. The other ticks do
 the reviewing, and they review a PR that is in focus (it closes, or is part
 of, a work item in focus) before any other, so the builders' work merges without
 waiting behind the rest.
+
+## Reviewer ticks
+
+1. **Review a pull request.** An open, non-draft `swarm/pr` or
+   `swarm/review-only` PR that nobody is working on right now and that nobody has reviewed, or that has been pushed
+   to since a `changes` verdict. Review it against its work item's acceptance
+   criteria and give your verdict with `agent.mjs done <PR> --as=review
+   --verdict=ok --body=<review.md>` (or `--verdict=changes`; the job carries the
+   command). It posts the review with your marker and verdict at its end:
+   `<!-- agent: <your name> verdict: ok -->` or
+   `<!-- agent: <your name> verdict: changes -->`. Agents often share one
+   GitHub account, where a review can only be a comment, so the marker is what
+   counts; a review from that account without the marker does not count. Leave the verdict in
+   a PR review. A comment with the verdict marker counts as well. A review or a comment
+   counts only when it comes from someone who may push to the repository, or an agent's own App.
+   The one PR you never
+   review is one you opened or pushed to in this same session. Leave its
+   auto-merge alone: the sweep keeps it right ("Merging"), and a
+   `swarm/review-only` PR's author merges it. Take a PR that is in focus
+   (see "Focus") before one that isn't.
+2. **Resolve a pull request's conflict.** An open, non-draft `swarm/pr` PR
+   that no other agent is on, whose only need is the `conflicts-with-main` label
+   (one that also needs fixing is the fix step's). It doesn't matter who
+   opened it. Lock it, check out its branch, merge the branch it goes into
+   (the job's reason names it) into it, resolve the conflict, run its
+   checks, push. A held PR doesn't count: its conflict waits for what it is
+   held for.
 
 ## PM ticks
 
