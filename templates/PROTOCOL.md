@@ -448,7 +448,7 @@ Projects are not built on branches of their own: every work item is built on
 `{{base}}`, and its PR goes into `{{base}}`. If a branch `{{projectBranches.pattern}}`
 is there from when they were, start nothing from it. The PRs already open into
 it are reviewed, fixed and merged like any other, and a conflict there is with
-that branch, as the fix job's reason names. The sweep merges it into `{{base}}` as
+that branch, as the resolve or fix job's reason names. The sweep merges it into `{{base}}` as
 one "{{projectBranches.title}}" PR once none is left open; fix that PR on a branch from the
 project's branch, in a PR into it, and push nothing to the project's branch
 itself. A work item in {{state.codeComplete}} has merged into such a branch

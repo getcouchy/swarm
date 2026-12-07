@@ -163,8 +163,8 @@ export const DEFAULTS: Defaults = {
   // `heartbeat: false` leaves it off the Agent desk; `tick` is its own { minutes, ceiling }, under
   // AGENT_TICK_MINUTES and AGENT_TICK_CEILING; `aliases` are names it had before, which still work.
   roles: {
-    general: { functions: ['fix', 'auto-merge', 'review', 'resume', 'start'], aliases: ['all', 'regular'] },
-    builder: { functions: ['fix', 'auto-merge', 'resume', 'start'], scope: 'focus-first', aliases: ['focus'] },
+    general: { functions: ['fix', 'resolve', 'auto-merge', 'review', 'resume', 'start'], aliases: ['all', 'regular'] },
+    builder: { functions: ['fix', 'resolve', 'auto-merge', 'resume', 'start'], scope: 'focus-first', aliases: ['focus'] },
     pm: { functions: ['breakdown'], aliases: ['task-breakdown', 'shape', 'shaping'] },
     architect: { functions: ['tech-design'] },
   },

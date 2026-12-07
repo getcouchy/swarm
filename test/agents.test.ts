@@ -1291,7 +1291,7 @@ test('every label the sweep creates has a description GitHub will accept', () =>
 
 const NO_QUEUE = { queue: { size: 0, items: [] }, rank: null };
 // What a general tick's functions could take besides the job offered: nothing.
-const READY0 = { fix: 0, 'auto-merge': 0, review: 0, resume: 0, start: 0 };
+const READY0 = { fix: 0, resolve: 0, 'auto-merge': 0, review: 0, resume: 0, start: 0 };
 /** Run an agent.mjs command on fake clients and read back the one line it wrote to TICK_EVENTS_FILE, less its time. */
 async function tickEvent(clients, cmd, args = [], role = 'general') {
   const file = join(mkdtempSync(join(tmpdir(), 'tick-events-')), 'events.jsonl');

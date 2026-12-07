@@ -26,6 +26,7 @@ interface Returned {
 }
 
 export interface FixOffer extends OnPull { job: 'fix'; branch: string; reasons: string[]; how?: string }   // how: for a project's own PR, whose branch takes no push
+export interface ResolveOffer extends OnPull { job: 'resolve'; branch: string; reasons: string[] }
 export interface MergeOffer extends OnPull { job: 'merge'; how: string }
 export interface HoldOffer extends OnPull { job: 'hold'; why: string; how: string }
 export interface ReviewOffer extends OnPull, Focused { job: 'review'; reviewOnly?: true; how?: string }
@@ -65,7 +66,7 @@ export interface BreakdownOffer extends OnItem, Focused {
   resumed?: true;
 }
 
-export type Offer = FixOffer | MergeOffer | HoldOffer | ReviewOffer | UiReviewOffer | ImplementOffer | BreakdownOffer;
+export type Offer = FixOffer | ResolveOffer | MergeOffer | HoldOffer | ReviewOffer | UiReviewOffer | ImplementOffer | BreakdownOffer;
 
 /** A job as `next` and `more` print it. */
 export type Job = Offer & {

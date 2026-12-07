@@ -652,10 +652,9 @@ export function fixReasons(pr: Pull, { checks = [], reviews = [], pushedAt = nul
   const names = labelNames(pr);
   if (names.includes(NEEDS_HUMAN)) return [];
   const reasons: string[] = [];
+  const conflict = conflictReason(pr);
+  if (conflict) reasons.push(conflict);
   if (!names.includes(HOLD)) {
-    // Not a project's own PR: a PR into its branch is squashed, which records no merge of the base branch,
-    // so that conflict is a person's, and on the desk (projects.ts, keepProjects).
-    if (names.includes(CONFLICT) && !mergesProject(pr)) reasons.push(`conflicts with ${pr.base?.ref ?? BASE_BRANCH}`);
     const failed = checks.filter((c) => FAILED.has(c.conclusion ?? '')).map((c) => c.name);
     if (failed.length) reasons.push(`failed checks: ${[...new Set(failed)].join(', ')}`);
   }
@@ -665,6 +664,19 @@ export function fixReasons(pr: Pull, { checks = [], reviews = [], pushedAt = nul
     if (last?.verdict === 'changes' && (!pushedAt || last.at > pushedAt)) reasons.push(fn === REVIEW ? 'changes requested' : `changes requested (${fn})`);
   }
   return reasons;
+}
+
+/**
+ * Why a PR is its author's turn to merge its base branch in, or null: the one
+ * reason of fixReasons() the resolve function takes alone. A held PR's
+ * conflict waits, as in fixReasons().
+ */
+export function conflictReason(pr: Pull): string | null {
+  const names = labelNames(pr);
+  if (!names.includes(CONFLICT) || names.includes(NEEDS_HUMAN) || names.includes(HOLD)) return null;
+  // Not a project's own PR: a PR into its branch is squashed, which records no merge of the base branch,
+  // so that conflict is a person's, and on the desk (projects.ts, keepProjects).
+  return mergesProject(pr) ? null : `conflicts with ${pr.base?.ref ?? BASE_BRANCH}`;
 }
 
 /**

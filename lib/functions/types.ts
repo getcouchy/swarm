@@ -11,7 +11,7 @@ import type { Stage } from '../trackers/types.ts';
 import type { Completion, FunctionCommand } from '../args.ts';
 import type { Offer } from './jobs.ts';
 
-export const FUNCTION_NAMES = ['fix', 'auto-merge', 'review', 'resume', 'start', 'breakdown', 'tech-design', 'ui-review'] as const;
+export const FUNCTION_NAMES = ['fix', 'resolve', 'auto-merge', 'review', 'resume', 'start', 'breakdown', 'tech-design', 'ui-review'] as const;
 export type FunctionName = (typeof FUNCTION_NAMES)[number];
 
 /**

@@ -1,8 +1,9 @@
 // fix: a pull request that needs work and that nobody is on, whoever opened
-// it: a failed check, a conflict, changes requested since its last push
-// (PROTOCOL.md, "Your tick", step 1).
+// it: a failed check or changes requested since its last push, and its
+// conflict too while it is on it. A conflict alone is resolve's (resolve.ts).
+// Its overdue() covers both (PROTOCOL.md, "Your tick", step 1).
 
-import { CONFLICT, FAILED, agentOf, fixReasons, freeFor, hoursSince, isReviewOnly, isSwarmPull, labelNames, providers, refText } from '../rules.ts';
+import { CONFLICT, FAILED, agentOf, conflictReason, fixReasons, freeFor, hoursSince, isReviewOnly, isSwarmPull, labelNames, providers, refText } from '../rules.ts';
 import { age, board, lastLabeled, passedOver } from '../work.ts';
 import { mergesProject } from '../projects.ts';
 import type { FixOffer } from './jobs.ts';
@@ -23,7 +24,7 @@ export default {
     for (const { pr, checks, reviews, pushedAt } of await b.seen(ctx)) {
       if (pr.draft || isReviewOnly(pr) || !freeFor(pr, ctx.me) || passed(pr)) continue;
       const reasons = fixReasons(pr, { checks, reviews, pushedAt });
-      if (!reasons.length) continue;
+      if (reasons.length <= (conflictReason(pr) ? 1 : 0)) continue;
       out.push({
         ref: pr.number, why: null, focus: await b.pullFocus(pr), lock: pr.number,
         offer: async (): Promise<FixOffer> => ({ job: 'fix', pull: pr.number, title: pr.title, branch: pr.head.ref, reasons, ...(mergesProject(pr) ? { how: `${pr.head.ref} is a project's branch: push nothing to it. Fix this on a branch from it, in a pull request into it` } : {}) }),

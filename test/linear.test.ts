@@ -789,7 +789,7 @@ test('events: a work item carries its title from what the tracker read, a PR its
   const { queue, rank, ready, ...next } = await line('next', []);
   assert.deepEqual(next, { cmd: 'next', role: 'general', job: 'implement', function: 'start', ...twelve, claimed: [twelve] });
   assert.deepEqual([queue.size, queue.items[0].key, rank], [1, 'COU-12', 1]);
-  assert.deepEqual(ready, { fix: 0, 'auto-merge': 0, review: 0, resume: 0, start: 0 });
+  assert.deepEqual(ready, { fix: 0, resolve: 0, 'auto-merge': 0, review: 0, resume: 0, start: 0 });
 });
 
 test('descriptions are Markdown as Linear stores them: blockers read straight from them', () => {

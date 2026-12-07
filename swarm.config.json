@@ -60,9 +60,9 @@
   "moved": "moved.json",
   "notes": "notes",
   "roles": {
-    "general": { "functions": ["fix", "resume", "start"], "aliases": ["all", "regular"] },
-    "builder": { "functions": ["fix", "resume", "start"], "scope": "focus-first", "aliases": ["focus"] },
-    "reviewer": { "functions": ["review"] },
+    "general": { "functions": ["fix", "resolve", "resume", "start"], "aliases": ["all", "regular"] },
+    "builder": { "functions": ["fix", "resolve", "resume", "start"], "scope": "focus-first", "aliases": ["focus"] },
+    "reviewer": { "functions": ["review", "resolve"] },
     "pm": { "functions": ["breakdown"], "aliases": ["task-breakdown", "shape", "shaping"] },
     "architect": { "functions": ["tech-design"] },
     "ui": { "functions": ["ui-review"], "tick": { "minutes": 60, "ceiling": 90 } }
