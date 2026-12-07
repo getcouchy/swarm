@@ -338,7 +338,7 @@ test('across repositories: each function before the next, then weight, then the 
 });
 
 test("a line names the role and the function, and what each of the role's functions could take besides", async () => {
-  const { out, event } = await run('next', ['--look'], { clients: [board()], me: 'codex', can: new Set(), role: 'pm', ceiling: 45, minutes: 20, entry: 'agent.mjs' });
+  const { out, event } = await run('next', ['--look'], { clients: [board()], me: 'codex', can: new Set(), role: 'pm', ceiling: 45, minutes: 20, entry: 'agent.ts' });
   assert.deepEqual([out.job, out.function, out.issue], ['task-breakdown', 'breakdown', 6], 'the agent reads it too');
   const line = await event();
   assert.deepEqual([line.role, line.job, line.function, line.number, line.ready], ['pm', 'task-breakdown', 'breakdown', 6, { breakdown: 0 }]);
@@ -373,7 +373,7 @@ test("return-design's line names its function, the lock it took off, and what it
     setStage: async (k, stage) => { log.push(`stage ${k} ${stage}`); items[k].stage = stage; return stage; },
     removeLabel: async (k, name) => { log.push(`remove ${k} ${name}`); },
   };
-  const { out, event } = await run('return-design', ['COU-7', 'Entry 2 lacks Scope.'], { clients: [gh], me: 'claude-pm-1', can: new Set(), role: 'pm', ceiling: 45, minutes: 20, entry: 'agent.mjs' });
+  const { out, event } = await run('return-design', ['COU-7', 'Entry 2 lacks Scope.'], { clients: [gh], me: 'claude-pm-1', can: new Set(), role: 'pm', ceiling: 45, minutes: 20, entry: 'agent.ts' });
   assert.deepEqual(out, { key: 'COU-7', returnedTo: 'COU-3', stage: 'started', released: ['COU-7'] });
   assert.deepEqual(log, ['comment COU-3', 'stage COU-3 unstarted', 'comment COU-7', 'stage COU-7 started', 'remove COU-7 swarm/agent/claude-pm-1']);
   const { v, at, rateLimitRemaining, ...line } = await event();

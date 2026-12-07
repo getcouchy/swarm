@@ -152,8 +152,8 @@ async function run(argv: string[], env = process.env) {
   }
 }
 
-/** The command line: what the .mjs shim and a direct run call. `self` is the file the caller ran. */
-export async function main(argv: string[], { self }: { self: URL } = { self: new URL(import.meta.url) }) {
+/** The command line. */
+export async function main(argv: string[]) {
   try {
     await run(argv, process.env);
   } catch (e) {
@@ -162,4 +162,4 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
   }
 }
 
-if (isEntry(import.meta)) await main(process.argv.slice(2), { self: new URL(import.meta.url) });
+if (isEntry(import.meta)) await main(process.argv.slice(2));

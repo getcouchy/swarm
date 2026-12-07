@@ -8,6 +8,5 @@
 {"at":"2026-11-30T03:00:00.000Z","v":1,"cmd":"hold","role":"general","repo":"getcouchy/couchy","number":13,"type":"pull","title":"PR 13","rateLimitRemaining":null}
 {"at":"2026-11-30T03:00:00.000Z","v":1,"cmd":"done","role":"general","repo":"getcouchy/couchy","number":21,"type":"pull","title":"PR 21","function":"review","verdict":"ok","workItem":"COU-4","rateLimitRemaining":null}
 {"at":"2026-11-30T03:00:00.000Z","v":1,"cmd":"finish","role":"general","released":[{"repo":"getcouchy/couchy","number":3,"type":"issue","title":"Issue 3"}],"rateLimitRemaining":null}
-{"at":"2026-11-30T03:00:00.000Z","v":1,"cmd":"finish","role":"general","released":[],"via":"agent.mjs","rateLimitRemaining":null}
 {"v":1,"at":"2026-11-30T03:00:00.000Z","cmd":"start","of":"next","id":"4242-1764471600000"}
 {"v":1,"at":"2026-11-30T03:00:00.000Z","cmd":"end","of":"next","id":"4242-1764471600000","rc":0,"seconds":0.25}

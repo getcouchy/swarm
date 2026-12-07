@@ -60,7 +60,7 @@ test('an added job without source runs from github.repository', { skip }, () => 
 test("a job's repository overrides github.repository, and is where it runs from without a source", { skip }, () => {
   const { stdout, stderr } = render(repo, 'jobs.agent-reviewed.enabled=false',
     'jobs.other-sweep.repository=acme/other', 'jobs.other-sweep.schedule=*/10 * * * *',
-    'jobs.other-sweep.source=getcouchy/swarm', 'jobs.other-sweep.run={sweep.mjs}',
+    'jobs.other-sweep.source=getcouchy/swarm', 'jobs.other-sweep.run={jobs/sweep.ts}',
     'jobs.mine.repository=acme/other', 'jobs.mine.schedule=0 * * * *', 'jobs.mine.run={tools/x.mjs}');
   const job = (name) => stdout.split(/^---$/m).find((doc) => doc.includes(`\n  name: ${name}\n`));
   assert.deepEqual(cronJobNames(stdout), ['agent-sweep', 'mine', 'other-sweep'], stderr);

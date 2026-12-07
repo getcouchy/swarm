@@ -17,8 +17,8 @@ import { config, toolsRoot } from '../lib/config.ts';
 import { DOCUMENTS, renderDocument } from '../lib/render.ts';
 import { isEntry } from '../lib/entry.ts';
 
-/** The command line: what the .mjs shim and a direct run call. `self` is the file the caller ran. */
-export async function main(argv: string[], { self }: { self: URL } = { self: new URL(import.meta.url) }) {
+/** The command line. */
+export async function main(argv: string[]) {
   const [flag, name] = argv;
   if (flag === '--print') {
     if (!name || !DOCUMENTS.includes(name)) {
@@ -49,4 +49,4 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
   }
 }
 
-if (isEntry(import.meta)) await main(process.argv.slice(2), { self: new URL(import.meta.url) });
+if (isEntry(import.meta)) await main(process.argv.slice(2));

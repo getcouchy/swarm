@@ -1750,6 +1750,10 @@ changes how the tools find themselves.
    flat for 14 days. The PR lists the evidence row by row. The tombstones are
    deleted 30 days after that.
 
+   In the event the owner had the shims deleted outright, with no tombstones
+   and no wait, right after step 7: a caller that still names a `.mjs` now
+   fails with Node's own "Cannot find module".
+
 Steps 5 and 6 don't depend on each other, and can go in either order or
 at once. Each only needs step 4 before it.
 

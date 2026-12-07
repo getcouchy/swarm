@@ -7,7 +7,7 @@
 // The list is fixed here, in code: a pull request must never be able to change
 // the rules that guard its own merge, so no function is loaded from anywhere
 // else. A new function is a module in this directory and one line below; the
-// contract test (test/functions.test.mjs) holds it to the typedef.
+// contract test (test/functions.test.ts) holds it to the typedef.
 
 import fix from './fix.ts';
 import resolve from './resolve.ts';

@@ -769,7 +769,7 @@ test('events: a work item carries its title from what the tracker read, a PR its
     removeLabel: async () => {},
   };
   const line = async (cmd, args) => {
-    const { event } = await run(cmd, args, { clients: [t(gh, client(fake))], me: 'codex', ceiling: 45, entry: 'agent.mjs' });
+    const { event } = await run(cmd, args, { clients: [t(gh, client(fake))], me: 'codex', ceiling: 45, entry: 'agent.ts' });
     const before = fake.calls.length;
     const { v, at, rateLimitRemaining, ...rest } = await event();
     assert.equal(fake.calls.length, before, `${cmd}: no Linear call for its line`);

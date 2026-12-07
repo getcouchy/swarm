@@ -789,8 +789,8 @@ export function sweepMetrics(
   if (rateLimit !== null) reg.set('swarm_github_rate_limit_remaining', {}, rateLimit);
 }
 
-/** The command line: what the .mjs shim and a direct run call. `self` is the file the caller ran. */
-export async function main(argv: string[], { self }: { self: URL } = { self: new URL(import.meta.url) }) {
+/** The command line. */
+export async function main(argv: string[]) {
   const startedAt = Date.now();
   rolesFrom(); // a role that runs a function there isn't stops the sweep, as it stops every agent.ts command
   // The settings' `sweep`, unless the job's own variable says otherwise.
@@ -826,4 +826,4 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
   console.log(`${result.fixed.length} fixed, ${result.overdue.length} overdue.`);
 }
 
-if (isEntry(import.meta)) await main(process.argv.slice(2), { self: new URL(import.meta.url) });
+if (isEntry(import.meta)) await main(process.argv.slice(2));

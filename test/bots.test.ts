@@ -1,6 +1,6 @@
 // node --test
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { createVerify, generateKeyPairSync } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -122,56 +122,12 @@ test('the credential helper answers only for github.com', () => {
   assert.equal(credentialAnswer('protocol=https\nhost=gitlab.com\n', 't'), '');
 });
 
-test('git-setup points a clone at the bot, and its helper at identity.ts, however it was run', () => {
-  // identity.ts is what a sandbox runs now; bots.mjs is the shim old callers still run. Either way the helper names
-  // identity.ts, so a git config never comes to name a file that is going away.
-  for (const script of ['bots.mjs', 'identity.ts']) {
-    const repo = tmp();
-    execFileSync('git', ['init', '-q', repo]);
-    execFileSync('node', [path.join(root, script), 'git-setup'], { cwd: repo, env: botEnv(), stdio: 'pipe' });
-    assert.deepEqual(gitConfig(repo, 'user.name'), ['couchy-codex[bot]']);
-    const helpers = gitConfig(repo, 'credential.https://github.com.helper');
-    assert.equal(helpers[0], '', 'inherited helpers are dropped');
-    assert.equal(helpers[1], `!node ${JSON.stringify(path.join(root, 'identity.ts'))} git-credential`, `${script}: ${helpers[1]}`);
-  }
-});
-
-test('a git config whose helper names bots.mjs mends itself the next time git asks it', () => {
+test('git-setup points a clone at the bot, and its helper at identity.ts', () => {
   const repo = tmp();
   execFileSync('git', ['init', '-q', repo]);
-  const old = `!node ${JSON.stringify(path.join(root, 'bots.mjs'))} git-credential codex`;
-  execFileSync('git', ['config', '--local', '--add', 'credential.https://github.com.helper', ''], { cwd: repo });
-  execFileSync('git', ['config', '--local', '--add', 'credential.https://github.com.helper', old], { cwd: repo });
-  // git runs "<helper> store" after a push that worked: no token is minted for it, so no network.
-  const run = spawnSync('node', [path.join(root, 'bots.mjs'), 'git-credential', 'codex', 'store'], { cwd: repo, env: botEnv(), input: '', encoding: 'utf8' });
-  assert.equal(run.status, 0, run.stderr);
-  assert.equal(run.stderr, '', 'it says nothing: git shows a helper\'s stderr');
-  assert.deepEqual(gitConfig(repo, 'credential.https://github.com.helper'), ['', `!node ${JSON.stringify(path.join(root, 'identity.ts'))} git-credential codex`]);
-});
-
-test('a git config that can\'t be mended now is left for the next time, and never costs the credential', () => {
-  const repo = tmp();
-  execFileSync('git', ['init', '-q', repo]);
-  const key = 'credential.https://github.com.helper';
-  const old = `!node ${JSON.stringify(path.join(root, 'bots.mjs'))} git-credential codex`;
-  execFileSync('git', ['config', '--local', '--add', key, ''], { cwd: repo });
-  execFileSync('git', ['config', '--local', '--add', key, old], { cwd: repo });
-  const ask = (cwd, env = {}) => spawnSync('node', [path.join(root, 'bots.mjs'), 'git-credential', 'codex', 'store'], { cwd, env: { ...botEnv(), ...env }, input: '', encoding: 'utf8' });
-  // Another git holds the config's lock: the helper still ends well and says nothing, and the config is as it was.
-  const lock = path.join(repo, '.git', 'config.lock');
-  fs.writeFileSync(lock, '');
-  let run = ask(repo);
-  assert.equal(run.status, 0, run.stderr);
-  assert.equal(run.stderr, '', 'it says nothing: git shows a helper\'s stderr');
-  fs.rmSync(lock);
-  assert.deepEqual(gitConfig(repo, key), ['', old]);
-  // git ran the helper outside the clone: there is no config to mend, which is no failure either.
-  const outside = tmp();
-  run = ask(outside, { GIT_CEILING_DIRECTORIES: path.dirname(outside) });
-  assert.equal(run.status, 0, run.stderr);
-  assert.equal(run.stderr, '');
-  // The lock gone, the next time mends it, in one write: the line that drops inherited helpers stays first.
-  run = ask(repo);
-  assert.equal(run.status, 0, run.stderr);
-  assert.deepEqual(gitConfig(repo, key), ['', `!node ${JSON.stringify(path.join(root, 'identity.ts'))} git-credential codex`]);
+  execFileSync('node', [path.join(root, 'identity.ts'), 'git-setup'], { cwd: repo, env: botEnv(), stdio: 'pipe' });
+  assert.deepEqual(gitConfig(repo, 'user.name'), ['couchy-codex[bot]']);
+  const helpers = gitConfig(repo, 'credential.https://github.com.helper');
+  assert.equal(helpers[0], '', 'inherited helpers are dropped');
+  assert.equal(helpers[1], `!node ${JSON.stringify(path.join(root, 'identity.ts'))} git-credential`);
 });

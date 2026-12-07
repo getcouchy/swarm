@@ -35,7 +35,6 @@ export interface Runner {
   readonly clients: readonly Client[];                         // one per repository, the home one first
   readonly entry: string;                                      // how the agent ran agent.ts, for the commands a job carries
   readonly swarm?: string | null;                              // the tools' commit, for the lines
-  readonly via?: string | null;                                // the shim a command came through (agent.ts), for the lines
 }
 
 /** How far the tick has got: what `then` and `pass` carry from one command to the next. */
