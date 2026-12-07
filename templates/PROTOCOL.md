@@ -425,10 +425,12 @@ once, as one pull request, when its last work is done. Work in no project goes s
 - **Keeping current.** The sweep merges `{{base}}` into each project's branch
   whenever `{{base}}` moves on, but for one whose PR is ready and can merge as
   it is. It never rebases one, since open PRs are built on it. A merge that
-  conflicts is listed on the Agent desk for a person to resolve: someone who
-  may push to the branch merges `{{base}}` into it and pushes that merge
-  commit itself. Never do it in a PR into the branch: that is squashed, which
-  records no merge, so the conflict comes back.
+  conflicts is listed on the Agent desk, and once the project's PR is ready
+  and has the `{{conflict}}` label, it is a resolve job like any other
+  PR's conflict: merge `{{base}}` into the project's branch, resolve the
+  conflict, run its checks and push that merge commit to the project's branch
+  itself, as the job's `how` says. Never do it in a PR into the branch: that
+  is squashed, which records no merge, so the conflict comes back.
 - **The project's pull request.** The project's PR, "{{projectBranches.title}}", is a draft until every
   open item of the project in a repository is in {{state.codeComplete}}. The
   sweep then marks it ready and puts `{{l.pr}}` on it. Leave the draft alone
@@ -439,7 +441,8 @@ once, as one pull request, when its last work is done. Work in no project goes s
 - **Checks.** A repository may run its slowest checks only on the project's
   PR, not on each PR into its branch (its `AGENTS.md` says so). A failure
   there is fixed on a branch from the project's branch, in a PR into it, as
-  the fix job's `how` says: push nothing to the project's branch itself.
+  the fix job's `how` says: the one thing pushed to the project's branch
+  itself is a merge of `{{base}}` that resolves a conflict.
 {{/if}}
 {{#unless projectBranches}}
 ## Project branches

@@ -161,9 +161,9 @@ async function headOf(gh: ProjectGh, branch: string): Promise<string | null> {
  * a new head would start its checks again each time the base moved. Once every
  * open item of the project here is Code Complete
  * and none is still to do, mark the PR ready, with the agents' label, so it is
- * reviewed, checked and merged like any other. A merge that conflicts is left
- * for a person to resolve with a merge commit of their own, since a PR into
- * the branch is squashed and records no merge, and said on the desk.
+ * reviewed, checked and merged like any other. A merge that conflicts is said
+ * on the desk; once the PR is ready, a tick's resolve job pushes a merge commit
+ * to the branch, since a PR into the branch is squashed and records no merge.
  *
  * With the strategy `none`, no branch is made and only one that still has
  * work on it (a Code Complete item) or coming into it (an open PR into it, or
@@ -236,8 +236,8 @@ export async function keepProjects(
     if (behind > 0 && !settled) {
       const merged = await gh.mergeBranch(branch, BASE, `Merge ${BASE} into ${branch}`);
       if (merged === 'conflict') {
-        // Not by a PR into the branch: that is squashed, which records no merge, so the same conflict comes back.
-        flags.push({ key: `projects:conflict:${branch}`, line: `\`${branch}\` (${name}) conflicts with \`${BASE}\`: someone who may push to it merges \`${BASE}\` into it, resolves the conflict and pushes that merge commit itself. A pull request into it can't: it is squashed, which records no merge.` });
+        // Resolved by a merge commit pushed to the branch, not by a PR into it: that is squashed, which records no merge.
+        flags.push({ key: `projects:conflict:${branch}`, line: `\`${branch}\` (${name}) conflicts with \`${BASE}\`: once its PR is ready, a tick's resolve job merges \`${BASE}\` into it, resolves the conflict and pushes that merge commit to it. A pull request into it can't: it is squashed, which records no merge.` });
       } else if (merged === 'merged') {
         lines.push(`${branch}: merged ${BASE} into it.`);
       }

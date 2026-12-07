@@ -25,8 +25,8 @@ interface Returned {
   };
 }
 
-export interface FixOffer extends OnPull { job: 'fix'; branch: string; reasons: string[]; how?: string }   // how: for a project's own PR, whose branch takes no push
-export interface ResolveOffer extends OnPull { job: 'resolve'; branch: string; reasons: string[] }
+export interface FixOffer extends OnPull { job: 'fix'; branch: string; reasons: string[]; how?: string }   // how: for a project's own PR, whose branch takes only a merge of the base
+export interface ResolveOffer extends OnPull { job: 'resolve'; branch: string; reasons: string[]; how?: string }   // how: for a project's own PR
 export interface MergeOffer extends OnPull { job: 'merge'; how: string }
 export interface HoldOffer extends OnPull { job: 'hold'; why: string; how: string }
 export interface ReviewOffer extends OnPull, Focused { job: 'review'; reviewOnly?: true; how?: string }

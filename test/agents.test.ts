@@ -250,11 +250,11 @@ test('changes requested stop counting once the author pushes', () => {
     fixReasons(pull(9, ['swarm/pr', 'conflicts-with-main']), { checks: [{ name: 'check', conclusion: 'failure' }, { name: 'lint', conclusion: 'success' }] }),
     ['conflicts with main', 'failed checks: check'],
   );
-  // A PR into a project's branch conflicts with that branch, and says so. The project's own PR's conflict is a person's.
+  // A PR into a project's branch conflicts with that branch, and says so. The project's own PR conflicts with main.
   const conflicts = (extra) => pull(9, ['swarm/pr', 'conflicts-with-main'], extra);
   assert.deepEqual(fixReasons(conflicts({ base: { ref: 'project/P-COU-7/abc' } })), ['conflicts with project/P-COU-7/abc']);
   assert.equal(whyNotMerge(conflicts({ base: { ref: 'project/P-COU-7/abc' } }), { reviews: [{ body: '<!-- agent: grok verdict: ok -->', state: 'COMMENTED', user: { login: 'owner', type: 'User' }, submitted_at: ago(1) }].map(by) })?.why, 'conflicts with project/P-COU-7/abc');
-  assert.deepEqual(fixReasons(conflicts({ head: { sha: 'sha9', ref: 'project/P-COU-7/abc' }, base: { ref: 'main' } })), []);
+  assert.deepEqual(fixReasons(conflicts({ head: { sha: 'sha9', ref: 'project/P-COU-7/abc' }, base: { ref: 'main' } })), ['conflicts with main']);
 });
 
 test('a held PR is not fix work, except for a changes verdict on one held with swarm/hold', () => {
