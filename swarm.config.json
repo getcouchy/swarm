@@ -10,7 +10,7 @@
       "strategy": "project_branches", 
       "pattern": "project/%{project.id}/%{project.slug}", 
       "pulls": { 
-        "labels": ["kind/project"], 
+        "labels": ["scope/project"], 
         "body": "Closes [%{project.id}](%{project.url})"
       } 
     } 
@@ -19,7 +19,7 @@
     "branching": { 
       "pattern": "issue/%{issue.id}/%{issue.slug}", 
       "pulls": { 
-        "labels": ["kind/issue"], 
+        "labels": ["scope/issue"], 
         "title": "%{issue.name} (part of %{project.id})"
       } 
     } 
