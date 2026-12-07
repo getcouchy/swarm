@@ -222,3 +222,26 @@ test('a code host there isn\'t stops the tools, naming the ones there are', () =
   assert.equal(run.status, 2, run.stderr);
   assert.match(run.stderr, /CODE_HOST=gitlab: no such code host \(github\)/);
 });
+
+test('the token: GITHUB_TOKEN_COMMAND wins, once per process, and falls back when it fails', async () => {
+  const { tokenFromEnv } = await import('../lib/hosts/github/client.ts');
+  assert.equal(tokenFromEnv({ GITHUB_TOKEN: 'env-token', GH_TOKEN: 'gh-token' }), 'env-token');
+  assert.equal(tokenFromEnv({ GH_TOKEN: 'gh-token' }), 'gh-token');
+  assert.equal(tokenFromEnv({}), '');
+  let runs = 0;
+  const mint = (command: string) => { runs++; assert.equal(command, 'tick github-token'); return 'app-token\n'; };
+  assert.equal(tokenFromEnv({ GITHUB_TOKEN_COMMAND: 'tick github-token', GITHUB_TOKEN: 'env-token' }, mint), 'app-token');
+  assert.equal(tokenFromEnv({ GITHUB_TOKEN_COMMAND: 'tick github-token' }, mint), 'app-token');
+  assert.equal(runs, 1, 'one token per process, for every repository');
+  const errors: string[] = [];
+  const log = console.error;
+  console.error = (m: string) => errors.push(m);
+  try {
+    assert.equal(tokenFromEnv({ GITHUB_TOKEN_COMMAND: 'false', GITHUB_TOKEN: 'env-token' }, () => { throw new Error('exit 1'); }), 'env-token');
+    assert.equal(tokenFromEnv({ GITHUB_TOKEN_COMMAND: 'echo', GITHUB_TOKEN: 'env-token' }, () => '\n'), 'env-token');
+  } finally {
+    console.error = log;
+  }
+  assert.match(errors[0]!, /GITHUB_TOKEN_COMMAND \(false\) failed: exit 1; using GITHUB_TOKEN or GH_TOKEN instead/);
+  assert.match(errors[1]!, /it printed nothing/);
+});
