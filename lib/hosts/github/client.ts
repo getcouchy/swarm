@@ -34,24 +34,31 @@ export function client({ token, repo, dryRun = false, log = console.error, fetch
       log(`[dry run] ${method} ${path}${body ? ` ${JSON.stringify(body)}` : ''}`);
       return null;
     }
-    const res = await fetchImpl(url, {
-      method,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2022-11-28',
-        ...(body ? { 'Content-Type': 'application/json' } : {}),
-      },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    const left = res.headers?.get?.('x-ratelimit-remaining');
-    if (left != null) remaining = Number(left);
-    if (!res.ok) {
-      const err: HttpError = new Error(`${method} ${path}: ${res.status} ${await res.text()}`);
-      err.status = res.status;
-      throw err;
+    for (let attempt = 1; ; attempt++) {
+      const res = await fetchImpl(url, {
+        method,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28',
+          ...(body ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      const left = res.headers?.get?.('x-ratelimit-remaining');
+      if (left != null) remaining = Number(left);
+      // GitHub's 5xx usually pass in a moment. Only a read is asked again: a write may have happened all the same.
+      if (res.status >= 500 && method === 'GET' && attempt < 3) {
+        await new Promise((r) => setTimeout(r, 500 * attempt));
+        continue;
+      }
+      if (!res.ok) {
+        const err: HttpError = new Error(`${method} ${path}: ${res.status} ${await res.text()}`);
+        err.status = res.status;
+        throw err;
+      }
+      return res.status === 204 ? null : res.json();
     }
-    return res.status === 204 ? null : res.json();
   }
 
   /**
