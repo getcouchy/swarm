@@ -607,7 +607,7 @@ export function reviewProvider(review: ReviewLike): string | null {
 }
 
 /**
- * Ends the approval reviewed.mjs gives a PR whose verdict is `ok`. It echoes
+ * Ends the approval jobs/reviewed.ts gives a PR whose verdict is `ok`. It echoes
  * that verdict and is none of its own: its App may be named like an agent's.
  * Leaving out an approval can only hold a PR, so anyone writing it is harmless.
  */

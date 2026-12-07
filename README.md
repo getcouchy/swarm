@@ -34,12 +34,8 @@ work does (`functions/`), the work items in a tracker (`trackers/`: Linear's in
 `npm test` (`node --test`, no dependencies).
 
 The tools are TypeScript, which Node 22.18 and later runs as it is: there is
-no build. Run the `.ts`. The `.mjs` files at the top (`agent.mjs`, `bots.mjs`,
-`sweep.mjs`…) are shims for callers that still name them: each checks the
-Node version, says on stderr which `.ts` to run instead, and runs it. They go
-once nothing runs them ([the spec](docs/specs/2026-11-30-typescript.md),
-"Taking the shims out"). `npm run typecheck` checks the types, after `npm ci`;
-nothing else needs `node_modules`.
+no build. `npm run typecheck` checks the types, after `npm ci`; nothing else
+needs `node_modules`.
 
 ## Using it in a tick
 

@@ -141,8 +141,8 @@ export async function reportAll(
 /** status(), for callers that want only the line to log. */
 export const report = async (gh: CodeHost, pr: PullRequest, opts?: StatusOptions) => (await status(gh, pr, opts)).line;
 
-/** The command line: what the .mjs shim and a direct run call. `self` is the file the caller ran. */
-export async function main(argv: string[], { self }: { self: URL } = { self: new URL(import.meta.url) }) {
+/** The command line. */
+export async function main(argv: string[]) {
   const startedAt = Date.now();
   // Settings the roles don't agree with stop this job, as they stop every agent.ts command and the
   // sweep: never left running alone, deciding who merges from what's left of them.
@@ -172,4 +172,4 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
   if (!number && !failed.length && await pushRun({ fill, job: 'swarm_reviewed', repository: gh.repo })) console.log('Pushed metrics.');
 }
 
-if (isEntry(import.meta)) await main(process.argv.slice(2), { self: new URL(import.meta.url) });
+if (isEntry(import.meta)) await main(process.argv.slice(2));

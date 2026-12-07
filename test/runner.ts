@@ -21,7 +21,7 @@ export function roleNamed(name: string = 'general', { ceiling, minutes }: { ceil
 }
 
 /** A Runner from what a test writes: the role by its name, the times beside it, the rest as given. */
-export const runnerOf = ({ role, ceiling, minutes, can = new Set(), entry = 'agent.mjs', ...rest }: Untyped): Untyped =>
+export const runnerOf = ({ role, ceiling, minutes, can = new Set(), entry = 'agent.ts', ...rest }: Untyped): Untyped =>
   ({ ...rest, can, entry, role: roleNamed(role, { ceiling, minutes }) });
 
 /** commands.ts's run(), with its context written as the tests write it. */

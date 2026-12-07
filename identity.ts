@@ -13,7 +13,6 @@
 
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isValidProvider } from './lib/rules.ts';
 import { isEntry } from './lib/entry.ts';
@@ -32,24 +31,7 @@ function setHelper(agent: string | undefined) {
   git('--add', HELPER, helperFor(agent));
 }
 
-/**
- * A helper an older git-setup wrote names bots.mjs, the shim: make this clone's
- * name this file instead (docs/specs/2026-11-30-typescript.md, "Taking the shims
- * out"). It is one write, so the config never stands without its helper, and it
- * is never the credential's cost: a config that can't be written now (another
- * git holds its lock, it is read-only, git ran the helper outside the clone) is
- * mended the next time. It says nothing, since git shows a helper's stderr to
- * the user.
- */
-function mendHelper(agent: string | undefined) {
-  const quiet = (...a: string[]) => execFileSync('git', ['config', '--local', ...a], { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' });
-  try {
-    if (!quiet('--get-all', HELPER).includes('bots.mjs')) return; // the helper that names it isn't this clone's own
-    quiet('--replace-all', HELPER, helperFor(agent), 'bots\\.mjs');
-  } catch { /* next time */ }
-}
-
-async function run(argv: string[], env: NodeJS.ProcessEnv, self: URL) {
+async function run(argv: string[], env: NodeJS.ProcessEnv) {
   const [cmd, ...rest] = argv;
   const [agent, ...more] = rest.filter((a) => !a.startsWith('--'));
   if (agent && cmd !== 'git-credential' && !isValidProvider(agent)) {
@@ -74,15 +56,10 @@ async function run(argv: string[], env: NodeJS.ProcessEnv, self: URL) {
       // git runs "<helper> get|store|erase" with the request on stdin.
       const action = more.at(-1) ?? agent;
       const named = agent && agent !== action ? agent : undefined;
-      try {
-        if (action !== 'get') return;
-        const request = fs.readFileSync(0, 'utf8');
-        const id = resolveIdentity(named, env);
-        process.stdout.write(credentialAnswer(request, (await installationToken(id, { org: orgOf(env), cache: tokenCache(id, env) })).token));
-      } finally {
-        // Run through bots.mjs, the shim: the answer first, then the config that names it mends itself.
-        if (basename(fileURLToPath(self)) === 'bots.mjs') mendHelper(named);
-      }
+      if (action !== 'get') return;
+      const request = fs.readFileSync(0, 'utf8');
+      const id = resolveIdentity(named, env);
+      process.stdout.write(credentialAnswer(request, (await installationToken(id, { org: orgOf(env), cache: tokenCache(id, env) })).token));
       return;
     }
     default:
@@ -91,14 +68,14 @@ async function run(argv: string[], env: NodeJS.ProcessEnv, self: URL) {
   }
 }
 
-/** The command line: what the bots.mjs shim and a direct run call. `self` is the file the caller ran. */
-export async function main(argv: string[], { self }: { self: URL } = { self: new URL(import.meta.url) }) {
+/** The command line. */
+export async function main(argv: string[]) {
   try {
-    await run(argv, process.env, self);
+    await run(argv, process.env);
   } catch (e) {
     console.error(`identity: ${(e as Error).message}`);
     process.exit(1);
   }
 }
 
-if (isEntry(import.meta)) await main(process.argv.slice(2), { self: new URL(import.meta.url) });
+if (isEntry(import.meta)) await main(process.argv.slice(2));

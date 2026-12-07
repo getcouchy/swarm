@@ -170,9 +170,8 @@ export function toolsFromMain(cwd: string = toolsDir, { main = 'main', remote = 
 /**
  * For a copy run from origin/main (toolsFromMain()): bring the clone it was
  * handed off from forward, so that clone's next command runs its own, current
- * tools. An old clone can't be changed, and it hands every command to the copy
- * by the copy's agent.ts; this ends that once, from the new side
- * (docs/specs/2026-11-30-typescript.md, "Taking the shims out"). It moves the
+ * tools. A stale clone hands every command to the copy by the copy's agent.ts;
+ * this ends that once, from the new side. It moves the
  * clone only as sync() moves a checkout: a clean main or detached head, and only
  * forward.
  *

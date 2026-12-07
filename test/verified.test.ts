@@ -1,6 +1,6 @@
 // node --test
 // The verified commit (lib/verified.ts): what holds it, what lets it go, and
-// how the desk and `agent.mjs verified` carry it from the sweep to a reader.
+// how the desk and `agent.ts verified` carry it from the sweep to a reader.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readVerified, readWaiting, trackVerified, verifiedLine, verifiedMarkers } from '../lib/verified.ts';
@@ -108,7 +108,7 @@ test('GitHub not answering costs the commit, never the sweep, and the records ar
   assert.deepEqual(verifiedMarkers({ waiting, verified }).length, 1, 'only the records are written; the last commit recorded is not replaced by nothing');
 });
 
-test('the desk carries the sentence and the markers, and agent.mjs verified reads them back', async () => {
+test('the desk carries the sentence and the markers, and agent.ts verified reads them back', async () => {
   const gh = repo({ items: { 'COU-1': item('COU-1', 'qa') } });
   const found = await trackVerified(gh, { merges: [merge('COU-1', 60, 10)], now: NOW });
   const body = deskBody([], NOW, null, found);
@@ -123,7 +123,7 @@ test('the desk carries the sentence and the markers, and agent.mjs verified read
   // On a work item the markers are in the desk's state comment.
   const desk = { number: 'COU-90', body: 'What the agents are behind on.', labels: L('swarm/desk') };
   const client = (comments) => ({ repo: 'getcouchy/couchy', openIssues: async (labels = []) => (labels.includes('swarm/desk') ? [desk] : []), comments: async () => comments, openPulls: async () => [] });
-  const ctx = { me: undefined, can: new Set(), role: 'general', ceiling: 45, minutes: 20, entry: 'agent.mjs' };
+  const ctx = { me: undefined, can: new Set(), role: 'general', ceiling: 45, minutes: 20, entry: 'agent.ts' };
   const { out, event } = await run('verified', [], { clients: [client([{ body: `The Agent sweep reads this back.\n\n${stored(found)}` }])], ...ctx });
   assert.deepEqual([out.repo, out.commit, out.behind, out.heldBy], ['getcouchy/couchy', 'before-m60', 23, [{ item: 'COU-1', pull: 60, why: 'not walked' }]]);
   assert.equal(event, null, 'reading is no event');

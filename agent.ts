@@ -64,7 +64,7 @@
 // GitHub requests left (commands.ts).
 
 import { spawnSync } from 'node:child_process';
-import { basename, dirname, relative, resolve } from 'node:path';
+import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { run, UsageError, writeEvent } from './lib/commands.ts';
 import { reposFromEnv } from './lib/hosts/index.ts';
@@ -80,21 +80,14 @@ import { isEntry } from './lib/entry.ts';
 
 /**
  * How the agent ran this script, for the `then` commands it prints: the file it
- * ran (the .mjs shim while there is one), from where it ran it. A copy run from
+ * ran, from where it ran it. A copy run from
  * origin/main is handed the original's path in SWARM_ENTRY.
  */
 export const entryOf = (self: URL, { cwd = process.cwd(), env = process.env }: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) =>
   env.SWARM_ENTRY || relative(cwd, fileURLToPath(self));
 
-/**
- * The shim the agent ran (agent.mjs), else null: read off how it ran this
- * script (entryOf()), so a copy run from origin/main still says what the agent
- * typed in its own clone.
- */
-export const viaOf = (entry: string) => (entry.endsWith('.mjs') ? basename(entry) : null);
-
-/** The command line: what the .mjs shim and a direct run call. `self` is the file the caller ran. */
-export async function main(argv: string[], { self }: { self: URL } = { self: new URL(import.meta.url) }) {
+/** The command line. */
+export async function main(argv: string[]) {
   const [cmd, ...args] = argv;
   let roles: Roles;
   try {
@@ -125,9 +118,7 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
   }
   // How the agent ran this script, for the `then` commands it prints; a copy run
   // from origin/main is handed the original's path.
-  const entry = entryOf(self);
-  // The shim a command came through, for its event line, until the shims go: what shows they've no callers left.
-  const via = viaOf(entry);
+  const entry = entryOf(new URL(import.meta.url));
   // A copy run from origin/main for an old clone: it brings that clone forward, so the handing off stops.
   // A clone it has to leave alone hears so once, by a note the copy keeps in its own directory.
   if (process.env.AGENT_TOOLS_FROM_MAIN && process.env.SWARM_ENTRY) {
@@ -170,7 +161,7 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
   let result;
   try {
     // Only `verified` runs without a name, and it reads none.
-    result = await run(cmd ?? '', args, { clients, me: me ?? '', can, role, entry, checkout, swarm: toolsCommit(), via });
+    result = await run(cmd ?? '', args, { clients, me: me ?? '', can, role, entry, checkout, swarm: toolsCommit() });
   } catch (e) {
     if (!(e instanceof UsageError)) throw e;
     console.error(e.message);
@@ -182,4 +173,4 @@ export async function main(argv: string[], { self }: { self: URL } = { self: new
   if (out.claimed === false || out.labelled === false || out.commit === null) process.exit(1);
 }
 
-if (isEntry(import.meta)) await main(process.argv.slice(2), { self: new URL(import.meta.url) });
+if (isEntry(import.meta)) await main(process.argv.slice(2));
