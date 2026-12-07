@@ -31,7 +31,9 @@ instructions to every scheduled tick, as if they were in your prompt.
    follow them exactly. Where they differ from this file, they win, except
    for your name.
 5. If the sandbox has the `{{BOT}}_BOT_*` variables, run
-   `eval "$(node ../swarm/identity.ts env)"` and `node ../swarm/identity.ts git-setup`.
+   `eval "$(node ../swarm/identity.ts env)"` and `node ../swarm/identity.ts git-setup`,
+   unless it sets `GITHUB_TOKEN_COMMAND`: then a tick runner already gives git, `gh`
+   and `agent.ts` your bot's token, fresh for each command.
    The work items are in Linear (PROTOCOL.md, "Where the work is"); the
    sandbox's `LINEAR_CLIENT_ID` and `LINEAR_CLIENT_SECRET` reach it. With
    those and a GitHub token, drive the tick from the `<repo>` checkout

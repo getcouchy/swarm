@@ -1,7 +1,9 @@
 // The CodeHost for GitHub (hosts/types.ts): a small REST and GraphQL client for
-// the agent tools. fromEnv() reads GITHUB_TOKEN (or GH_TOKEN); DRY_RUN=true logs
-// writes without making them. hosts/index.ts picks it by the `host` setting.
+// the agent tools. fromEnv() takes its token from GITHUB_TOKEN_COMMAND when that is
+// set, else GITHUB_TOKEN (or GH_TOKEN); DRY_RUN=true logs writes without making
+// them. hosts/index.ts picks it by the `host` setting.
 
+import { execSync } from 'node:child_process';
 import { BASE_BRANCH, MERGE_METHOD, bodyBlockers, oldName, verdictIn } from '../../rules.ts';
 import type { CodeHost } from '../types.ts';
 import type { GitHubPull } from './types.ts';
@@ -295,11 +297,37 @@ export function client({ token, repo, dryRun = false, log = console.error, fetch
   };
 }
 
-/** The client for one repository, from the environment: its token, and DRY_RUN. Exits 2 without a token. */
+// The token GITHUB_TOKEN_COMMAND printed, once per process: every repository's client shares it.
+let commandToken: { command: string; token: string } | null = null;
+
+/**
+ * The GitHub token from the environment. GITHUB_TOKEN_COMMAND, when set, is a
+ * command that prints one: a tick runner sets it to mint a GitHub App's
+ * installation token, which lasts an hour, fresh for each command an agent runs.
+ * It wins over GITHUB_TOKEN and GH_TOKEN, which are fixed for the whole run. A
+ * command that fails falls back to them, said on stderr. "" when there is none.
+ */
+export function tokenFromEnv(env: NodeJS.ProcessEnv = process.env, run: (command: string) => string = (c) => execSync(c, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], timeout: 30_000 })): string {
+  const command = env.GITHUB_TOKEN_COMMAND?.trim();
+  if (command) {
+    if (commandToken?.command === command) return commandToken.token;
+    try {
+      const token = run(command).trim();
+      if (!token) throw new Error('it printed nothing');
+      commandToken = { command, token };
+      return token;
+    } catch (e) {
+      console.error(`GITHUB_TOKEN_COMMAND (${command}) failed: ${(e as Error).message.split('\n')[0]}; using GITHUB_TOKEN or GH_TOKEN instead.`);
+    }
+  }
+  return env.GITHUB_TOKEN || env.GH_TOKEN || '';
+}
+
+/** The client for one repository, from the environment: its token (tokenFromEnv), and DRY_RUN. Exits 2 without a token. */
 export function fromEnv(repo: string, env: NodeJS.ProcessEnv = process.env): CodeHost {
-  const token = env.GITHUB_TOKEN || env.GH_TOKEN;
+  const token = tokenFromEnv(env);
   if (!token) {
-    console.error('GITHUB_TOKEN (or GH_TOKEN) is required. Without a token, follow "By hand" in PROTOCOL.md.');
+    console.error('GITHUB_TOKEN (or GH_TOKEN, or GITHUB_TOKEN_COMMAND) is required. Without a token, follow "By hand" in PROTOCOL.md.');
     process.exit(2);
   }
   return client({ token, repo, dryRun: env.DRY_RUN === 'true' });
