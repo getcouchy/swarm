@@ -89,7 +89,9 @@ export interface CodeHost {
   closedPulls(): Promise<PullRequest[]>;
   pull(n: number): Promise<PullRequest>;
   reviews(n: number): Promise<Review[]>;
-  createReview(n: number, body: string): Promise<unknown>;
+  /** A verdict approves or requests changes; the host throws with `status` 422 where this account may not (its own PR). */
+  createReview(n: number, body: string, verdict?: 'ok' | 'changes'): Promise<unknown>;
+  dismissReview(n: number, id: number, message: string): Promise<unknown>;
   checks(sha: string): Promise<CheckRun[]>;
   allChecks(sha: string): Promise<CheckRun[]>;
   commit(sha: string): Promise<Commit>;

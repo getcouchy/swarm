@@ -71,7 +71,10 @@ read, Metadata read. Once the settings' `merge.keptBy` is `tools` (and no
 role runs the `auto-merge` function), the sweep and `reviewed.mjs` turn
 auto-merge on and off themselves, and GitHub lets only an account that may
 merge do that: give the App Contents write first. Until it has it, they list
-each PR they couldn't change on the Agent desk. A script of yours that writes an org project also needs
+each PR they couldn't change on the Agent desk. `reviewed.mjs` also approves
+each agent's PR its verdict passes (an agent can't approve one its own bot
+opened) and dismisses the swarm's approvals on a `changes`, with Pull requests
+write. A script of yours that writes an org project also needs
 the organization permission Projects write. Install it on the repository in
 `github.repository`, on every repository a job names as its `repository`, and
 on any private repository a job names as its `source`, and generate a private

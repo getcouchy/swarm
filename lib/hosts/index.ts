@@ -10,7 +10,7 @@ import type { CodeHost } from './types.ts';
 
 /** Every method and field a code host has; hostContract checks each. */
 export const HOST_METHODS: readonly (keyof CodeHost)[] = [
-  'repo', 'dryRun', 'rateLimitRemaining', 'openPulls', 'closedPulls', 'pull', 'reviews', 'createReview', 'checks', 'allChecks', 'commit',
+  'repo', 'dryRun', 'rateLimitRemaining', 'openPulls', 'closedPulls', 'pull', 'reviews', 'createReview', 'dismissReview', 'checks', 'allChecks', 'commit',
   'branchHead', 'fileText', 'countMerged',
   'compare', 'contains', 'createBranch', 'mergeBranch', 'createPull', 'createCommit', 'markReady', 'statuses', 'setStatus', 'requiredChecks', 'enableAutoMerge', 'disableAutoMerge', 'openIssues', 'labelled',
   'issue', 'addLabel', 'removeLabel', 'comments', 'comment', 'editComment', 'events', 'blockers', 'subIssues', 'labels', 'ensureLabel',

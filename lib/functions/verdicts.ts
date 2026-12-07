@@ -1,5 +1,6 @@
 // What a function that gives a verdict on a pull request shares (review):
-// `done` posts the verdict as a PR review that ends with the agent's marker,
+// `done` posts the verdict as a PR review that approves or requests changes
+// (a comment where GitHub won't have that) and ends with the agent's marker,
 // so nobody writes it by hand. Written by hand, a marker counts the same.
 // ui-review, whose verdict goes on a work item, takes its arguments from here.
 
@@ -29,7 +30,15 @@ export function verdictCompletion(fn: string): Completion {
     const text = bodyText(body, readFile);
     if (!text) throw new FunctionUsage(declared.flags.body.message);
     if (typeof ref !== 'number') throw new FunctionUsage(`done --as=${fn} is for a pull request, not ${ref}.`);
-    await client.createReview(ref, `${text}\n\n${verdictMarker(me, fn, verdict)}`);
+    const review = `${text}\n\n${verdictMarker(me, fn, verdict)}`;
+    try {
+      await client.createReview(ref, review, verdict);
+    } catch (e) {
+      // GitHub won't let a PR's author approve or request changes, as when an agent reviews
+      // a PR its own bot opened: a comment's marker carries the verdict, and reviewed.ts approves.
+      if ((e as { status?: number }).status !== 422) throw e;
+      await client.createReview(ref, review);
+    }
     return { pull: ref, reviewed: true, verdict };
   });
 }

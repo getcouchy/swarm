@@ -13,14 +13,17 @@
 // keeps each PR's as it posts the status (lib/automerge.ts), so a PR set to
 // merge waits minutes, not the sweep's ten; that needs a token that may merge.
 //
-// Needs GITHUB_TOKEN (statuses write, pull requests read) and GITHUB_REPOSITORY;
+// It also keeps each agent's PR's GitHub approval with its verdict (approvalLine):
+// an agent can't approve a PR its own bot opened, so this job's App does.
+//
+// Needs GITHUB_TOKEN (statuses write, pull requests write) and GITHUB_REPOSITORY;
 // REVIEWED_CREATOR is optional (see status). A run over every pull request
 // ends by pushing each one's status as a Prometheus metric (docs/metrics.md)
 // when SWARM_PUSHGATEWAY_URL is set.
 
 import { hostFromEnv } from './lib/hosts/index.ts';
 import { pushRun } from './lib/metrics.ts';
-import { REVIEWED, checkToWaitFor, isReviewable, isSwarmPull, reviewedStatus } from './lib/rules.ts';
+import { APPROVAL, REVIEWED, checkToWaitFor, handsOff, isApproval, isReviewable, isSwarmPull, lastVerdict, markerIn, reviewedStatus } from './lib/rules.ts';
 import { autoMergeWanted, keepAutoMerge, toolsKeepAutoMerge } from './lib/automerge.ts';
 import { rolesFrom } from './lib/roles/index.ts';
 import type { Roles } from './lib/roles/index.ts';
@@ -45,7 +48,8 @@ export async function status(
 ): Promise<{ line: string; state: string }> {
   const reviews = await gh.reviews(pr.number);
   // Every function some role runs that gates a merge has its part: today the review's verdict.
-  let want = reviewedStatus(pr, reviews, gates);
+  const gated = reviewedStatus(pr, reviews, gates);
+  let want = gated;
   if (want.state === 'success' && isReviewable(pr)) {
     const required = await gh.requiredChecks(pr.base?.ref);
     const wait = required.length ? checkToWaitFor(required, await gh.allChecks(pr.head.sha)) : null;
@@ -56,8 +60,35 @@ export async function status(
   let line = `#${pr.number}: ${want.state} (${want.description})`;
   if (have?.state === want.state && have.description === want.description) line += ', unchanged';
   else await gh.setStatus(pr.head.sha, { ...want, context: REVIEWED, target_url: pr.html_url });
+  line += await approvalLine(gh, pr, reviews, gated.state);
   if (keepMerge) line += await mergeLine(gh, pr, reviews);
   return { line, state: want.state };
+}
+
+/**
+ * Keep an agent's or review-only PR's GitHub approval with its verdict, and say
+ * what changed for its line; '' when nothing did. An agent can't approve a PR
+ * its own bot opened, so this approves one whose gates are all green (`gate`,
+ * before any wait for checks) and that nobody has approved since its latest
+ * review verdict, and dismisses the swarm's approvals once that verdict is `changes`.
+ * Like mergeLine, an error is said on the line and fails nothing.
+ */
+async function approvalLine(gh: CodeHost, pr: PullRequest, reviews: Review[], gate: string): Promise<string> {
+  if (!isReviewable(pr) || handsOff(pr)) return '';
+  try {
+    const last = lastVerdict(pr, reviews);
+    if (last?.verdict === 'changes') {
+      // The swarm's approvals: this job's and the agents' own. A person's stays theirs.
+      const ours = reviews.filter((r) => isApproval(r) || (r.state === 'APPROVED' && markerIn(r.body)?.verdict));
+      for (const r of ours) await gh.dismissReview(pr.number, r.id, 'The latest review asks for changes.');
+      return ours.length ? `; ${ours.length} approval(s) dismissed` : '';
+    }
+    if (gate !== 'success' || !last || reviews.some((r) => r.state === 'APPROVED' && r.submitted_at >= last.at)) return '';
+    await gh.createReview(pr.number, `The latest review verdict is \`ok\`.\n\n${APPROVAL}`, 'ok');
+    return '; approved';
+  } catch (e) {
+    return `; approval not kept: ${(e as Error).message.split('\n')[0]}`;
+  }
 }
 
 /**
