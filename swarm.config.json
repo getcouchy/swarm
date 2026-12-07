@@ -60,7 +60,7 @@
   "moved": "moved.json",
   "notes": "notes",
   "roles": {
-    "general": { "functions": ["fix", "review", "resume", "start"], "aliases": ["all", "regular"] },
+    "general": { "functions": ["fix", "resume", "start"], "aliases": ["all", "regular"] },
     "builder": { "functions": ["fix", "resume", "start"], "scope": "focus-first", "aliases": ["focus"] },
     "reviewer": { "functions": ["review"] },
     "pm": { "functions": ["breakdown"], "aliases": ["task-breakdown", "shape", "shaping"] },
