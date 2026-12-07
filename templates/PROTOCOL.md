@@ -145,7 +145,7 @@ label, not the lock, is what lets the swarm review, fix and merge it.
 Put it on every PR you open.
 
 A person who wants the agents' review on their own PR, and nothing more, puts
-`{{l.reviewOnly}}` on it. Review it like any other (step {{step:review}}), and the
+`{{l.reviewOnly}}` on it. Review it like any other{{#if step.review}} (step {{step:review}}){{/if}}, and the
 `{{status}}` check holds it to your verdict, but it stays with its author: never
 push to it, fix it, continue it, or turn its auto-merge on or off. It wins
 over `{{l.pr}}` when a PR carries both.
@@ -729,8 +729,8 @@ order above decides.
 {{/if}}
 When nothing in focus{{#if role.ui}} or back from {{state.qa}}{{/if}} can be claimed (all held, blocked, or needing what you
 lack), start nothing.{{#if role.builder.focusFirst}} A builder is the exception: with nothing in focus left for it
-to do, it takes work outside focus (see "Builder ticks").{{/if}} Focus changes nothing in {{step-range:fix:review}}: PRs that need
-work{{#if merge.byTicks}}, auto-merge{{/if}} and reviews still come first, in or out of focus. Only the
+to do, it takes work outside focus (see "Builder ticks").{{/if}} Focus changes nothing before step {{step:resume}}: pull request
+work still comes first, in or out of focus. Only the
 owner plans the sprint, sets priorities, and adds or removes the label.
 
 {{#if role.builder}}
@@ -762,6 +762,12 @@ PRs in focus{{#if role.builder.focusFirst}} while there is work in focus for it 
 the reviewing, and they review a PR that is in focus (it closes, or is part
 of, a work item in focus) before any other, so the builders' work merges without
 waiting behind the rest.
+
+{{/if}}
+{{#if role.reviewer}}
+## Reviewer ticks
+
+{{steps:reviewer}}
 
 {{/if}}
 ## PM ticks

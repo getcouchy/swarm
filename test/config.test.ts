@@ -191,7 +191,7 @@ test('roles: general, builder, pm and architect, under the names they had before
   assert.equal(roleOf('architekt'), null, 'a role that isn\'t one is not a general tick');
   const run = spawnSync(process.execPath, ['agent.mjs', 'next', '--look'], { cwd: root, env: { PATH: process.env.PATH, AGENT_NAME: 'codex', AGENT_ROLE: 'architekt', AGENT_NO_SYNC: '1' }, encoding: 'utf8' });
   assert.equal(run.status, 2);
-  assert.match(run.stderr, /AGENT_ROLE=architekt: no such role.*general, builder, pm, architect/);
+  assert.match(run.stderr, /AGENT_ROLE=architekt: no such role.*general, builder, .*pm, architect/);
 });
 
 test('agent.mjs roles prints the roles, with no name or token needed', () => {
@@ -326,7 +326,7 @@ test('render: who keeps auto-merge right follows the roles, and the steps renumb
   assert.match(protocol, /No agent turns auto-merge on or off\. The sweep does/);
   assert.match(protocol, /\n5\. \*\*Start one new work item in focus\*\*/);
   assert.match(protocol, /Step 5 starts only work in focus/);
-  assert.match(protocol, /Focus changes nothing in steps 1 to 3:/);
+  assert.match(protocol, /Focus changes nothing before step 4: pull request\nwork still comes first/);
   assert.match(tick, /leave auto-merge alone/);
   const ticks = renderDocument('PROTOCOL.md', resolveConfig(acme), root);
   assert.match(ticks, /\n3\. \*\*Keep auto-merge right\.\*\*/);

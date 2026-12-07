@@ -43,7 +43,7 @@ instructions to every scheduled tick, as if they were in your prompt.
 
 ## The tick
 
-Your prompt says which role you run as (PROTOCOL.md, "Roles"): "run your tick" or "run your general tick" (a general tick; once `all` or `regular`), "run your builder tick" (PROTOCOL.md, "Builder ticks"; set `AGENT_ROLE=builder`; once `focus`), "run your pm tick" (PROTOCOL.md, "PM ticks"; set `AGENT_ROLE=pm`; once `task-breakdown`, `shape` or `shaping`), "run your architect tick" (PROTOCOL.md, "Architect ticks"; set `AGENT_ROLE=architect`) or "run your ui tick" (PROTOCOL.md, "UI ticks"; set `AGENT_ROLE=ui`).
+Your prompt says which role you run as (PROTOCOL.md, "Roles"): "run your tick" or "run your general tick" (a general tick; once `all` or `regular`), "run your builder tick" (PROTOCOL.md, "Builder ticks"; set `AGENT_ROLE=builder`; once `focus`), "run your reviewer tick" (PROTOCOL.md, "Reviewer ticks"; set `AGENT_ROLE=reviewer`), "run your pm tick" (PROTOCOL.md, "PM ticks"; set `AGENT_ROLE=pm`; once `task-breakdown`, `shape` or `shaping`), "run your architect tick" (PROTOCOL.md, "Architect ticks"; set `AGENT_ROLE=architect`) or "run your ui tick" (PROTOCOL.md, "UI ticks"; set `AGENT_ROLE=ui`).
 Where your sandbox sets `AGENT_ROLE` already (a tick runner sets it from the
 tick's settings), that is your role: leave it as it is. If your prompt names a
 different role (a name a role had once is that role), don't pick one: run
@@ -59,7 +59,7 @@ that belongs to another than `<repo>`, clone that repository beside `<repo>`
 (once, with the same care as step 2) before you work in it.
 
 A general tick: fix `swarm/pr` PRs that need it,
-review, carry on unfinished drafts, then start one new work item from Todo,
+carry on unfinished drafts, then start one new work item from Todo,
 taking the first step that applies and repeating until the tick ends.
 
 **Never merge by hand or around a failing check**, and leave auto-merge alone:
