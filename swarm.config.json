@@ -42,7 +42,7 @@
   },
   "uiReview": { "verdicts": "qa-verdict" },
   "merge": { "method": "squash", "keptBy": "tools" },
-  "tick": { "minutes": 20, "ceiling": 45 },
+  "tick": { "minutes": 30, "ceiling": 60 },
   "sweep": { "claimMinutes": 90, "readyHours": 4, "reviewHours": 4, "uiReviewHours": 12, "fixHours": 2, "holdHours": 24, "heartbeatHours": 8 },
   "suppressions": { "file": "app/eslint-suppressions.json", "escapeLabel": "suppressions/keep", "stallDays": 21 },
   "bots": { "prefix": "couchy-", "org": "getcouchy", "env": "COUCHY" },
