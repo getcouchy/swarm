@@ -182,6 +182,26 @@ test('GitHub keeps the code host contract', async () => {
   await hostContract((opts) => client({ token: 't', repo: REPO, ...opts }));
 });
 
+test('GitHub\'s 5xx on a read is asked again; a write is not, and a read gives up after three', async () => {
+  const calls: string[] = [];
+  let fails = 1;
+  const fetchImpl = (async (url: string, init: Untyped) => {
+    calls.push(`${init.method} ${url}`);
+    if (init.method === 'GET' && fails-- <= 0) return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ object: { sha: 'abc' } }) };
+    return { ok: false, status: 502, headers: { get: () => null }, text: async () => 'Server Error' };
+  }) as unknown as typeof fetch;
+  const gh = client({ token: 't', repo: REPO, fetchImpl });
+  assert.equal(await gh.branchHead('main'), 'abc');
+  assert.equal(calls.length, 2);
+  calls.length = 0;
+  await assert.rejects(gh.addLabel(1, 'x'), { status: 502 });
+  assert.equal(calls.length, 1, 'a write that may have happened is not made twice');
+  calls.length = 0;
+  fails = 9;
+  await assert.rejects(gh.branchHead('main'), { status: 502 });
+  assert.equal(calls.length, 3);
+});
+
 test('a host from an environment is for that environment\'s home repository', async () => {
   // The repository and the token come from the one `env`, whatever this process's own names.
   const mine = process.env.GITHUB_REPOSITORY;
