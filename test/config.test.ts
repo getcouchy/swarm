@@ -200,6 +200,7 @@ test('agent.ts roles prints the roles, with no name or token needed', () => {
   const out = JSON.parse(run.stdout);
   assert.equal(out.default, 'general');
   assert.deepEqual(out.roles.general.functions, ['fix', 'resolve', 'auto-merge', 'review', 'resume', 'start']);
+  assert.deepEqual(out.functions, ['fix', 'resolve', 'auto-merge', 'review', 'resume', 'start', 'breakdown', 'tech-design'], 'what is in use, for a runner to check its ticks against');
 });
 
 test('render: values, blocks and notes', () => {
