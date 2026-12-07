@@ -682,6 +682,9 @@ every `swarm/pr` PR. What they couldn't change is listed on the Agent desk.
 - **The verdict.** Give `ok` when the PR meets its work item's acceptance criteria
   and what remains is small enough to note for a follow-up. Give `changes`
   only for something that must be fixed before it ships, and say exactly what.
+  `done` posts `ok` as a GitHub approval and `changes` as a change request;
+  where GitHub won't take one from you (your bot opened the PR) it posts a
+  comment, and the job that posts `reviewed` approves once the PR is green.
 - **Never merge by hand, and never around a failing or unfinished check.**
   Auto-merge is the only way an agent merges.
 

@@ -69,7 +69,7 @@ export interface Client extends ClientReads {
   comment(ref: Ref, body: string): Promise<unknown>;
   editComment(id: string | number, body: string): Promise<unknown>;
   setStage(key: Key, stage: Stage): Promise<Stage>;
-  createReview(n: number, body: string): Promise<unknown>;
+  createReview(n: number, body: string, verdict?: 'ok' | 'changes'): Promise<unknown>;
   setStatus(sha: string, status: CommitStatus): Promise<unknown>;
   enableAutoMerge(n: number, method?: MergeMethod): Promise<unknown>;   // by number: the adapter finds its own id
   disableAutoMerge(n: number): Promise<unknown>;

@@ -134,13 +134,14 @@ async function hostContract(make: (opts: { fetchImpl: typeof fetch; dryRun?: boo
   await host.addLabel(40, 'swarm/hold');
   await host.comment(40, 'Holding.');
   await host.setStatus('sha40', { state: 'success', context: 'reviewed', description: 'Reviewed ok' });
-  await host.createReview(40, 'Meets its checks.');
+  await host.createReview(40, 'Meets its checks.', 'ok');
+  await host.dismissReview(40, 7, 'Changes asked.');
   await host.enableAutoMerge(40, 'squash');
   const writes = api.sent.slice(before);
   assert.deepEqual(writes.map((w) => `${w.method} ${w.path}`), [
-    'POST /repos/o/r/issues/40/labels', 'POST /repos/o/r/issues/40/comments', 'POST /repos/o/r/statuses/sha40', 'POST /repos/o/r/pulls/40/reviews', 'POST /graphql',
+    'POST /repos/o/r/issues/40/labels', 'POST /repos/o/r/issues/40/comments', 'POST /repos/o/r/statuses/sha40', 'POST /repos/o/r/pulls/40/reviews', 'PUT /repos/o/r/pulls/40/reviews/7/dismissals', 'POST /graphql',
   ], 'no read for the id of a PR it listed');
-  assert.deepEqual(writes.map((w) => w.body?.labels ?? w.body?.body ?? w.body?.state ?? w.body?.variables), [['swarm/hold'], 'Holding.', 'success', 'Meets its checks.', { id: 'PR_40', method: 'SQUASH' }]);
+  assert.deepEqual(writes.map((w) => w.body?.labels ?? w.body?.event ?? w.body?.message ?? w.body?.body ?? w.body?.state ?? w.body?.variables), [['swarm/hold'], 'Holding.', 'success', 'APPROVE', 'Changes asked.', { id: 'PR_40', method: 'SQUASH' }]);
 
   // A project's branch: made from a commit, the base branch merged into it (or a conflict said), and its PR opened.
   const branched = api.sent.length;

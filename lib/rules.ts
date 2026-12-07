@@ -607,6 +607,14 @@ export function reviewProvider(review: ReviewLike): string | null {
 }
 
 /**
+ * Ends the approval reviewed.mjs gives a PR whose verdict is `ok`. It echoes
+ * that verdict and is none of its own: its App may be named like an agent's.
+ * Leaving out an approval can only hold a PR, so anyone writing it is harmless.
+ */
+export const APPROVAL = '<!-- swarm: approval -->';
+export const isApproval = (r: ReviewLike) => r.state === 'APPROVED' && (r.body ?? '').includes(APPROVAL);
+
+/**
  * Reviews that count as a second pair of eyes on a PR: an agent's marked
  * review, or one from another account. An agent's review counts whatever its
  * name, the author's included: a review is written by a session that starts
@@ -619,7 +627,7 @@ export function reviewProvider(review: ReviewLike): string | null {
  */
 export function independentReviews<R extends ReviewLike>(pr: Pull, reviews: R[]): R[] {
   return reviews.filter((r) => {
-    if (r.state === 'PENDING' || r.state === 'DISMISSED') return false;
+    if (r.state === 'PENDING' || r.state === 'DISMISSED' || isApproval(r)) return false;
     if (!trustedAuthor(r)) return false;
     if (r.user?.type === 'Bot' && !agentFromLogin(r.user.login)) return false;
     return reviewProvider(r) ? true : r.user?.login !== pr.user?.login;

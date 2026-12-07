@@ -78,6 +78,8 @@ function fake({ issues = [], pulls = [], subIssues = {}, reviews = {}, checks = 
     comments: async (n) => comments[n] ?? [],
     comment: async (n, body) => { log.push(`comment ${n}`); (comments[n] ??= []).push({ id: Math.random(), body, created_at: ago(0), updated_at: ago(0) }); },
     editComment: async (id) => { log.push(`edit comment ${id}`); },
+    createReview: async (n, body, verdict) => { log.push(`review ${n} ${verdict ?? 'comment'}`); (reviews[n] ??= []).push({ id: Math.random(), body, state: verdict === 'ok' ? 'APPROVED' : 'COMMENTED', submitted_at: ago(0), user: { login: 'couchy-swarm[bot]', type: 'Bot' } }); },
+    dismissReview: async (n, id) => { log.push(`dismiss ${n}`); for (const r of reviews[n] ?? []) if (r.id === id) r.state = 'DISMISSED'; },
     events: async (n) => events[n] ?? [],
     reviews: async (n) => (reviews[n] ?? []).map(by),
     checks: async (sha) => checks[sha] ?? [],
@@ -186,7 +188,7 @@ test('one pull request whose verdict cannot be read costs its status, not the ot
   const { posted, failed } = await reportAll(gh, (await gh.openPulls()).map((p) => ({ ...p, state: 'open' })), { log: (l) => said.push(l), error: (l) => said.push(`ERROR ${l}`) });
   assert.deepEqual(posted, [{ number: 1, state: 'success' }, { number: 3, state: 'failure' }]);
   assert.deepEqual(failed, [2]);
-  assert.deepEqual(gh.log, ['status sha1 success', 'status sha3 failure'], 'the one that failed gets no status at all');
+  assert.deepEqual(gh.log, ['status sha1 success', 'review 1 ok', 'status sha3 failure'], 'the one that failed gets no status at all');
   assert.match(said[1], /^ERROR #2: 403/);
 });
 
@@ -741,7 +743,7 @@ test('reviewed status: the verdict and the hold labels, posted once', async () =
   const gh = fake({ pulls: [pr], reviews: { 40: [verdict('ok')] } });
   assert.match(await report(gh, pr), /#40: success/);
   assert.match(await report(gh, pr), /unchanged/);
-  assert.deepEqual(gh.log, ['status sha40 success']);
+  assert.deepEqual(gh.log, ['status sha40 success', 'review 40 ok'], 'approved once');
 });
 
 test("`reviewed` gates only what merges into main: a held, stacked pull request is not offered for merging", async () => {
@@ -848,7 +850,36 @@ test('reviewed status: with REVIEWED_CREATOR, another account\'s status does not
   const gh = fake({ pulls: [pr], reviews: { 41: reviews }, statuses: { sha41: [actions] } });
   assert.match(await report(gh, pr, { creator: '' }), /unchanged/);
   assert.match(await report(gh, pr, { creator: 'getcouchy-swarm[bot]' }), /#41: success \(Reviewed ok\)$/);
-  assert.deepEqual(gh.log, ['status sha41 success']);
+  assert.deepEqual(gh.log, ['review 41 ok', 'status sha41 success']);
+});
+
+test('reviewed.mjs approves what its verdict passes, which an agent may not, and dismisses the swarm\'s approvals on changes', async () => {
+  const pr: Untyped = pull(43, ['swarm/pr']);
+  const gh = fake({ pulls: [pr], reviews: { 43: [verdict('ok', 1)] } });
+  assert.match((await status(gh, pr)).line, /; approved$/);
+  const approval = (await gh.reviews(43)).at(-1);
+  assert.equal(approval.state, 'APPROVED');
+  assert.match(approval.body, /<!-- swarm: approval -->/);
+  assert.doesNotMatch((await status(gh, pr)).line, /approved/, 'approved once');
+  // Its approval is no verdict, though its App is named like an agent's.
+  assert.equal(reviewedStatus(pr, [approval]).state, 'pending');
+  // An agent's own approval since the verdict needs none of its own.
+  const agentOk = by({ body: '<!-- agent: grok verdict: ok -->', state: 'APPROVED', user: { login: 'couchy-grok[bot]', type: 'Bot' }, submitted_at: ago(0), id: 7 });
+  const own = fake({ pulls: [pr], reviews: { 43: [agentOk] } });
+  assert.doesNotMatch((await status(own, pr)).line, /approved/);
+  // A `changes` takes the swarm's approvals back; a person's stays.
+  const person = by({ body: 'LGTM', state: 'APPROVED', user: { login: 'writer', type: 'User' }, submitted_at: ago(2), id: 8 });
+  const back = fake({ pulls: [pr], reviews: { 43: [person, agentOk, approval, verdict('changes')] } });
+  const { line, state } = await status(back, pr);
+  assert.equal(state, 'failure');
+  assert.match(line, /; 2 approval\(s\) dismissed$/);
+  assert.deepEqual(back.log.filter((l) => l.startsWith('dismiss')), ['dismiss 43', 'dismiss 43']);
+  // Held, or a person's: nothing is approved.
+  for (const p of [pull(43, ['swarm/pr', 'swarm/hold']), pull(43, [])] as Untyped[]) {
+    const quiet = fake({ pulls: [p], reviews: { 43: [verdict('ok')] } });
+    await status(quiet, p);
+    assert.ok(!quiet.log.some((l) => l.startsWith('review')), JSON.stringify(p.labels));
+  }
 });
 
 test('with reviewed required, auto-merge goes on when the PR opens and stays on', async () => {
@@ -1759,14 +1790,14 @@ test('auto-merge moves to the sweep and reviewed.mjs once the tools keep it, and
   gh = board();
   const pr = (await gh.openPulls())[0];
   const { line } = await status(gh, pr, { keepMerge: true });
-  assert.match(line, /^#40: success \(Reviewed ok\); auto-merge on$/);
-  assert.deepEqual((await status(board(), pr, {})).line, '#40: success (Reviewed ok)', 'not while the ticks keep it');
+  assert.match(line, /^#40: success \(Reviewed ok\); approved; auto-merge on$/);
+  assert.deepEqual((await status(board(), pr, {})).line, '#40: success (Reviewed ok); approved', 'not while the ticks keep it');
   // A ready PR's checks are read, to see none failed; one not ready isn't, and an error is said on the line, not thrown.
   const asked = [];
   gh = board();
   gh.checks = async (sha) => { asked.push(sha); throw new Error('GitHub is down'); };
   const [ready, held] = await gh.openPulls();
-  assert.match((await status(gh, ready, { keepMerge: true })).line, /^#40: success \(Reviewed ok\); auto-merge not looked at: GitHub is down$/);
+  assert.match((await status(gh, ready, { keepMerge: true })).line, /^#40: success \(Reviewed ok\); approved; auto-merge not looked at: GitHub is down$/);
   await status(gh, { ...held, auto_merge: null, labels: L('swarm/pr', 'swarm/hold') }, { keepMerge: true });
   assert.deepEqual(asked, ['sha40'], 'a held PR would not be set to merge whatever its checks say');
 });
@@ -1806,13 +1837,19 @@ test('reviewed: every gate that applies has its part; red over waiting over gree
 test('done: a review is given by the tools, with its marker; a job with nothing to write takes the lock off', async () => {
   const posted = [];
   const gh = fake({ issues: [issue('COU-4', ['swarm/focus', 'swarm/agent/codex'])], pulls: [pull(21, ['swarm/pr'], { body: 'Closes COU-4' })] });
-  gh.createReview = async (n, body) => { posted.push([n, body]); };
+  gh.createReview = async (n, body, verdict) => { posted.push([n, body, verdict]); };
   const go = (args) => run('done', args, { clients: [gh], me: 'codex', can: new Set(), role: 'general', ceiling: 45, minutes: 20, entry: 'agent.mjs' });
   let { out, event } = await go(['21', '--verdict=ok', 'Meets', 'all', 'four', 'checks.']);
-  assert.deepEqual(posted, [[21, 'Meets all four checks.\n\n<!-- agent: codex verdict: ok -->']], 'a PR is the review\'s, unless --as says');
+  assert.deepEqual(posted, [[21, 'Meets all four checks.\n\n<!-- agent: codex verdict: ok -->', 'ok']], 'a PR is the review\'s, unless --as says');
   assert.deepEqual(out, { function: 'review', pull: 21, reviewed: true, verdict: 'ok' });
   const line = await event();
   assert.deepEqual([line.cmd, line.function, line.verdict, line.number, line.type], ['done', 'review', 'ok', 21, 'pull']);
+  // GitHub won't let an agent approve a PR its own bot opened: the verdict goes as a comment, its marker and all.
+  posted.length = 0;
+  gh.createReview = async (n, body, verdict) => { if (verdict) throw Object.assign(new Error('422 Can not approve your own pull request'), { status: 422 }); posted.push([n, body, verdict]); };
+  await go(['21', '--verdict=changes', 'Breaks sign-in.']);
+  assert.deepEqual(posted, [[21, 'Breaks sign-in.\n\n<!-- agent: codex verdict: changes -->', undefined]]);
+  gh.createReview = async (n, body, verdict) => { posted.push([n, body, verdict]); };
   await assert.rejects(go(['21', '--verdict=maybe', 'Hmm.']), (e) => e instanceof UsageError && /--verdict=ok or --verdict=changes/.test(e.message));
   await assert.rejects(go(['21', '--as=review', '--verdict=ok']), (e) => e instanceof UsageError && /needs the review itself/.test(e.message));
   await assert.rejects(go(['21', '--as=reveiw']), (e) => e instanceof UsageError && /no such function/.test(e.message));

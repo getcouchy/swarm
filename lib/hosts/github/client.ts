@@ -215,7 +215,9 @@ export function client({ token, repo, dryRun = false, log = console.error, fetch
     setStatus: (sha, status) => api('POST', `/statuses/${sha}`, status),
     pull,
     /** A review that comments (agents that share an account can't approve), with the verdict's marker in its body. */
-    createReview: (n, body) => api('POST', `/pulls/${n}/reviews`, { body, event: 'COMMENT' }),
+    createReview: (n, body, verdict) =>
+      api('POST', `/pulls/${n}/reviews`, { body, event: verdict === 'ok' ? 'APPROVE' : verdict === 'changes' ? 'REQUEST_CHANGES' : 'COMMENT' }),
+    dismissReview: (n, id, message) => api('PUT', `/pulls/${n}/reviews/${id}/dismissals`, { message }),
     /** Auto-merge on for pull request `n`, merging by `method`. Needs permission to merge. */
     enableAutoMerge: async (n, method = MERGE_METHOD) => graphql(
       'mutation($id: ID!, $method: PullRequestMergeMethod!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: $method }) { clientMutationId } }',
