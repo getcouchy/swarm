@@ -317,9 +317,9 @@ the top and do the next, until the tick ends (see "When a tick ends"):
 A tick has two times, in minutes counted from when it started. Each is its
 environment variable's value where that is set, whatever the default:
 
-- **The limit** (`AGENT_TICK_MINUTES`, 20 by default): until then you keep
+- **The limit** (`AGENT_TICK_MINUTES`, 30 by default): until then you keep
   taking jobs. Finishing a job is never a reason to stop.
-- **The ceiling** (`AGENT_TICK_CEILING`, 45 by default): the hard stop. By then
+- **The ceiling** (`AGENT_TICK_CEILING`, 60 by default): the hard stop. By then
   you have wrapped up and ended, whatever you were doing.
 
 So a tick ends when it is past the limit with no job under way, when nothing is
