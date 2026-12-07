@@ -20,7 +20,7 @@ import type { Roles } from './types.ts';
 export type { ChooseOptions, Chosen, Idle, IdleRepo, Role, Roles, SkippedLine } from './types.ts';
 export { expectsLock } from './role.ts';
 
-/** The role when AGENT_ROLE is unset. The documents' step numbers come from its order (render.ts), and the settings must define it. */
+/** The role when AGENT_ROLE is unset. The documents' step numbers come from its order (scripts/render.ts), and the settings must define it. */
 export const DEFAULT_ROLE = 'general';
 const DEFAULT = DEFAULT_ROLE;
 

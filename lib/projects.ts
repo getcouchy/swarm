@@ -25,7 +25,7 @@
 //   that is already there keeps the name it was made with (branchOf). Work in
 //   no project merges into the base branch as before.
 // - An item whose PR merges into its project's branch moves to Code Complete
-//   (sweep.ts, followPulls). It no longer holds up other work in the same
+//   (jobs/sweep.ts, followPulls). It no longer holds up other work in the same
 //   project, which starts from that branch (trackers/index.ts, stillBlocks).
 // - The sweep makes the branch when the project's first work is ready, merges
 //   the base branch into it as the base moves on, and opens the project's pull
@@ -287,7 +287,7 @@ export const pullRequestTitle = (project: InProject): string => fill(config.proj
  * The body of the project's pull request: the settings' `projects.branching.pulls.body`, filled in (a title
  * shows no link, so this is where the project's is), then what it merges, as a checklist: an item is ticked once
  * it is Code Complete, merged into the branch. The sweep writes it again as items move. The top of the body, above BODY_END.
- * Its merge moves each item on (sweep.ts, followPulls).
+ * Its merge moves each item on (jobs/sweep.ts, followPulls).
  */
 export function pullRequestBody(project: InProject, items: Pick<WorkItem, 'number' | 'title' | 'stage'>[]): string {
   return [

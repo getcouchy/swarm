@@ -35,7 +35,7 @@ export function verdictCompletion(fn: string): Completion {
       await client.createReview(ref, review, verdict);
     } catch (e) {
       // GitHub won't let a PR's author approve or request changes, as when an agent reviews
-      // a PR its own bot opened: a comment's marker carries the verdict, and reviewed.ts approves.
+      // a PR its own bot opened: a comment's marker carries the verdict, and jobs/reviewed.ts approves.
       if ((e as { status?: number }).status !== 422) throw e;
       await client.createReview(ref, review);
     }
