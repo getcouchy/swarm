@@ -53,7 +53,7 @@
 // (PROTOCOL.md, "Roles"), one of the settings' `roles`: by default general
 // when unset, builder ("Builder ticks"), pm ("PM ticks") or architect
 // (ARCHITECT.md), and a role's `aliases` still work (focus for builder,
-// task-breakdown and shape for pm). `node agent.ts roles` prints them.
+// task-breakdown and shape for pm). `node agent.ts roles` prints them, and the functions they run.
 // AGENT_TICK_MINUTES and AGENT_TICK_CEILING are the tick's limit and
 // ceiling, in minutes (PROTOCOL.md, "When a tick ends"; the role's `tick`,
 // else the settings' `tick`, when unset: 20 and 45 by default).
@@ -98,7 +98,9 @@ export async function main(argv: string[]) {
   }
   if (cmd === 'roles') {
     // The roles this clone's settings define, for an operator or a runner's check; needs no name or token.
-    console.log(JSON.stringify({ default: roles.default.name, roles: config.roles }, null, 2));
+    // `functions`: every function some role runs, each once, which the sweep and the reviewed status take
+    // to be in use; a runner checks that each has a tick to run it.
+    console.log(JSON.stringify({ default: roles.default.name, roles: config.roles, functions: roles.functionsInUse().map((f) => f.name) }, null, 2));
     process.exit(0);
   }
   const me = process.env.AGENT_NAME || process.env.AGENT_PROVIDER; // the old variable still works
