@@ -56,6 +56,7 @@ function repo({ name = 'getcouchy/couchy', issues = [], pulls = [], qa = [], rev
     blockers: async () => [],
     blocking: async () => [],
     comments: async () => [],
+    events: async () => [],
     issue: async (n) => structuredClone(find(n)),
     addLabel: write('add'),
     removeLabel: write('remove'),
@@ -78,6 +79,7 @@ const board = (extra?) => repo({
     pull(21, ['swarm/pr'], { body: 'Closes #8' }),
     pull(22, ['swarm/pr'], { body: 'Closes #2' }),
     pull(23, ['swarm/pr'], { body: 'Part of #3', draft: true }),
+    pull(24, ['swarm/pr', 'conflicts-with-main'], { body: 'Closes #10' }),
   ],
   // Merged work in Review: closed, and a ui-review's until it has a verdict.
   qa: [issue('COU-30', ['area/app'], { stage: 'qa', state: 'closed' }), issue('COU-31', ['area/app', 'qa-verdict/pass'], { stage: 'qa', state: 'closed' })],
@@ -151,7 +153,7 @@ test('every role names functions that exist, each once: these settings and the d
   assert.equal(roles.get('focus')!.scope, 'focus-first', 'under a name it had before');
   assert.equal(roles.get('architekt'), null, 'a role that isn\'t one');
   assert.equal(roles.default.name, 'general', 'the role when AGENT_ROLE is unset');
-  assert.throws(() => check({ qa: { functions: ['ui-reveiw'] } }, { file: 'x.json' }), /x\.json: roles\.qa\.functions: no such function ui-reveiw \(there are fix, auto-merge/);
+  assert.throws(() => check({ qa: { functions: ['ui-reveiw'] } }, { file: 'x.json' }), /x\.json: roles\.qa\.functions: no such function ui-reveiw \(there are fix, resolve, auto-merge/);
   // Who keeps auto-merge right must agree with the roles, both ways.
   const without = { general: { functions: ['fix', 'review', 'resume', 'start'] } };
   assert.throws(() => check(without, { file: 'x.json', keptBy: 'ticks' }), /merge\.keptBy is ticks, yet no role runs auto-merge/);
@@ -244,6 +246,17 @@ test('a work item in a project is built on its project\'s branch: the job says w
   } finally {
     config.projects.branching.strategy = 'project_branches';
   }
+});
+
+test('resolve takes a PR whose only need is its conflict; fix takes one that needs more, and resolves the conflict while there', async () => {
+  const conflict = ['swarm/pr', 'conflicts-with-main'];
+  const view = snapshot(repo({
+    pulls: [pull(30, conflict), pull(31, conflict), pull(32, [...conflict, 'swarm/hold'])],
+    checks: { sha31: [{ name: 'check', conclusion: 'failure' }] },
+  }));
+  const offers = async (fn) => Promise.all((await FUNCTIONS[fn].candidates(view, ctx())).map((c) => c.offer()));
+  assert.deepEqual((await offers('resolve')).map((j) => [j.job, j.pull, j.branch, j.reasons]), [['resolve', 30, 'b30', ['conflicts with main']]]);
+  assert.deepEqual((await offers('fix')).map((j) => [j.pull, j.reasons]), [[31, ['conflicts with main', 'failed checks: check']]]);
 });
 
 test('a project\'s own PR is in focus through its items, and its fix goes into a PR of its own, not onto the project\'s branch', async () => {

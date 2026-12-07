@@ -10,6 +10,7 @@
 // contract test (test/functions.test.mjs) holds it to the typedef.
 
 import fix from './fix.ts';
+import resolve from './resolve.ts';
 import autoMerge from './auto-merge.ts';
 import review from './review.ts';
 import resume from './resume.ts';
@@ -23,7 +24,7 @@ import type { FunctionCommand } from '../args.ts';
 export { FunctionUsage } from './usage.ts';
 
 // The contract every function meets (SwarmFunction, Candidate, Ctx, DeskLine) is in types.ts.
-export const FUNCTIONS: Record<string, SwarmFunction> = Object.fromEntries([fix, autoMerge, review, resume, start, breakdown, techDesign, uiReview].map((f) => [f.name, f]));
+export const FUNCTIONS: Record<string, SwarmFunction> = Object.fromEntries([fix, resolve, autoMerge, review, resume, start, breakdown, techDesign, uiReview].map((f) => [f.name, f]));
 
 /**
  * Every function's own commands, by name: { usage, run, handsTo, function }.

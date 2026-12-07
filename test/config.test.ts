@@ -163,7 +163,7 @@ test('config: the tools read another deployment\'s settings', () => {
 
 test('config: roles are the settings\', checked, and a file\'s replace the defaults whole', () => {
   const cfg = resolveConfig();
-  assert.deepEqual(cfg.roles.builder, { functions: ['fix', 'auto-merge', 'resume', 'start'], scope: 'focus-first', heartbeat: true, aliases: ['focus'] });
+  assert.deepEqual(cfg.roles.builder, { functions: ['fix', 'resolve', 'auto-merge', 'resume', 'start'], scope: 'focus-first', heartbeat: true, aliases: ['focus'] });
   assert.deepEqual(cfg.roles.architect, { functions: ['tech-design'], scope: 'all', heartbeat: true, aliases: [] }, 'what a role leaves out is filled in');
   const given = { roles: { general: { functions: ['fix', 'review'] }, qa: { functions: ['review'], heartbeat: false, tick: { minutes: 10 } } } };
   const own = resolveConfig(given);
@@ -199,7 +199,7 @@ test('agent.mjs roles prints the roles, with no name or token needed', () => {
   assert.equal(run.status, 0, run.stderr);
   const out = JSON.parse(run.stdout);
   assert.equal(out.default, 'general');
-  assert.deepEqual(out.roles.general.functions, ['fix', 'auto-merge', 'review', 'resume', 'start']);
+  assert.deepEqual(out.roles.general.functions, ['fix', 'resolve', 'auto-merge', 'review', 'resume', 'start']);
 });
 
 test('render: values, blocks and notes', () => {
@@ -324,12 +324,12 @@ test('render: who keeps auto-merge right follows the roles, and the steps renumb
   const tick = renderDocument('TICK.md', cfg, root);
   assert.ok(!/Keep auto-merge right|\{\{/.test(protocol), 'no tick step for it, and nothing left unfilled');
   assert.match(protocol, /No agent turns auto-merge on or off\. The sweep does/);
-  assert.match(protocol, /\n4\. \*\*Start one new work item in focus\*\*/);
-  assert.match(protocol, /Step 4 starts only work in focus/);
-  assert.match(protocol, /Focus changes nothing in steps 1 and 2:/);
+  assert.match(protocol, /\n5\. \*\*Start one new work item in focus\*\*/);
+  assert.match(protocol, /Step 5 starts only work in focus/);
+  assert.match(protocol, /Focus changes nothing in steps 1 to 3:/);
   assert.match(tick, /leave auto-merge alone/);
   const ticks = renderDocument('PROTOCOL.md', resolveConfig(acme), root);
-  assert.match(ticks, /\n2\. \*\*Keep auto-merge right\.\*\*/);
+  assert.match(ticks, /\n3\. \*\*Keep auto-merge right\.\*\*/);
   assert.ok(!/No agent turns auto-merge on or off/.test(ticks));
 });
 
