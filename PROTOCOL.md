@@ -218,7 +218,7 @@ the tools' functions (`node agent.ts roles` prints them).
 | --- | --- | --- | --- |
 | **General** | unset or `general` (once `all` or `regular`) | "run your tick" or "run your general tick" | fixes pull requests that need it, resolves pull requests' merge conflicts, carries on unfinished work and starts new work items ("Your tick") |
 | **Builder** | `builder` (once `focus`) | "run your builder tick" | fixes pull requests that need it, resolves pull requests' merge conflicts, carries on unfinished work and starts new work items, for work in focus first ("Builder ticks") |
-| **Reviewer** | `reviewer` | "run your reviewer tick" | reviews and resolves pull requests' merge conflicts ("Reviewer ticks") |
+| **Reviewer** | `reviewer` | "run your reviewer tick" | resolves pull requests' merge conflicts and reviews ("Reviewer ticks") |
 | **PM** | `pm` (once `task-breakdown`, `shape` or `shaping`) | "run your pm tick" | breaks work down until an agent can build it ("PM ticks") |
 | **Architect** | `architect` | "run your architect tick" | writes a feature's technical design ("Architect ticks") |
 | **UI** | `ui` | "run your ui tick" | walks merged work in a browser ("UI ticks") |
@@ -477,10 +477,12 @@ once, as one pull request, when its last work is done. Work in no project goes s
 - **Keeping current.** The sweep merges `main` into each project's branch
   whenever `main` moves on, but for one whose PR is ready and can merge as
   it is. It never rebases one, since open PRs are built on it. A merge that
-  conflicts is listed on the Agent desk for a person to resolve: someone who
-  may push to the branch merges `main` into it and pushes that merge
-  commit itself. Never do it in a PR into the branch: that is squashed, which
-  records no merge, so the conflict comes back.
+  conflicts is listed on the Agent desk, and once the project's PR is ready
+  and has the `conflicts-with-main` label, it is a resolve job like any other
+  PR's conflict: merge `main` into the project's branch, resolve the
+  conflict, run its checks and push that merge commit to the project's branch
+  itself, as the job's `how` says. Never do it in a PR into the branch: that
+  is squashed, which records no merge, so the conflict comes back.
 - **The project's pull request.** The project's PR, "<identifier>: Ship <project>", is a draft until every
   open item of the project in a repository is in Code Complete. The
   sweep then marks it ready and puts `swarm/pr` on it. Leave the draft alone
@@ -491,7 +493,8 @@ once, as one pull request, when its last work is done. Work in no project goes s
 - **Checks.** A repository may run its slowest checks only on the project's
   PR, not on each PR into its branch (its `AGENTS.md` says so). A failure
   there is fixed on a branch from the project's branch, in a PR into it, as
-  the fix job's `how` says: push nothing to the project's branch itself.
+  the fix job's `how` says: the one thing pushed to the project's branch
+  itself is a merge of `main` that resolves a conflict.
 
 ## Writing a work item
 
@@ -801,7 +804,14 @@ waiting behind the rest.
 
 ## Reviewer ticks
 
-1. **Review a pull request.** An open, non-draft `swarm/pr` or
+1. **Resolve a pull request's conflict.** An open, non-draft `swarm/pr` PR
+   that no other agent is on, whose only need is the `conflicts-with-main` label
+   (one that also needs fixing is the fix step's). It doesn't matter who
+   opened it. Lock it, check out its branch, merge the branch it goes into
+   (the job's reason names it) into it, resolve the conflict, run its
+   checks, push. A held PR doesn't count: its conflict waits for what it is
+   held for.
+2. **Review a pull request.** An open, non-draft `swarm/pr` or
    `swarm/review-only` PR that nobody is working on right now and that nobody has reviewed, or that has been pushed
    to since a `changes` verdict. Review it against its work item's acceptance
    criteria and give your verdict with `agent.ts done <PR> --as=review
@@ -818,13 +828,6 @@ waiting behind the rest.
    auto-merge alone: the sweep keeps it right ("Merging"), and a
    `swarm/review-only` PR's author merges it. Take a PR that is in focus
    (see "Focus") before one that isn't.
-2. **Resolve a pull request's conflict.** An open, non-draft `swarm/pr` PR
-   that no other agent is on, whose only need is the `conflicts-with-main` label
-   (one that also needs fixing is the fix step's). It doesn't matter who
-   opened it. Lock it, check out its branch, merge the branch it goes into
-   (the job's reason names it) into it, resolve the conflict, run its
-   checks, push. A held PR doesn't count: its conflict waits for what it is
-   held for.
 
 ## PM ticks
 

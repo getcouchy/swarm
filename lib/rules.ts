@@ -11,7 +11,7 @@ import { config } from './config.ts';
 import type { LabelKey } from './settings.ts';
 import { KEY_RE, closingIssues, refsIn, unlinked } from './refs.ts';
 import type { Gate } from './functions/types.ts';
-import { isProjectBranch, mergesProject } from './projects.ts';
+import { isProjectBranch } from './projects.ts';
 
 export { closingIssues };
 
@@ -669,14 +669,13 @@ export function fixReasons(pr: Pull, { checks = [], reviews = [], pushedAt = nul
 /**
  * Why a PR is its author's turn to merge its base branch in, or null: the one
  * reason of fixReasons() the resolve function takes alone. A held PR's
- * conflict waits, as in fixReasons().
+ * conflict waits, as in fixReasons(). A project's own PR counts too: its merge
+ * commit is pushed to the project's branch itself (the resolve job's `how`).
  */
 export function conflictReason(pr: Pull): string | null {
   const names = labelNames(pr);
   if (!names.includes(CONFLICT) || names.includes(NEEDS_HUMAN) || names.includes(HOLD)) return null;
-  // Not a project's own PR: a PR into its branch is squashed, which records no merge of the base branch,
-  // so that conflict is a person's, and on the desk (projects.ts, keepProjects).
-  return mergesProject(pr) ? null : `conflicts with ${pr.base?.ref ?? BASE_BRANCH}`;
+  return `conflicts with ${pr.base?.ref ?? BASE_BRANCH}`;
 }
 
 /**

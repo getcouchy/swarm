@@ -119,7 +119,7 @@ test('the sweep merges main into a project\'s branch as main moves on, and puts 
   const stuck = fakeHost({ branches: { 'project/P-COU-7/graph-functions-abc': { ahead: 2, behind: 3, conflict: true } } });
   const flagged = await keepProjects(stuck, { issues: [item(1, 'started')], pulls: [], label: 'swarm/pr' });
   assert.deepEqual(flagged.flags.map((f) => f.key), ['projects:conflict:project/P-COU-7/graph-functions-abc']);
-  assert.match(flagged.flags[0]!.line, /pushes that merge commit itself\. A pull request into it can't/, 'a squashed PR records no merge, so the desk says who resolves it and how');
+  assert.match(flagged.flags[0]!.line, /pushes that merge commit to it\. A pull request into it can't/, 'a squashed PR records no merge, so the desk says how it is resolved');
 });
 
 test('a project\'s PR that is ready keeps its head while it can merge as it is: main goes in only once it is behind or conflicts', async () => {

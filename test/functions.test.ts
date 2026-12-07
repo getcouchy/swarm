@@ -264,7 +264,12 @@ test('a project\'s own PR is in focus through its items, and its fix goes into a
   const ship = pull(80, ['swarm/pr'], { title: 'Ship Graph functions', body: 'Merges the project.\n\n- 1: Issue 1', head: { sha: 'sha80', ref: 'project/P-COU-7/graph-functions-abc' }, base: { ref: 'main' } });
   const job = await nextIn(repo({ issues: [done], pulls: [ship], checks: { sha80: [{ name: 'web-smoke', conclusion: 'failure' }] } }), { me: 'codex', role: 'builder', doClaim: false });
   assert.deepEqual([job.job, job.pull, job.branch, job.reasons], ['fix', 80, 'project/P-COU-7/graph-functions-abc', ['failed checks: web-smoke']]);
-  assert.match(job.how, /push nothing to it\. Fix this on a branch from it, in a pull request into it/);
+  assert.match(job.how, /Fix this on a branch from it, in a pull request into it/);
+  // Its conflict with main is resolved on the project's branch itself, by a merge commit pushed to it.
+  const conflicted = { ...ship, labels: [{ name: 'swarm/pr' }, { name: 'conflicts-with-main' }] };
+  const resolve = await nextIn(repo({ issues: [done], pulls: [conflicted] }), { me: 'grok', role: 'builder', doClaim: false });
+  assert.deepEqual([resolve.job, resolve.pull, resolve.branch, resolve.reasons], ['resolve', 80, 'project/P-COU-7/graph-functions-abc', ['conflicts with main']]);
+  assert.match(resolve.how, /push that merge commit to the project's branch itself/);
 });
 
 test('a focus-first role takes no request outside focus, not even one it holds, while work in focus is left', async () => {

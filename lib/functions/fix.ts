@@ -27,7 +27,7 @@ export default {
       if (reasons.length <= (conflictReason(pr) ? 1 : 0)) continue;
       out.push({
         ref: pr.number, why: null, focus: await b.pullFocus(pr), lock: pr.number,
-        offer: async (): Promise<FixOffer> => ({ job: 'fix', pull: pr.number, title: pr.title, branch: pr.head.ref, reasons, ...(mergesProject(pr) ? { how: `${pr.head.ref} is a project's branch: push nothing to it. Fix this on a branch from it, in a pull request into it` } : {}) }),
+        offer: async (): Promise<FixOffer> => ({ job: 'fix', pull: pr.number, title: pr.title, branch: pr.head.ref, reasons, ...(mergesProject(pr) ? { how: `${pr.head.ref} is a project's branch. Fix this on a branch from it, in a pull request into it. The one thing you push to it directly is a merge of ${pr.base?.ref ?? 'its base'} that resolves a conflict, if it has one` } : {}) }),
       });
     }
     return out;
