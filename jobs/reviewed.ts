@@ -70,7 +70,8 @@ export async function status(
  * what changed for its line; '' when nothing did. An agent can't approve a PR
  * its own bot opened, so this approves one whose gates are all green (`gate`,
  * before any wait for checks) and that nobody has approved since its latest
- * review verdict, and dismisses the swarm's approvals once that verdict is `changes`.
+ * review verdict, and dismisses the swarm's approvals once that verdict is `changes`
+ * and the agents' change requests once a later one is `ok`.
  * Like mergeLine, an error is said on the line and fails nothing.
  */
 async function approvalLine(gh: CodeHost, pr: PullRequest, reviews: Review[], gate: string): Promise<string> {
@@ -83,9 +84,15 @@ async function approvalLine(gh: CodeHost, pr: PullRequest, reviews: Review[], ga
       for (const r of ours) await gh.dismissReview(pr.number, r.id, 'The latest review asks for changes.');
       return ours.length ? `; ${ours.length} approval(s) dismissed` : '';
     }
-    if (gate !== 'success' || !last || reviews.some((r) => r.state === 'APPROVED' && r.submitted_at >= last.at)) return '';
+    if (gate !== 'success' || !last) return '';
+    // An agent's older change request: GitHub's review rule counts each account's latest review, so a
+    // CHANGES_REQUESTED stands, and blocks the merge, until it is dismissed. A person's stays theirs.
+    const stale = reviews.filter((r) => r.state === 'CHANGES_REQUESTED' && markerIn(r.body)?.verdict && r.submitted_at < last.at);
+    for (const r of stale) await gh.dismissReview(pr.number, r.id, 'A later review verdict is `ok`.');
+    const dismissed = stale.length ? `; ${stale.length} change request(s) dismissed` : '';
+    if (reviews.some((r) => r.state === 'APPROVED' && r.submitted_at >= last.at)) return dismissed;
     await gh.createReview(pr.number, `The latest review verdict is \`ok\`.\n\n${APPROVAL}`, 'ok');
-    return '; approved';
+    return `${dismissed}; approved`;
   } catch (e) {
     return `; approval not kept: ${(e as Error).message.split('\n')[0]}`;
   }

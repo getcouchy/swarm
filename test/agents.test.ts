@@ -874,6 +874,14 @@ test('jobs/reviewed.ts approves what its verdict passes, which an agent may not,
   assert.equal(state, 'failure');
   assert.match(line, /; 2 approval\(s\) dismissed$/);
   assert.deepEqual(back.log.filter((l) => l.startsWith('dismiss')), ['dismiss 43', 'dismiss 43']);
+  // A later `ok` takes the swarm's change requests back, which GitHub's review rule counts until dismissed; a person's stays.
+  const agentChanges = by({ body: '<!-- agent: review-3 verdict: changes -->', state: 'CHANGES_REQUESTED', user: { login: 'couchybot', type: 'User' }, submitted_at: ago(2), id: 9 });
+  const personChanges = by({ body: 'Not yet.', state: 'CHANGES_REQUESTED', user: { login: 'writer', type: 'User' }, submitted_at: ago(2), id: 10 });
+  const okAgain = by({ body: '<!-- agent: review-2 verdict: ok -->', state: 'APPROVED', user: { login: 'couchy-reviewbot[bot]', type: 'Bot' }, submitted_at: ago(1), id: 11 });
+  const cleared = fake({ pulls: [pr], reviews: { 43: [agentChanges, personChanges, okAgain] } });
+  assert.match((await status(cleared, pr)).line, /; 1 change request\(s\) dismissed$/);
+  assert.deepEqual((await cleared.reviews(43)).map((r) => r.state), ['DISMISSED', 'CHANGES_REQUESTED', 'APPROVED']);
+  assert.doesNotMatch((await status(cleared, pr)).line, /dismissed/, 'dismissed once');
   // Held, or a person's: nothing is approved.
   for (const p of [pull(43, ['swarm/pr', 'swarm/hold']), pull(43, [])] as Untyped[]) {
     const quiet = fake({ pulls: [p], reviews: { 43: [verdict('ok')] } });
