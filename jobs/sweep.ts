@@ -20,35 +20,35 @@
 // what it would change.
 // DESK_COMMENTS=false leaves the comments out.
 
-import { hostFromEnv } from './lib/hosts/index.ts';
-import { config } from './lib/config.ts';
-import { pushRun } from './lib/metrics.ts';
-import { providerFromEnv } from './lib/trackers/index.ts';
-import { joinClient } from './lib/client.ts';
-import { expectsLock, rolesFrom } from './lib/roles/index.ts';
-import { snapshot } from './lib/snapshot.ts';
-import { age, board, codeCompleteParts, finishedParts, lastLabeled } from './lib/work.ts';
-import { keepAutoMerge, toolsKeepAutoMerge } from './lib/automerge.ts';
-import { trackVerified, verifiedLine, verifiedMarkers } from './lib/verified.ts';
-import { stallSection, suppressionsMarkers, trackSuppressions } from './lib/suppressions.ts';
+import { hostFromEnv } from '../lib/hosts/index.ts';
+import { config } from '../lib/config.ts';
+import { pushRun } from '../lib/metrics.ts';
+import { providerFromEnv } from '../lib/trackers/index.ts';
+import { joinClient } from '../lib/client.ts';
+import { expectsLock, rolesFrom } from '../lib/roles/index.ts';
+import { snapshot } from '../lib/snapshot.ts';
+import { age, board, codeCompleteParts, finishedParts, lastLabeled } from '../lib/work.ts';
+import { keepAutoMerge, toolsKeepAutoMerge } from '../lib/automerge.ts';
+import { trackVerified, verifiedLine, verifiedMarkers } from '../lib/verified.ts';
+import { stallSection, suppressionsMarkers, trackSuppressions } from '../lib/suppressions.ts';
 import {
   AGENT_PREFIX, BLOCKED, DESK, HANDS_OFF, HOLD, REVIEW_ONLY, SWARM_PR, NEEDS_HUMAN, agentOf, canonical, claimWinner, closingIssues, handsOff,
   heartbeatId, isReady, isReviewOnly, isReviewable, isSwarmPull, pullState, lockLapsed, hoursSince, labelNames, linkedPulls, blockGraph, downstream,
   linkedTo, needsQA, openParents, partOfIssues, providers, refText, uiVerdict, uiVerdictLabels, whyNotClaimable, lastVerdict,
-} from './lib/rules.ts';
-import type { LabelLike } from './lib/rules.ts';
-import { isKey } from './lib/refs.ts';
-import { inBranch, intoProject, keepProjects, mergesProject, projectBranch } from './lib/projects.ts';
-import { keepIssuePulls } from './lib/issues.ts';
-import type { Key, Ref } from './lib/refs.ts';
-import type { JoinedClient } from './lib/client.ts';
-import type { Comment, WorkItem } from './lib/trackers/types.ts';
-import type { PullRequest } from './lib/hosts/types.ts';
-import type { DeskLine, Limits, SwarmFunction } from './lib/functions/types.ts';
-import type { Registry } from './lib/metrics.ts';
-import type { Merge, Verified, Waiting } from './lib/verified.ts';
-import type { Suppressions } from './lib/suppressions.ts';
-import { isEntry } from './lib/entry.ts';
+} from '../lib/rules.ts';
+import type { LabelLike } from '../lib/rules.ts';
+import { isKey } from '../lib/refs.ts';
+import { inBranch, intoProject, keepProjects, mergesProject, projectBranch } from '../lib/projects.ts';
+import { keepIssuePulls } from '../lib/issues.ts';
+import type { Key, Ref } from '../lib/refs.ts';
+import type { JoinedClient } from '../lib/client.ts';
+import type { Comment, WorkItem } from '../lib/trackers/types.ts';
+import type { PullRequest } from '../lib/hosts/types.ts';
+import type { DeskLine, Limits, SwarmFunction } from '../lib/functions/types.ts';
+import type { Registry } from '../lib/metrics.ts';
+import type { Merge, Verified, Waiting } from '../lib/verified.ts';
+import type { Suppressions } from '../lib/suppressions.ts';
+import { isEntry } from '../lib/entry.ts';
 
 /** A line of the desk, with what the metrics read of it: its key's prefix, the item, who it is with, and when its wait began. */
 export interface Overdue extends Pick<DeskLine, 'section' | 'key' | 'line'> { kind: string; number: Ref | null; agent: string | null; since: string | null }
@@ -792,7 +792,7 @@ export function sweepMetrics(
 /** The command line: what the .mjs shim and a direct run call. `self` is the file the caller ran. */
 export async function main(argv: string[], { self }: { self: URL } = { self: new URL(import.meta.url) }) {
   const startedAt = Date.now();
-  rolesFrom(); // a role that runs a function there isn't stops the sweep, as it stops every agent.mjs command
+  rolesFrom(); // a role that runs a function there isn't stops the sweep, as it stops every agent.ts command
   // The settings' `sweep`, unless the job's own variable says otherwise.
   const hours = (name: string, dflt: string | number) => Number(process.env[name] || dflt);
   const github = await hostFromEnv();

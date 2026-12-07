@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { readSuppressions, sumSuppressions, trackSuppressions } from '../lib/suppressions.ts';
 import { registry } from '../lib/metrics.ts';
 import { client } from '../lib/hosts/github/client.ts';
-import { deskBody, sweepMetrics as sweepMetricsOf } from '../sweep.ts';
+import { deskBody, sweepMetrics as sweepMetricsOf } from '../jobs/sweep.ts';
 import type { Untyped } from './untyped.ts';
 // The tests hand sweepMetrics() a run's result with only the parts it reads.
 const sweepMetrics = sweepMetricsOf as (...args: Untyped[]) => void;

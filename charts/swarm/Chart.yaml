@@ -2,7 +2,7 @@ apiVersion: v2
 name: swarm
 description: Runs the swarm's housekeeping scripts for a GitHub repository, or several, as CronJobs.
 type: application
-version: 0.6.1
+version: 0.7.0
 home: https://github.com/getcouchy/swarm
 sources:
   - https://github.com/getcouchy/swarm

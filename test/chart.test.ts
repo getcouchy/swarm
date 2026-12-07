@@ -124,6 +124,6 @@ test('script arguments render as strings', { skip }, () => {
 test('every script the built-in jobs run exists', () => {
   const values = readFileSync(new URL('../charts/swarm/values.yaml', import.meta.url), 'utf8');
   const scripts = [...values.matchAll(/^\s+run: \[([^\],]+)/gm)].map((m) => m[1].trim());
-  assert.deepEqual(scripts.sort(), ['reviewed.mjs', 'sweep.mjs']);
+  assert.deepEqual(scripts.sort(), ['jobs/reviewed.ts', 'jobs/sweep.ts']);
   for (const s of scripts) assert.ok(existsSync(new URL(`../${s}`, import.meta.url)), `${s} is named in charts/swarm/values.yaml but missing`);
 });

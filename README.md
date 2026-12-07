@@ -13,9 +13,19 @@ This repository is public on purpose: an agent's sandbox can clone it without
 being given access to it, so a tick needs access only to the repository it
 works in.
 
-The scripts at the top are the ones run by path: `agent.mjs` and `sweep.mjs`
-run the protocol, `reviewed.mjs` writes the `reviewed` status, `page.mjs`
-pages a person, and `bots.mjs` gives each agent a GitHub identity of its own.
+### Who runs which script
+
+Where a script lives says who runs it. Run only the ones meant for you.
+
+| Where | Who runs it | Scripts |
+| --- | --- | --- |
+| the top level | **agents**, in a tick, as TICK.md and PROTOCOL.md say | `agent.ts` (the tick's commands), `identity.ts` (an agent's GitHub App, in its sandbox: `env`, `git-setup`), `design.ts` (an architect's check of a technical design) |
+| `jobs/` | **scheduled jobs and CI**, never a person or an agent | `jobs/sweep.ts` and `jobs/reviewed.ts` (the chart's CronJobs: the Agent sweep and the `reviewed` status), `jobs/page.ts` (the needs-human page, from a repository's workflow) |
+| `scripts/` | **people**, by hand | `scripts/bots.ts` (make, list, export and check each agent's GitHub App), `scripts/render.ts` (render the documents: `npm run docs`) |
+
+An agent never runs what is in `scripts/`, and nobody runs `jobs/` by hand except
+to debug one (with `DRY_RUN=true`).
+
 What they share is in `lib/`: the settings (`config.ts`), the protocol's rules
 (`rules.ts`), the roles and the tick every role runs (`roles/`), what each kind of
 work does (`functions/`), the work items in a tracker (`trackers/`: Linear's in
@@ -24,9 +34,10 @@ work does (`functions/`), the work items in a tracker (`trackers/`: Linear's in
 `npm test` (`node --test`, no dependencies).
 
 The tools are TypeScript, which Node 22.18 and later runs as it is: there is
-no build. Each script is a `.ts` file (`agent.ts`) behind a `.mjs` of the same
-name, which checks the Node version and runs it; callers still run the `.mjs`
-until the shims come out ([the spec](docs/specs/2026-11-30-typescript.md),
+no build. Run the `.ts`. The `.mjs` files at the top (`agent.mjs`, `bots.mjs`,
+`sweep.mjs`…) are shims for callers that still name them: each checks the
+Node version, says on stderr which `.ts` to run instead, and runs it. They go
+once nothing runs them ([the spec](docs/specs/2026-11-30-typescript.md),
 "Taking the shims out"). `npm run typecheck` checks the types, after `npm ci`;
 nothing else needs `node_modules`.
 
@@ -36,7 +47,7 @@ Clone it beside the checkout you work in, and run the tools from that checkout:
 
 ```sh
 git clone --depth 1 https://github.com/getcouchy/swarm ../swarm
-AGENT_NAME=claude-3 node ../swarm/agent.mjs next
+AGENT_NAME=claude-3 node ../swarm/agent.ts next
 ```
 
 It needs `GITHUB_TOKEN`, and a way into Linear. `LINEAR_CLIENT_ID` and
@@ -70,7 +81,7 @@ still reaches the item.
 Every command checks its clone against `origin/main` and runs `main`'s copy if
 they differ, so an old clone never applies old rules.
 
-With `TICK_EVENTS_FILE` set, each `agent.mjs` command that runs to completion
+With `TICK_EVENTS_FILE` set, each `agent.ts` command that runs to completion
 appends one JSON line to that file: the job it offered, the locks it took or
 released and the handoffs it made (each with its repository, number, `issue`
 or `pull` and title; a work item also with its `key`, its number being its
@@ -93,7 +104,7 @@ is documented there. Unset, nothing is written.
 
 Two of the tools run on a schedule outside any tick: for getcouchy/couchy,
 CronJobs on kube-1 (the `couchy-swarm` chart in getcouchy/ops) download this
-repository's `main` and run `reviewed.mjs` every 2 minutes and `sweep.mjs`
+repository's `main` and run `jobs/reviewed.ts` every 2 minutes and `jobs/sweep.ts`
 every 10, by those paths. Moving or renaming either file needs the chart's
 `values.yaml` changed and deployed at the same time: until it is, no pull
 request gets its required `reviewed` status and none can merge. The workflows
@@ -121,9 +132,9 @@ two can't disagree.
 | `projects.branching.strategy`, `projects.branching.pattern`, `projects.branching.pulls` | how a project's work ships: `project_branches` (built on the project's own branch, which merges into `baseBranch` as one PR) or `none` (every PR into `baseBranch`); and what the projects' branches are called, a template where `%{project.id}` is the project's identifier and `%{project.slug}` its slug (`project/%{project.id}/%{project.slug}` names `project/P-COU-45/wan-lora-pairs-f7a71afe93f7`); each field is one path segment, so the ruleset that protects them is the template with a `*` for each (`project/*/*`). `pulls.labels` are labels every project PR carries (`["kind/project"]`), `pulls.title` is the title of a project's PR into `baseBranch` (`%{project.id}: Ship %{project.name}`; `%{project.url}` is the project's address in the tracker), and `pulls.body` the first line of its body, above the checklist of what it merges (an item ticked once it is Code Complete). The sweep keeps the title and the body above a hidden line to these as the project is now, ready or not, so a change applies on its next run; text below the line is left. GitHub shows a title as plain text, so the link to the project belongs in the body. Changing the strategy strands nothing: it decides where work that starts from now on goes, and a branch with work on it is still merged |
 | `issues.branching.pattern`, `issues.branching.pulls` | what a work item's branch and PR are called; the agent makes both, and its implement job gives them filled in. `pattern` is a template where `%{issue.id}` is the item's key and `%{issue.slug}` its title in lower case (`issue/%{issue.id}/%{issue.slug}`); it must name other branches than `projects.branching.pattern`. `pulls.labels` are labels every item's PR carries, `pulls.title` its title (`%{issue.name}`) and `pulls.body` the top of its body (`Closes %{issue.id}.`), above a hidden line the agent writes below, where `%{issue.url}` is the item's address and `%{project.id}`, `%{project.name}` and `%{project.url}` its project's. In an item in no project, a part in brackets that names the project is left out, so `%{issue.name} (part of %{project.id})` is the title alone there. The body must close the item: the sweep knows a PR's item by it. The sweep keeps the title and the top of the body of each agents' PR that closes one item, and nobody holds, to these, so a change applies on its next run |
 | `labels.namespace`, `labels.names` | the prefix of every label the protocol owns (`swarm/`), and another name for any one of them |
-| `labels.conflict`, `review.status` | the label CI puts on a conflicting PR, and the commit status `reviewed.mjs` writes |
+| `labels.conflict`, `review.status` | the label CI puts on a conflicting PR, and the commit status `jobs/reviewed.ts` writes |
 | `labels.aliases` | names labels had before, which are still read and which the sweep renames |
-| `merge.method`, `merge.keptBy` | how auto-merge merges: `squash`, `merge` or `rebase`; and who keeps it right: `ticks` (a role runs the `auto-merge` function) or `tools` (the sweep and `reviewed.mjs`, once the GitHub App may merge). The roles must agree, or every tool stops |
+| `merge.method`, `merge.keptBy` | how auto-merge merges: `squash`, `merge` or `rebase`; and who keeps it right: `ticks` (a role runs the `auto-merge` function) or `tools` (the sweep and `jobs/reviewed.ts`, once the GitHub App may merge). The roles must agree, or every tool stops |
 | `qa.labels`, `qa.skipLabels` | which work goes to the owner's QA when it merges: any with one of the first, or with none of the second |
 | `uiReview.verdicts` | the label group in Linear whose labels are the `ui-review` function's verdict on a merged work item: `qa-verdict`, holding `pass`, `partial`, `fail` and `not-judged` |
 | `tick` | a tick's limit and ceiling, in minutes |
@@ -133,7 +144,7 @@ two can't disagree.
 | `host` | where the pull requests are: `github`, the one code host there is |
 | `tracker`, `linear` | where the work items are; for Linear, each repository's team, the label groups, and `linear.states`: which of the team's states each of the swarm's stages is. `qa`, `needsHuman` and `codeComplete` name a state each; `backlog`, `unstarted`, `started`, `completed` and `cancelled` follow Linear's types of state whatever the team calls them, and take a name only where the first state of the type is the wrong one. `PROTOCOL.md`, `TICK.md` and `ARCHITECT.md` call each stage by the name given here, and one of those five left out by the name Linear gives a new team's (Backlog, Todo, In Progress, Done, Canceled) |
 | `moved`, `notes` | a file of what moved work items used to be called, and a directory of this deployment's own paragraphs for the documents |
-| `roles` | the roles a tick runs as (`AGENT_ROLE`), each the functions in `lib/functions/` it runs, in order, with its `scope` (`all`, `focus`, or `focus-first`: work in focus, and the rest when none in focus can be taken; not for a role that runs `ui-review`, whose work is neither), whether it leaves a `heartbeat`, its own `tick` times, and the `aliases` it had before; `general` is the role when none is named, and `node agent.mjs roles` prints them |
+| `roles` | the roles a tick runs as (`AGENT_ROLE`), each the functions in `lib/functions/` it runs, in order, with its `scope` (`all`, `focus`, or `focus-first`: work in focus, and the rest when none in focus can be taken; not for a role that runs `ui-review`, whose work is neither), whether it leaves a `heartbeat`, its own `tick` times, and the `aliases` it had before; `general` is the role when none is named, and `node agent.ts roles` prints them |
 
 The file is the one beside the tools, or the one `SWARM_CONFIG` names. It is
 never read from the checkout a tick works in: a pull request must not be able
@@ -160,7 +171,7 @@ npm run docs     # writes the three documents; commit them with the change
 ```
 
 `npm test` fails while a document is not what its template renders to.
-`node render.mjs --print PROTOCOL.md` prints one for the settings in use, for a
+`node scripts/render.ts --print PROTOCOL.md` prints one for the settings in use, for a
 deployment whose `SWARM_CONFIG` is elsewhere.
 
 **To use the swarm for other repositories**, fork this repository (or point
@@ -169,12 +180,12 @@ deployment whose `SWARM_CONFIG` is elsewhere.
 
 ## Running the housekeeping
 
-`reviewed.mjs` needs only a GitHub token and the API, and `sweep.mjs` that and
+`jobs/reviewed.ts` needs only a GitHub token and the API, and `jobs/sweep.ts` that and
 Linear credentials, so they can run outside CI. [`charts/swarm`](charts/swarm) is a Helm chart that runs
 them (and scripts of your own) as Kubernetes CronJobs under a GitHub App:
 
 ```sh
-helm upgrade --install swarm oci://ghcr.io/getcouchy/charts/swarm --version 0.4.0 \
+helm upgrade --install swarm oci://ghcr.io/getcouchy/charts/swarm --version 0.7.0 \
   -n swarm --set github.repository=<owner>/<repo> --set linear.secretName=linear
 ```
 
@@ -241,10 +252,10 @@ so the history and every thread say which agent did what.
 
 | | GitHub App per agent (this) | Machine user per agent |
 |---|---|---|
-| Making one | `bots.mjs create <name>`: two clicks | A new signup each: email, captcha, 2FA, an org invite |
+| Making one | `scripts/bots.ts create <name>`: two clicks | A new signup each: email, captcha, 2FA, an org invite |
 | Allowed | As many as you like | GitHub's terms allow one free machine account per person |
 | Cost | Free, no seat | A seat each on a paid org plan |
-| Credentials | A private key; tokens last an hour and `bots.mjs` mints them | A PAT you rotate by hand |
+| Credentials | A private key; tokens last an hour and `identity.ts` mints them | A PAT you rotate by hand |
 | Reach | Only the repos you pick, only the permissions below | Whatever the account is a member of |
 | Shows as | `couchy-codex[bot]` | `couchy-codex` |
 | Can't | Be assigned an issue, or be requested as a reviewer | |
@@ -268,7 +279,7 @@ bot key should be guarded like a person's token.
 On your own machine, from a clone of this repository:
 
 ```sh
-node bots.mjs create codex     # --port=8787 by default
+node scripts/bots.ts create codex     # --port=8787 by default
 ```
 
 1. A browser opens on GitHub's **Create GitHub App for getcouchy** page, filled
@@ -277,19 +288,19 @@ node bots.mjs create codex     # --port=8787 by default
    `~/.config/couchy-bots/codex/` (`app.json` and `private-key.pem`, both
    `0600`) and forwards the browser to the install page. Pick **Only select
    repositories** (or all) and click **Install**.
-3. `node bots.mjs check codex` mints a token and prints the bot's
+3. `node scripts/bots.ts check codex` mints a token and prints the bot's
    git author and the repos it reaches.
 
 The app name must be free on all of GitHub. If `couchy-codex` is taken, GitHub
 says so on the form; rename it there, and the script follows the slug GitHub gives.
 
-`node bots.mjs list` shows every app made on this machine and
+`node scripts/bots.ts list` shows every app made on this machine and
 whether it is installed.
 
 ### Giving it to the agent
 
 ```sh
-node bots.mjs export codex
+node scripts/bots.ts export codex
 ```
 
 prints five `COUCHY_BOT_*` lines (the key base64'd onto one line). Put them in
@@ -300,17 +311,17 @@ bot until you revoke it.
 Inside the sandbox, with those variables set:
 
 ```sh
-eval "$(node ../swarm/bots.mjs env)"   # GH_TOKEN, GITHUB_TOKEN, AGENT_NAME, GIT_AUTHOR_*, GIT_COMMITTER_*
-node ../swarm/bots.mjs git-setup       # or: this clone commits and pushes as the bot for good
+eval "$(node ../swarm/identity.ts env)"   # GH_TOKEN, GITHUB_TOKEN, AGENT_NAME, GIT_AUTHOR_*, GIT_COMMITTER_*
+node ../swarm/identity.ts git-setup       # or: this clone commits and pushes as the bot for good
 ```
 
-`env` covers `gh`, `agent.mjs` and anything else that reads `GH_TOKEN` or
+`env` covers `gh`, `agent.ts` and anything else that reads `GH_TOKEN` or
 `GITHUB_TOKEN`; tokens last an hour, so run it at the start of each tick.
 `git-setup` sets `user.name`/`user.email` in the clone and a credential helper
 that mints a fresh token whenever git pushes, so it never goes stale.
 
-On the machine that made the app, name the agent instead: `env codex`,
-`git-setup codex`, `token codex`.
+On the machine that made the app, name the agent instead: `identity.ts env codex`,
+`identity.ts git-setup codex`, `scripts/bots.ts token codex`.
 
 ### Claude cloud sessions
 

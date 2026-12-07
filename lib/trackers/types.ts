@@ -13,7 +13,7 @@ import type { Key, RepoName } from '../refs.ts';
  * it, and it blocks nothing. `needs-human` is too: it waits on a person (an agent's needs-human),
  * so no agent takes it until the owner moves it on; it is open, and blocks what waits on it.
  * `code-complete` is open too: a pull request that closes it has merged into its project's branch,
- * and the sweep moves it there (sweep.ts, followPulls). No agent takes it, and it blocks nothing
+ * and the sweep moves it there (jobs/sweep.ts, followPulls). No agent takes it, and it blocks nothing
  * in its own project, which builds on that branch (trackers/index.ts, stillBlocks).
  */
 export const STAGES = ['backlog', 'unstarted', 'started', 'code-complete', 'needs-human', 'qa', 'completed', 'cancelled'] as const;

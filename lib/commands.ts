@@ -1,6 +1,6 @@
-// What each agent.mjs command does, given who is running (a Runner: the role,
+// What each agent.ts command does, given who is running (a Runner: the role,
 // the agent, and one joinClient() (client.ts) per repository; tests pass fakes),
-// and the line it adds to TICK_EVENTS_FILE. agent.mjs reads the environment
+// and the line it adds to TICK_EVENTS_FILE. agent.ts reads the environment
 // and the checkout, then runs one of these. The tick's own commands (next,
 // more, claim, done, finish) are steps of the loop every role runs
 // (roles/tick.ts), one call each; the rest are here.
@@ -36,9 +36,9 @@ export interface RunResult { out: Out; event: (() => Promise<CommandLine>) | nul
 // The functions' own commands (file-design, return-design: breakdown's), which any tick may run.
 const OWN = functionCommands();
 
-export const USAGE: string = `Usage: agent.mjs next [--look] | more --started=<ISO time> [--wrote=<PR numbers>] [--skip=<work items and PRs>] | finish | claim <work item or PR> | release <work item or PR> [reason] | needs-human <work item or PR> "<question>" | hold <PR> "<what it waits for>" | done <work item or PR> [--as=<function>] [what it takes] | verified [--repo=<owner/name>] | ${[...ITEM_COMMANDS.map((c) => USAGES[c]), ...Object.values(OWN).map((c) => c.usage)].join(' | ')}`;
+export const USAGE: string = `Usage: agent.ts next [--look] | more --started=<ISO time> [--wrote=<PR numbers>] [--skip=<work items and PRs>] | finish | claim <work item or PR> | release <work item or PR> [reason] | needs-human <work item or PR> "<question>" | hold <PR> "<what it waits for>" | done <work item or PR> [--as=<function>] [what it takes] | verified [--repo=<owner/name>] | ${[...ITEM_COMMANDS.map((c) => USAGES[c]), ...Object.values(OWN).map((c) => c.usage)].join(' | ')}`;
 
-/** A command line agent.mjs can't run: it prints the message and exits 2. */
+/** A command line agent.ts can't run: it prints the message and exits 2. */
 export class UsageError extends Error {}
 
 /**
@@ -122,7 +122,7 @@ export async function run(given: string, args: string[], { checkout = null, ...r
     // labelled: it moves to Needs Human, and the owner moves it on.
     const { client, number } = ref(args[0]);
     const text = args.slice(1).join(' ').trim();
-    if (!text) throw new UsageError(`Usage: agent.mjs ${cmd} <${cmd === 'hold' ? 'PR' : 'work item or PR'}> "<${cmd === 'hold' ? 'what it waits for' : 'question'}>"`);
+    if (!text) throw new UsageError(`Usage: agent.ts ${cmd} <${cmd === 'hold' ? 'PR' : 'work item or PR'}> "<${cmd === 'hold' ? 'what it waits for' : 'question'}>"`);
     if (cmd === 'hold' && isKey(number)) throw new UsageError('hold is for a PR; a work item waiting on a person is needs-human.');
     const label = cmd === 'hold' ? HOLD : NEEDS_HUMAN;
     const blocks = cmd === 'needs-human' && isKey(number);

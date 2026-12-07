@@ -10,10 +10,10 @@ no tick builds it, and no pm tick takes it.
 
 The label stays on when the design is written; the work item's state says how
 far it is. Linear moves it to {{state.started}} when the design's pull request opens,
-and `agent.mjs submit` moves it to {{state.qa}}, so no architect tick takes it again. It is
+and `agent.ts submit` moves it to {{state.qa}}, so no architect tick takes it again. It is
 {{state.completed}} when the owner merges that pull request: Linear moves it, not the tick. To
 send a design back, the owner moves the work item to {{state.unstarted}}; so do
-{{design.name}}'s hand-off, when the merged design fails `design.mjs`, and a pm
+{{design.name}}'s hand-off, when the merged design fails `design.ts`, and a pm
 tick's `return-design`, each with what to fix in a comment.
 
 What it reads, what the technical design holds, and how it hands the work on

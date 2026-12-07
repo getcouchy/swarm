@@ -1,4 +1,4 @@
-// When each agent.mjs command started and how long it took, for TICK_EVENTS_FILE.
+// When each agent.ts command started and how long it took, for TICK_EVENTS_FILE.
 // The other lines are written when a command returns, so one that hangs and is
 // killed leaves nothing; its start line here has no end line.
 

@@ -89,7 +89,7 @@ A lock is the exception: `claude-1` in `swarm-agent` is what GitHub calls
 `swarm/agent/claude-1`, and this file calls it that. Every group but `swarm`
 takes **one label per work item**: Linear refuses a second, so an item has one
 repository, one area, one platform and one lock. To change one, take the old
-label off first (`agent.mjs labels COU-12 -area/app +area/api`). The tools make
+label off first (`agent.ts labels COU-12 -area/app +area/api`). The tools make
 a label they need in its group the first time it is used.
 
 ## Your name
@@ -111,15 +111,15 @@ chooses it: `codex`, `grok`, `claude-2`, `claude-1-scheduled`.
 - **Your GitHub account.** A name can have a GitHub App of its own,
   `couchy-<name>[bot]` (see [`README.md`](README.md)).
   If your sandbox has the `COUCHY_BOT_*` variables, run
-  `eval "$(node ../swarm/bots.mjs env)"` at the start of each tick and
-  `node ../swarm/bots.mjs git-setup` once per clone, so you push, comment
+  `eval "$(node ../swarm/identity.ts env)"` at the start of each tick and
+  `node ../swarm/identity.ts git-setup` once per clone, so you push, comment
   and commit as your bot. Keep the review marker either way.
 
 ## The one rule
 
 **A lock means an agent is working on this right now.** It is not ownership.
 Take one on a work item or a pull request before you change anything for it
-(`agent.mjs claim <work item or PR>`; `next` takes it for the job it hands
+(`agent.ts claim <work item or PR>`; `next` takes it for the job it hands
 you), and release it when your tick ends (`release`, `more`, `finish`). While
 another agent's lock is on something, don't touch it: no commits, no review,
 no new work for that item. Never release another agent's lock.
@@ -212,7 +212,7 @@ repository it can't read.
 A tick runs as one role. Its prompt says which role, and so does `AGENT_ROLE` when
 you use the tools; a prompt that does not assign a role is a general tick.
 A role is the steps it takes, in order: the settings' `roles`, each a list of
-the tools' functions (`node agent.mjs roles` prints them).
+the tools' functions (`node agent.ts roles` prints them).
 
 | Role | `AGENT_ROLE` | The prompt says | Does |
 | --- | --- | --- | --- |
@@ -247,8 +247,8 @@ you work in a checkout that outlives the tick:
 
 - On `main` with nothing uncommitted (untracked files don't count):
   `git fetch origin`, then `git merge --ff-only origin/main`, before you set up your bot and before you
-  read its `AGENTS.md` for the tick. `agent.mjs next` does this itself, and
-  every `agent.mjs` command runs `origin/main`'s copy of the tools even from an
+  read its `AGENTS.md` for the tick. `agent.ts next` does this itself, and
+  every `agent.ts` command runs `origin/main`'s copy of the tools even from an
   old clone of getcouchy/swarm. A detached checkout of `origin/main` (a fresh
   worktree) counts the same; move it with `git checkout --detach origin/main`.
 - On another branch, with uncommitted changes, or on a `main` with commits
@@ -299,7 +299,7 @@ the top and do the next, until the tick ends (see "When a tick ends"):
    from Review: that one comes before any new work, in focus or not (see
    "Focus"). A builder with nothing left to do in focus starts work
    outside it too (see "Builder ticks"). Lock it, read it with its
-   comments (`agent.mjs show <key>`), then build it; for a work item back from Review,
+   comments (`agent.ts show <key>`), then build it; for a work item back from Review,
    build only the fix its feedback asks for (see "Where the work is"). A work item's blockers are the items Linear's
    "blocked by" relation names, and those its description names after
    "Blocked by" (`COU-40`, a key the item had before a move, or `#640` for the
@@ -383,7 +383,7 @@ the job as JSON, with the `repo` it is in. A work item's job names it by key
 (`"issue": "COU-12"`) with its `url`; a PR's job names it by number:
 
 ```bash
-AGENT_NAME=codex node ../swarm/agent.mjs next
+AGENT_NAME=codex node ../swarm/agent.ts next
 ```
 
 `AGENT_CAN=ios-sim,design` lists what your sandbox has (see below), and
@@ -569,11 +569,11 @@ clipped clause, the coined name, the possessive chain and the vague pointer
 are as hard to read in a description, a comment or a pull request's body as in
 a title.
 
-When you rewrite an item you hold (`agent.mjs describe`), give it a title like
+When you rewrite an item you hold (`agent.ts describe`), give it a title like
 this with `--title` if its old one isn't. Leave the titles of items you don't
 hold alone.
 
-`agent.mjs create` and `describe --title` stop before writing a title with a
+`agent.ts create` and `describe --title` stop before writing a title with a
 quirk they can spot (a prefix, a spec code, a package number, a code name,
 literary negation, a dramatic contrast, a poetic verb, a trailing period, a
 symptom for a subject, no verb first, more than 80 characters), and say
@@ -603,16 +603,16 @@ holds, waiting for the owner's approval.)
    item`, `### Acceptance` and `### Verify`, and any line your repository's
    `CLAUDE.md` asks of a sub-issue. A part only divides the item's scope. New
    work you find is a work item in Backlog, as always.
-3. `agent.mjs create <key> <file.md> --sub` for each, in the order to build
+3. `agent.ts create <key> <file.md> --sub` for each, in the order to build
    them, with `--blocked-by=<keys>` where one needs another to land first. It
    is made in Backlog, with the item's product labels, priority, project and
    sprint (`--labels` and `--priority` change them, as for a slice).
-4. `agent.mjs submit <key> "<how you cut it>" --split=<every part's key>`
+4. `agent.ts submit <key> "<how you cut it>" --split=<every part's key>`
    moves the parts to Todo, lists them in a comment on the item, and takes your
    lock off it. The owner approved the item, so its parts need no second
    approval. Don't end the tick between steps 3 and 4: parts left in Backlog
    are built by nobody.
-5. `agent.mjs claim` the part you build now. If a PR for the item is open
+5. `agent.ts claim` the part you build now. If a PR for the item is open
    already, its body now says `Closes` that part.
 
 By hand: make each part with the item as its parent and the item's labels
@@ -621,7 +621,7 @@ them all to Todo once the last is made, and leave the item In Progress.
 
 **To build a part**, take it as any other work item. A part takes its item's
 focus and its place in the queue, and its job's `partOf` names the item:
-`agent.mjs show <item>` lists the other parts with their states, so read what
+`agent.ts show <item>` lists the other parts with their states, so read what
 is done before you start. The item itself is not offered while a part is open.
 
 - The PR says `Closes COU-<part> (part of COU-<item>)`. Its merge makes the
@@ -725,7 +725,7 @@ Decide what you can. A question with a likely right answer is yours to answer:
   setting, a credential, access you don't have).
 - **When you do call:** comment with the options, what each costs, and the one
   you would pick, then move the work item to Needs Human, or put
-  `swarm/needs-human` on the PR (`agent.mjs needs-human` does both steps, in
+  `swarm/needs-human` on the PR (`agent.ts needs-human` does both steps, in
   that order). Comment first:
   the label pages the owner at once, with your latest comment as the text, so
   open it with the question in a sentence they can answer from their phone. Then build the
@@ -804,7 +804,7 @@ waiting behind the rest.
 1. **Review a pull request.** An open, non-draft `swarm/pr` or
    `swarm/review-only` PR that nobody is working on right now and that nobody has reviewed, or that has been pushed
    to since a `changes` verdict. Review it against its work item's acceptance
-   criteria and give your verdict with `agent.mjs done <PR> --as=review
+   criteria and give your verdict with `agent.ts done <PR> --as=review
    --verdict=ok --body=<review.md>` (or `--verdict=changes`; the job carries the
    command). It posts the review with your marker and verdict at its end:
    `<!-- agent: <your name> verdict: ok -->` or
@@ -842,13 +842,13 @@ to its architect (both below): the owner moves the finished work to Todo, and
 that is the approval. While an item carries
 either label no tick builds it, even in Todo.
 
-Read the work item, its comments and its images first: `agent.mjs show
-<key>`, then `agent.mjs images <key>` and read each file it saves. On a
+Read the work item, its comments and its images first: `agent.ts show
+<key>`, then `agent.ts images <key>` and read each file it saves. On a
 second pass (the owner put the label back), the comments since your last
 `submit` comment are what to change.
 
 **`swarm/task-breakdown`** asks for a work item an agent can build without asking
-anything. Rewrite its description with `agent.mjs describe <key> <file.md>`
+anything. Rewrite its description with `agent.ts describe <key> <file.md>`
 (the old one is kept in a comment), keeping what the owner wrote that still
 holds, and its title as "Writing a work item" says, in this shape:
 
@@ -860,16 +860,16 @@ holds, and its title as "Writing a work item" says, in this shape:
 - `### Verify`: how to show it works (the test, the smoke flow, the
   simulator flow);
 - `Blocked by COU-…` when something must land first, also set as a
-  Linear relation (`agent.mjs blocked-by <key> <keys>`).
+  Linear relation (`agent.ts blocked-by <key> <keys>`).
 
-Set the product labels it needs, one from each group (`agent.mjs labels <key>
+Set the product labels it needs, one from each group (`agent.ts labels <key>
 -area/api +area/app +platform/web`): its `area`, its `platform`, its `repo`
 when it isn't getcouchy/couchy, and `swarm/needs/<thing>` when it can't be
 checked without it.
 
 Work too big for one PR of a day or less becomes **slices**: work items of
 their own beside the item, never sub-issues of it. Set the item's labels
-first, then create each slice with `agent.mjs create <key> <file.md>` (first
+first, then create each slice with `agent.ts create <key> <file.md>` (first
 line `# <title>`, written as "Writing a work item" says). A slice is made in Backlog, with
 the item's project, priority and sprint, and its product labels (those
 Linear hasn't retired), `swarm/focus` and `swarm/needs/<thing>`.
@@ -882,11 +882,11 @@ The item doesn't stay behind to hold its slices. It ends one of two ways:
 
 - **One slice finishes the work**, every other slice landing before it: the
   item becomes that slice. Don't create it. Rewrite the item as it with
-  `agent.mjs describe <key> <file.md> --title="<the slice's title>"`, then
-  `agent.mjs blocked-by <key> <the slices it waits for>`. Whatever waited on
+  `agent.ts describe <key> <file.md> --title="<the slice's title>"`, then
+  `agent.ts blocked-by <key> <the slices it waits for>`. Whatever waited on
   the item, and every older name for it, then waits for all of the work.
 - **The work ends in several slices at once**: create them all, and finish
-  with `agent.mjs submit <key> "<summary>" --replaced-by=<every slice's
+  with `agent.ts submit <key> "<summary>" --replaced-by=<every slice's
   key>`. Whatever waited on the item then waits on the last slices (those no
   other slice waits on), and the item is closed as Canceled with a comment
   that lists them. A closed item blocks nothing, so never close one any
@@ -908,10 +908,10 @@ that isn't the spec's, a term or another entry's number left unexplained.
 Then file them all at once:
 
 ```bash
-node ../swarm/agent.mjs file-design <key> --design=../couchy-design/features/<slug>/tech-design.md
+node ../swarm/agent.ts file-design <key> --design=../couchy-design/features/<slug>/tech-design.md
 ```
 
-It checks the design first (`design.mjs`) and files nothing while an entry
+It checks the design first (`design.ts`) and files nothing while an entry
 lacks a part. Then, for each entry in order, it makes a work item in Backlog:
 the entry's title; its goal paragraph with a line naming the technical design
 and the spec by path; its body with each `####` heading made `###`; under
@@ -928,7 +928,7 @@ written, whatever the title check says.
 finds; you found the rest) goes back to the architect, not to a person:
 
 ```bash
-node ../swarm/agent.mjs return-design <key> "<the entries, and what each lacks>"
+node ../swarm/agent.ts return-design <key> "<the entries, and what each lacks>"
 ```
 
 It comments that on both work items, moves the "Technical design" one (named
@@ -945,16 +945,16 @@ reviews and merges design PRs) that adds `features/<slug>/spec.md` from
 `wireframes/NN-<screen>.html`, at the sizes the README gives. Render each
 wireframe to PNG (`npx -y playwright screenshot --viewport-size "1440, 900"
 --full-page file://$PWD/<file>.html <file>.png`, or 390 × 844 for a phone
-frame) and attach the PNGs to the work item (`agent.mjs attach <key>
+frame) and attach the PNGs to the work item (`agent.ts attach <key>
 <file.png>…`), so the owner can review in Linear. The rewritten description
 points at the spec by path and at the PR. Neither the spec nor the PR has open
 questions: decide what has a likely right answer and record it under the spec's
 "Decisions". One that is really the owner's (couchy-design's `AGENTS.md`,
 "Questions for the owner") is asked before the PR opens, with
-`agent.mjs needs-human <key> "<question>"`, which moves the item to Needs Human,
+`agent.ts needs-human <key> "<question>"`, which moves the item to Needs Human,
 and the tick moves on.
 
-**Done:** `agent.mjs submit <key> "<summary>"` comments the summary (what
+**Done:** `agent.ts submit <key> "<summary>"` comments the summary (what
 changed, the slices, and the design PR),
 takes off `swarm/task-breakdown` or `swarm/design`, and your lock. With
 `--replaced-by` the item is Canceled as well, and with `--filed` it is Done and
@@ -976,10 +976,10 @@ no tick builds it, and no pm tick takes it.
 
 The label stays on when the design is written; the work item's state says how
 far it is. Linear moves it to In Progress when the design's pull request opens,
-and `agent.mjs submit` moves it to Review, so no architect tick takes it again. It is
+and `agent.ts submit` moves it to Review, so no architect tick takes it again. It is
 Done when the owner merges that pull request: Linear moves it, not the tick. To
 send a design back, the owner moves the work item to Todo; so do
-couchy-design's hand-off, when the merged design fails `design.mjs`, and a pm
+couchy-design's hand-off, when the merged design fails `design.ts`, and a pm
 tick's `return-design`, each with what to fix in a comment.
 
 What it reads, what the technical design holds, and how it hands the work on
@@ -1012,16 +1012,16 @@ since it pays for that start once: its limit and ceiling are its role's own in
 the settings, and `next` and `more` count by them (the job's
 `minutesToCeiling`). For each item:
 
-1. Read it with its comments (`agent.mjs show <key>`). Check first whatever
+1. Read it with its comments (`agent.ts show <key>`). Check first whatever
    an earlier failure says failed.
 2. Walk each acceptance check the way a person would, at 1440 × 900 and at
    390 × 844. Judge from what you see in the browser, never from the code.
 3. Save a screenshot of each check and attach them
-   (`agent.mjs attach <key> <file.png>…`), so the owner sees what you saw.
+   (`agent.ts attach <key> <file.png>…`), so the owner sees what you saw.
 4. Give your verdict:
 
 ```bash
-node ../swarm/agent.mjs done <key> --as=ui-review --verdict=pass --at=<the commit you walked> --body=<what you checked.md>
+node ../swarm/agent.ts done <key> --as=ui-review --verdict=pass --at=<the commit you walked> --body=<what you checked.md>
 ```
 
 | Verdict | When | The work item |
@@ -1050,7 +1050,7 @@ sweep takes the verdict's label off, and the item is walked again.
 Your verdicts move the **verified commit**: the newest commit on `main`
 with no merged work before it that still waits for a walk or failed one. The
 sweep works it out on every run and writes it on the Agent desk, and
-`node ../swarm/agent.mjs verified` prints it, with what holds it. The item
+`node ../swarm/agent.ts verified` prints it, with what holds it. The item
 whose merge is oldest is the one that holds it, which is why `next` offers
 that one first.
 
@@ -1073,7 +1073,7 @@ that one first.
 
 ## What watches the agents
 
-A scheduled job runs `sweep.mjs` for a home repository, every 10 minutes or so
+A scheduled job runs `jobs/sweep.ts` for a home repository, every 10 minutes or so
 (README.md, "Running the housekeeping").
 For getcouchy/couchy it is a CronJob on kube-1 (that repository's `docs/ci.md`,
 "Agent sweep"), and getcouchy/couchy-agent has one of its own beside it.
@@ -1091,12 +1091,12 @@ pm or architect tick, an agent that stopped ticking. A pm
 tick's lock on a Backlog item is expected; any other tick's lock on one is
 listed.
 
-Another job runs `reviewed.mjs` every 2 minutes or so and posts the `reviewed`
+Another job runs `jobs/reviewed.ts` every 2 minutes or so and posts the `reviewed`
 status ("Merging") on every open PR's head. A PR whose newest head has no
 `reviewed` status after a few minutes means that job is failing, not that the
 review is missing: say in your heartbeat that the job is failing.
 
-`page.mjs` sends the page for `swarm/needs-human` on a PR, where it is set up.
+`jobs/page.ts` sends the page for `swarm/needs-human` on a PR, where it is set up.
 Where it isn't set up, the label reaches the owner through the desk's "Needs you"
 list alone. Use it as this file says all the same.
 In getcouchy/couchy it is not running today (`docs/ci.md`, "Needs-human page").

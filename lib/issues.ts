@@ -37,7 +37,7 @@ export const issueJob = (item: Item) => {
  * a template changed, or the item renamed, shows on the next sweep. What is below the top is the agent's. A body
  * from before the mark loses its first line where that line only closes the item, as the template's did; else the
  * new top goes above it all. `pulls`: the agents' PRs nobody holds, with the open items each is for
- * (sweep.ts, movablePulls). Returns the lines to log.
+ * (jobs/sweep.ts, movablePulls). Returns the lines to log.
  */
 export async function keepIssuePulls(
   gh: { editIssue(n: number, patch: { title?: string; body?: string }): Promise<unknown> },

@@ -10,7 +10,7 @@ import { focusOf } from '../lib/work.ts';
 import { projectBranch } from '../lib/projects.ts';
 import { queueOf } from '../lib/roles/lines.ts';
 import { next, run } from './runner.ts';
-import { findDesk, movablePulls, moveHandedOff, followPulls as followPullsOf, readLinked, writeDesk } from '../sweep.ts';
+import { findDesk, movablePulls, moveHandedOff, followPulls as followPullsOf, readLinked, writeDesk } from '../jobs/sweep.ts';
 import type { Untyped } from './untyped.ts';
 // The tests hand the sweep fakes and partial results, so these are loose here.
 const followPulls = followPullsOf as (...args: Untyped[]) => Untyped;

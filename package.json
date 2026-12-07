@@ -9,7 +9,7 @@
   "scripts": {
     "test": "SWARM_CONFIG=\"$PWD/test/fixtures/swarm.config.json\" node --test",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
-    "docs": "node render.mjs"
+    "docs": "node scripts/render.ts"
   },
   "devDependencies": {
     "@types/node": "22.20.7",
