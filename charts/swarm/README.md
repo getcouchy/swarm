@@ -78,8 +78,8 @@ auto-merge on and off themselves, and GitHub lets only an account that may
 merge do that: give the App Contents write first. Until it has it, they list
 each PR they couldn't change on the Agent desk. `jobs/reviewed.ts` also approves
 each agent's PR its verdict passes (an agent can't approve one its own bot
-opened) and dismisses the swarm's approvals on a `changes`, with Pull requests
-write. A script of yours that writes an org project also needs
+opened), dismisses the swarm's approvals on a `changes` and the agents' change
+requests on a later `ok`, with Pull requests write. A script of yours that writes an org project also needs
 the organization permission Projects write. Install it on the repository in
 `github.repository`, on every repository a job names as its `repository`, and
 on any private repository a job names as its `source`, and generate a private
