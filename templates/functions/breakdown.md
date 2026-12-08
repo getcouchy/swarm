@@ -89,7 +89,10 @@ and the spec by path; its body with each `####` heading made `###`; under
 builder's sandbox may not reach {{design.name}}. Each gets the labels of its
 Labels line and is blocked by what its "Waits on" names: the items made for
 earlier entries, and any keys it gives. An entry a tick filed before it
-stopped (same title, same project) is used again, not filed twice. Last it
+stopped (same title, same project) is used again, not filed twice. An entry
+with `Runs: after the project merges` is filed outside the project, so it
+doesn't hold the project's pull request; what it waits on holds it until the
+project merges. Last it
 runs `submit --filed`: the work item is {{state.completed}}, keeps `{{l.taskBreakdown}}`, and
 its comment lists each entry's number with its key. Its titles are filed as
 written, whatever the title check says.
