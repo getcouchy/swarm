@@ -14,6 +14,12 @@ import { titleWarnings } from './titles.ts';
 export const ENTRY_HEADINGS = ['Scope', 'Not in this item', 'Acceptance', 'Design', 'Verify'];
 /** The lines under every entry's title. */
 export const ENTRY_LINES = ['Labels', 'Waits on', 'Contracts'];
+/**
+ * The lines an entry may have. `Runs: after the project merges` files it outside
+ * the project, so a check on the deployed app doesn't hold the project's pull request.
+ */
+export const OPTIONAL_LINES = ['Runs'];
+export const AFTER_PROJECT = 'after the project merges';
 /** The plan card's rows. */
 export const PLAN_ROWS = ['Packages', 'Pull requests expected', 'Shared pieces built first', 'Widest fan-out', 'New rules or checks', 'Changes to the API', 'What the spec costs most'];
 /** A part of the design cut at a heading: its name (null for what comes before the first), and where it is. */
@@ -99,10 +105,10 @@ export function parseDesign(md: string): Design {
   const entries = sequence ? split(sequence.text, sequence.bodyAt, 3).filter((p): p is Part & { name: string } => p.name !== null).map((p): Entry => {
     const m = /^(\d+)\.\s+(.+)$/.exec(p.name);
     const [pre, ...subs] = split(p.text, p.bodyAt, 4) as [Part, ...Part[]]; // the part before its first #### is always there
-    const goal = pre.text.split('\n').filter((l) => !ENTRY_LINES.some((n) => l.startsWith(`${n}:`))).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    const goal = pre.text.split('\n').filter((l) => ![...ENTRY_LINES, ...OPTIONAL_LINES].some((n) => l.startsWith(`${n}:`))).join('\n').replace(/\n{3,}/g, '\n\n').trim();
     return {
       where: p.name, at: p.at, number: m ? Number(m[1]) : null, title: m ? m[2]! : p.name, text: p.text,
-      lines: Object.fromEntries(ENTRY_LINES.map((n) => [n, lineValue(pre.text, n)])),
+      lines: Object.fromEntries([...ENTRY_LINES, ...OPTIONAL_LINES].map((n) => [n, lineValue(pre.text, n)])),
       goal, sections: subs.map((s) => ({ name: s.name ?? '', text: s.text })),
     };
   }) : [];
@@ -171,6 +177,7 @@ export function entryWorkItem(design: Design, entry: Entry, { path, repo = null 
       entries: tokens(entry.lines['Waits on']).filter((s) => /^\d+$/.test(s)).map(Number),
       keys: tokens(entry.lines['Waits on']).filter((s) => /^[A-Z][A-Z0-9]*-\d+$/.test(s)),
     },
+    afterProject: entry.lines.Runs === AFTER_PROJECT,
   };
 }
 
@@ -232,6 +239,17 @@ export const DESIGN_RULES: DesignRule[] = [
         .filter((n) => n < 1 || n >= own)
         .map((n) => `waits on ${n}, which is not an earlier entry`);
     }),
+  },
+  {
+    name: 'Runs line',
+    check: forEntries((e) => (e.lines.Runs == null || e.lines.Runs === AFTER_PROJECT ? [] : [`"Runs: ${e.lines.Runs}": the only value is "${AFTER_PROJECT}"`])),
+  },
+  {
+    // It holds the project's pull request, and the project must merge before pre-prod has its siblings' work.
+    name: 'Deployed check inside the project',
+    check: forEntries((e) => (e.lines.Runs == null && /^Fan-out:\s*none\b/im.test(e.text) && /pre\.couchy\.ai|pre-prod|preprod|homelab/i.test(e.text)
+      ? [`checks the deployed app and changes no files: give it "Runs: ${AFTER_PROJECT}", so it waits for the project's merge instead of holding it`]
+      : [])),
   },
   {
     name: 'Section missing',

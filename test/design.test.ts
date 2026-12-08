@@ -138,6 +138,18 @@ test('design: a title that reads poorly is a warning, since a pm tick files entr
   assert.deepEqual(out.warnings.map((w) => `${w.where} | ${w.quirk}`), ["3. Notes: a note's page | Breadcrumb prefix", "3. Notes: a note's page | Fragment"]);
 });
 
+test('design: a check on the deployed app that changes no files must run after the project merges', () => {
+  const deployed = ['Fan-out: 3 files.', 'Fan-out: none. On pre.couchy.ai, run it once.'];
+  assert.deepEqual(problems(edit(deployed)), [
+    'Deployed check inside the project | 3. Open a note on its own page | checks the deployed app and changes no files: give it "Runs: after the project merges", so it waits for the project\'s merge instead of holding it',
+  ]);
+  const after = ['Waits on: 2\nContracts: none', 'Waits on: 2\nContracts: none\nRuns: after the project merges'];
+  assert.deepEqual(problems(edit(deployed, after)), []);
+  assert.deepEqual(problems(edit(['Waits on: 2\nContracts: none', 'Waits on: 2\nContracts: none\nRuns: later'])), [
+    'Runs line | 3. Open a note on its own page | "Runs: later": the only value is "after the project merges"',
+  ]);
+});
+
 test('design: every rule has a name and a check', () => {
   for (const r of DESIGN_RULES) assert.ok(r.name && typeof r.check === 'function', JSON.stringify(r));
   assert.equal(new Set(DESIGN_RULES.map((r) => r.name)).size, DESIGN_RULES.length);

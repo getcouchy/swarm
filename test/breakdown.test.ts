@@ -347,6 +347,21 @@ test('file-design: an entry a tick filed before it stopped is used again, not fi
   assert.ok(c.log.includes('relate COU-50 blocked_by COU-60,COU-12'), c.log.join('\n'));
 });
 
+test('file-design: an entry that runs after the project merges is filed outside the project, still waiting on its entries', async () => {
+  const md = DESIGN.replace('Waits on: 2\nContracts: none', 'Waits on: 2\nContracts: none\nRuns: after the project merges');
+  const c = fakeClient(breakdown(), { files: { [DESIGN_PATH]: md } });
+  await run('file-design', ['COU-7', `--design=${DESIGN_PATH}`], c);
+  assert.deepEqual(c.made.map((m) => m.project), ['p1', 'p1', null]);
+  assert.ok(!c.made[2].body.includes('Runs:'), 'the line is for filing, not for the builder');
+  assert.ok(c.log.includes('relate COU-52 blocked_by COU-51'), c.log.join('\n'));
+  // A tick that stopped half way: the one outside the project is found there, and the project's own title match isn't taken for it.
+  const outside = { ...item([]), key: 'COU-61', number: 'COU-61', title: 'Open a note on its own page', project: null, stage: 'backlog' };
+  const inside = { ...item([]), key: 'COU-62', number: 'COU-62', title: 'Open a note on its own page', project: 'p1', stage: 'backlog' };
+  const again = fakeClient(breakdown(), { files: { [DESIGN_PATH]: md }, others: [inside, outside] });
+  const out = await run('file-design', ['COU-7', `--design=${DESIGN_PATH}`], again);
+  assert.deepEqual(out.entries.map((e) => [e.number, e.key, e.reused]).at(-1), [3, 'COU-61', true]);
+});
+
 test('file-design: a design the check refuses files nothing, and says to send it back', async () => {
   const broken = DESIGN.replace("#### Not in this item\n\nA note's page (item 3).\n\n", '');
   const c = fakeClient(breakdown(), { files: { [DESIGN_PATH]: broken } });

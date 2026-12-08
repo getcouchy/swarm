@@ -307,14 +307,16 @@ export async function breakdownCommand(
       throw new BreakdownUsage(`${report.text}\n\nFile nothing. Send the design back to the architect: agent.ts return-design ${key} "<the entries, and what each lacks>".`);
     }
     const design = parseDesign(md);
-    // A tick that stopped half way filed some already: those are found by title in the item's project, not filed again.
-    const open = (await client.openIssues()).filter((i) => i.key !== item.key && (i.project ?? null) === (item.project ?? null));
+    // A tick that stopped half way filed some already: those are found by title where they go, not filed again.
+    const open = (await client.openIssues()).filter((i) => i.key !== item.key);
     const keyOf = new Map<number | null, string | null>();
     const entries: { number: number | null; key: string | null; title: string; reused: boolean }[] = [];
     for (const entry of design.entries) {
       const w = entryWorkItem(design, entry, { path: path!, repo: config.designRepo });
       const blockedBy = [...w.waitsOn.entries.map((n) => keyOf.get(n)), ...w.waitsOn.keys].filter((k): k is string => Boolean(k));
-      const before = open.find((i) => i.title === w.title);
+      // An entry that runs after the project merges goes outside it; its Waits on holds it until then.
+      const project = w.afterProject ? null : item.project ?? null;
+      const before = open.find((i) => i.title === w.title && (i.project ?? null) === project);
       let made: string | null;
       if (before) {
         made = before.key;
@@ -326,7 +328,7 @@ export async function breakdownCommand(
         const labels = [...sliceLabels(item, w.labels), ...w.labels.filter((l) => l.startsWith(NEEDS_PREFIX))];
         const created = await client.createIssue(w.title, w.body, [...new Set(labels)], {
           priority: item.priority ?? null,
-          project: item.project ?? null,
+          project,
           cycle: item.sprint ? item.cycle ?? null : null,
         });
         made = created?.key ?? null;

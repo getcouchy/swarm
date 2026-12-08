@@ -142,6 +142,15 @@ Fan-out: <the files it touches, and the command that counted them>
 <the test, the simulator flow, the web-smoke flow>
 ```
 
+**A check on the deployed app** (an entry that changes no files, and runs
+the app on pre-prod or on a lab server CI can't reach) adds a line under
+Contracts: `Runs: after the project merges`. It is filed outside the project,
+so it doesn't hold the project's pull request, and its Waits on keeps it
+blocked until the project merges. A project's work reaches pre-prod with the
+project, so its Scope never asks for another entry to be deployed: it says
+what to run, and where. `design.ts check` refuses such an entry without the
+line.
+
 **Tests.** What is tested on a model, what on a view, and which simulator and
 web-smoke flows the feature adds.
 
