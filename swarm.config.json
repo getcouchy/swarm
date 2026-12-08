@@ -2,7 +2,7 @@
   "name": "Couchy",
   "owner": "Eric",
   "toolsRepo": "getcouchy/swarm",
-  "repos": ["getcouchy/couchy", "getcouchy/couchy-agent"],
+  "repos": ["getcouchy/couchy", "getcouchy/couchy-agent", "getcouchy/docs"],
   "designRepo": "getcouchy/couchy-design",
   "baseBranch": "main",
   "projects": { 
@@ -52,7 +52,8 @@
     "teams": {
       "getcouchy/couchy": "COU",
       "getcouchy/couchy-agent": "COU",
-      "getcouchy/agent-runner": "COU"
+      "getcouchy/agent-runner": "COU",
+      "getcouchy/docs": "COU"
     },
     "states": { "qa": "Review", "needsHuman": "Needs Human", "codeComplete": "Code Complete" },
     "workspace": "couchy"
