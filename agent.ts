@@ -12,6 +12,9 @@
 // (an old clone, or the branch of a swarm PR), origin/main's copy is run
 // instead, from a temporary directory.
 //   node ../swarm/agent.ts next --look      the same, without claiming
+//   node ../swarm/agent.ts waiting [role]   the job a tick of the role (else AGENT_ROLE's) would be handed now,
+//                                                or why there is none; only reads: no heartbeat, no lock, and
+//                                                AGENT_NAME is optional (set, the items it holds count as its own)
 //   node ../swarm/agent.ts more --started=<ISO time> [--wrote=12,15] [--skip=ABC-12,57]
 //                                                after any job: the next one, while the tick has time left;
 //                                                --wrote lists the PRs this session wrote, which it won't review;
@@ -104,18 +107,19 @@ export async function main(argv: string[]) {
     process.exit(0);
   }
   const me = process.env.AGENT_NAME || process.env.AGENT_PROVIDER; // the old variable still works
-  // `verified` only reads, and a deploy script runs it: it needs no name.
-  if (cmd !== 'verified' && !isValidProvider(me)) {
+  // `verified` and `waiting` only read, and a person or script runs them: they need no name.
+  if (cmd !== 'verified' && !(cmd === 'waiting' && !me) && !isValidProvider(me)) {
     console.error('Set AGENT_NAME to your name: lower-case letters, digits and hyphens (codex, grok, claude-2).');
     process.exit(2);
   }
   // Before anything that reaches the network: the fetch below can hang too.
   timeCommand(process.env.TICK_EVENTS_FILE, cmd ?? ''); // with no command, the line says so, as the runner reads it
   const can = new Set((process.env.AGENT_CAN ?? '').split(',').map((s) => s.trim()).filter(Boolean));
-  const role = process.env.AGENT_ROLE ? roles.get(process.env.AGENT_ROLE) : roles.default;
+  const roleName = (cmd === 'waiting' && args[0]) || process.env.AGENT_ROLE;
+  const role = roleName ? roles.get(roleName) : roles.default;
   if (!role) {
     // Not a quiet fall back to a general tick: an architect told to run as `architekt` would start building.
-    console.error(`AGENT_ROLE=${process.env.AGENT_ROLE}: no such role. Leave it unset for a general tick, or set one of: ${roles.all().map((r) => r.name).join(', ')}.`);
+    console.error(`AGENT_ROLE=${roleName}: no such role. Leave it unset for a general tick, or set one of: ${roles.all().map((r) => r.name).join(', ')}.`);
     process.exit(2);
   }
   // How the agent ran this script, for the `then` commands it prints; a copy run
@@ -162,7 +166,7 @@ export async function main(argv: string[]) {
   }
   let result;
   try {
-    // Only `verified` runs without a name, and it reads none.
+    // Only `verified` and `waiting` run without a name; with none, nothing counts as held by it.
     result = await run(cmd ?? '', args, { clients, me: me ?? '', can, role, entry, checkout, swarm: toolsCommit() });
   } catch (e) {
     if (!(e instanceof UsageError)) throw e;

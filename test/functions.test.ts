@@ -16,6 +16,7 @@ import { run as tick } from '../lib/roles/tick.ts';
 import { config, loadConfig } from '../lib/config.ts';
 import { snapshot } from '../lib/snapshot.ts';
 import { USAGE } from '../lib/commands.ts';
+import { DESK } from '../lib/rules.ts';
 import { STAGES } from '../lib/trackers/index.ts';
 import type { Untyped } from './untyped.ts';
 // The tests hand the functions fakes: a view with only the reads one makes, a ctx with only what it reads.
@@ -350,6 +351,21 @@ test("a line names the role and the function, and what each of the role's functi
   assert.equal('queue' in line, false, 'a role that starts no work item has no queue of them');
 });
 
+test('waiting offers what next --look would, and writes nothing: no heartbeat, no lock, and no name needed', async () => {
+  const withDesk = () => board({ issues: [issue(90, [DESK]), issue(6, ['swarm/task-breakdown'], { stage: 'backlog' })], writes: true });
+  const looked = withDesk();
+  const look = await run('next', ['--look'], { clients: [looked], me: 'codex', can: new Set(), role: 'pm', ceiling: 45, minutes: 20, entry: 'agent.ts' });
+  assert.match(looked.log.join('\n'), /^comment 90 .*agent-heartbeat: codex/s, 'next --look leaves its heartbeat');
+  const quiet = withDesk();
+  const { out, event } = await run('waiting', [], { clients: [quiet], me: '', can: new Set(), role: 'pm', ceiling: 45, minutes: 20, entry: 'agent.ts' });
+  assert.deepEqual([out.job, out.function, out.issue], [look.out.job, look.out.function, 6]);
+  assert.deepEqual(quiet.log, []);
+  assert.equal(event, null);
+  const idle = await run('waiting', [], { clients: [repo({ issues: [issue(90, [DESK])] })], me: '', can: new Set(), role: 'pm', ceiling: 45, minutes: 20, entry: 'agent.ts' });
+  assert.equal(idle.out.job, 'none');
+  assert.ok(idle.out.why);
+});
+
 test("a function's own commands: #58's file-design and return-design are breakdown's, and return-design hands on to tech-design", () => {
   const own = functionCommands();
   assert.deepEqual(Object.fromEntries(Object.entries(own).map(([name, c]) => [name, [c.function, c.handsTo ?? null]])), {
@@ -357,7 +373,7 @@ test("a function's own commands: #58's file-design and return-design are breakdo
     'return-design': ['breakdown', 'tech-design'],
   });
   for (const c of Object.values(own)) if (c.handsTo) assert.ok(FUNCTIONS[c.handsTo], `${c.function} hands on to ${c.handsTo}, which is a function`);
-  const core = ['next', 'more', 'finish', 'claim', 'release', 'needs-human', 'hold', 'roles', ...ITEM_COMMANDS];
+  const core = ['next', 'waiting', 'more', 'finish', 'claim', 'release', 'needs-human', 'hold', 'roles', ...ITEM_COMMANDS];
   assert.deepEqual(Object.keys(own).filter((name) => core.includes(name)), [], 'no function shadows a command every tick has');
   assert.match(USAGE, /\| file-design <key> --design=<tech-design\.md> \| return-design <key> "<the entries, and what each lacks>" \[--design-item=<key>\]$/);
 });
