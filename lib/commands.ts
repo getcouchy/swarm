@@ -36,7 +36,7 @@ export interface RunResult { out: Out; event: (() => Promise<CommandLine>) | nul
 // The functions' own commands (file-design, return-design: breakdown's), which any tick may run.
 const OWN = functionCommands();
 
-export const USAGE: string = `Usage: agent.ts next [--look] | more --started=<ISO time> [--wrote=<PR numbers>] [--skip=<work items and PRs>] | finish | claim <work item or PR> | release <work item or PR> [reason] | needs-human <work item or PR> "<question>" | hold <PR> "<what it waits for>" | done <work item or PR> [--as=<function>] [what it takes] | verified [--repo=<owner/name>] | ${[...ITEM_COMMANDS.map((c) => USAGES[c]), ...Object.values(OWN).map((c) => c.usage)].join(' | ')}`;
+export const USAGE: string = `Usage: agent.ts next [--look] | waiting [role] | more --started=<ISO time> [--wrote=<PR numbers>] [--skip=<work items and PRs>] | finish | claim <work item or PR> | release <work item or PR> [reason] | needs-human <work item or PR> "<question>" | hold <PR> "<what it waits for>" | done <work item or PR> [--as=<function>] [what it takes] | verified [--repo=<owner/name>] | ${[...ITEM_COMMANDS.map((c) => USAGES[c]), ...Object.values(OWN).map((c) => c.usage)].join(' | ')}`;
 
 /** A command line agent.ts can't run: it prints the message and exits 2. */
 export class UsageError extends Error {}
@@ -65,6 +65,11 @@ export async function run(given: string, args: string[], { checkout = null, ...r
   if (cmd === 'next') {
     const { out, line } = await begin(runner, checkout, { look: args.includes('--look') });
     return { out: { ...out.job }, event: line };
+  }
+  if (cmd === 'waiting') {
+    // The job a tick of this role would be handed now, or why none: read only, no heartbeat, no lock.
+    const { out } = await begin(runner, null, { look: true, beat: false });
+    return { out: { ...out.job }, event: null };
   }
   if (cmd === 'more') {
     // After any job: the next one, unless this tick's time is spent. It only

@@ -168,11 +168,14 @@ function carrying(job: Chosen, runner: Runner, progress: Progress, { left, fit }
 const choosing = (runner: Runner, progress: Progress): Omit<ChooseOptions, 'doClaim'> =>
   ({ me: runner.me, can: runner.can, wrote: progress.wrote, skip: progress.skip });
 
-/** next: the heartbeat, then the views, then the checkout job if one was left, else role.choose(), claiming unless `look`. */
-export async function begin(runner: Runner, checkout: Checkout | null, { look, now = () => new Date() }: { look: boolean; now?: () => Date }):
+/**
+ * next: the heartbeat, then the views, then the checkout job if one was left, else role.choose(), claiming unless `look`.
+ * `waiting` is the same with no heartbeat and no claim: it only reads, so anyone can run it.
+ */
+export async function begin(runner: Runner, checkout: Checkout | null, { look, beat = true, now = () => new Date() }: { look: boolean; beat?: boolean; now?: () => Date }):
   Promise<Step<{ job: Offered | CheckoutJob; progress: Progress }>> {
   // A failed heartbeat must not cost the tick. A role can be kept off the desk (`heartbeat: false`).
-  if (runner.role.heartbeat) await heartbeat(home(runner), runner.me).catch(warn('heartbeat'));   // its one write
+  if (beat && runner.role.heartbeat) await heartbeat(home(runner), runner.me).catch(warn('heartbeat'));   // its one write
   const views = runner.clients.map((c) => snapshot(c));                                              // after it
   const fresh = (): Progress => ({ started: now().toISOString(), wrote: new Map(), skip: new Set() });
   if (checkout?.state === 'left') {

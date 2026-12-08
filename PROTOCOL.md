@@ -387,7 +387,9 @@ AGENT_NAME=codex node ../swarm/agent.ts next
 ```
 
 `AGENT_CAN=ios-sim,design` lists what your sandbox has (see below), and
-`next --look` chooses without locking. `claim <work item or PR>` and
+`next --look` chooses without locking. `waiting [role]` says what a tick
+of a role would be handed now, or why nothing, and writes nothing (no
+heartbeat, no lock), so a person can run it; it needs no `AGENT_NAME`. `claim <work item or PR>` and
 `release <work item or PR> "why"` do one step each: `claim COU-12` for a
 work item, `claim 57` for a PR, and `claim getcouchy/couchy-agent#57` for a PR
 outside your home repository. Hand a work item or PR off with
