@@ -126,7 +126,7 @@ type Data = any;
 interface LabelNode { id: string; name: string; isGroup?: boolean; retiredAt?: string | null; parent?: { id?: string; name: string } | null; team?: { id: string } | null }
 interface StateNode { id: string; name: string; type: string; position: number }
 /** A team's states and labels, read once per command (context()). */
-interface TeamContext { teamId: string; states: StateNode[]; byName: Map<string, LabelNode>; groups: Map<string, LabelNode> }
+interface TeamContext { teamId: string; activeCycle?: string | null; states: StateNode[]; byName: Map<string, LabelNode>; groups: Map<string, LabelNode> }
 /** One item blocks another. */
 interface Relation { from: string; to: string }
 interface AttachmentNode { id: string; url: string; title: string; subtitle?: string | null; metadata?: { contentType?: string; size?: number } | null }
@@ -313,12 +313,12 @@ export function linearClient({
   const context = () => (shared.ctx ??= (async () => {
     const data = await gql(`query($key: String!) {
       organization { urlKey }
-      teams(first: 1, filter: { key: { eq: $key } }) { nodes { id key states(first: 50) { nodes { id name type position } } } }
+      teams(first: 1, filter: { key: { eq: $key } }) { nodes { id key activeCycle { id } states(first: 50) { nodes { id name type position } } } }
     }`, { key: team });
     const found = data.teams.nodes[0];
     if (!found) throw new Error(`Linear has no team ${team}`);
     shared.urlKey = data.organization.urlKey; // the workspace's, for webUrl
-    return { teamId: found.id, states: found.states.nodes, ...await labelsOf(found.id) };
+    return { teamId: found.id, activeCycle: found.activeCycle?.id ?? null, states: found.states.nodes, ...await labelsOf(found.id) };
   })().catch((e: unknown) => {
     shared.ctx = null;
     throw e;
@@ -603,7 +603,7 @@ export function linearClient({
       return true;
     },
     links: async (key) => (await attachmentsOf(await need(key))).filter((a) => !isUpload(a.url)).map((a) => ({ url: a.url, title: a.title })),
-    create: async ({ title, body, labels = [], parent = null, priority = null, project = null, cycle = null }) => {
+    create: async ({ title, body, labels = [], parent = null, priority = null, project = null, cycle = null, sprint = false, stage = 'backlog' }) => {
       const c = await context();
       // An item with no `repo` label is defaultRepo's, so one made for another
       // repository (the desk its sweep makes, work its tick files) carries it.
@@ -611,10 +611,10 @@ export function linearClient({
       const ids = [];
       for (const name of [...labels, ...own]) ids.push(await labelId(name));
       const input = {
-        teamId: c.teamId, title, description: body, labelIds: ids.filter(Boolean), stateId: stateFor(c, 'backlog')?.id,
+        teamId: c.teamId, title, description: body, labelIds: ids.filter(Boolean), stateId: stateFor(c, stage)?.id,
         ...(parent ? { parentId: (await need(parent)).id } : {}),
         ...(project ? { projectId: project } : {}),
-        ...(cycle ? { cycleId: cycle } : {}),
+        ...(cycle || (sprint && c.activeCycle) ? { cycleId: cycle || c.activeCycle } : {}),
         ...(priority && PRIORITY.includes(priority) ? { priority: PRIORITY.indexOf(priority) } : {}),
       };
       const raw = (await gql(`mutation($input: IssueCreateInput!) { issueCreate(input: $input) { issue { ${ITEM} } } }`,

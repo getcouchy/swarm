@@ -64,7 +64,7 @@ function fakeLinear({ issues = [], labels = [], states = STATES, relations = [],
     const reply = (data) => ok(data, headers);
     const touch = (i) => { i.updatedAt = `2026-11-18T00:00:${String(++n).padStart(2, '0')}Z`; return { issue: raw(i) }; };
     switch (field) {
-      case 'organization': return reply({ organization: { urlKey: 'couchy' }, teams: { nodes: [{ id: 't1', key: 'COU', states: { nodes: states } }] } });
+      case 'organization': return reply({ organization: { urlKey: 'couchy' }, teams: { nodes: [{ id: 't1', key: 'COU', activeCycle: { id: 'cy1' }, states: { nodes: states } }] } });
       case 'issueLabels': return reply({ issueLabels: page(labels.filter((l) => !v.name || l.name === v.name).map((l) => ({ team: null, isGroup: false, parent: null, retiredAt: null, ...l }))) });
       // As Linear filters: every condition of an object holds, and one of an `or` does.
       case 'issues': {
@@ -840,6 +840,10 @@ test('task breakdown: a slice goes in the project and the cycle of the item it c
   const made = fake.issues.at(-1);
   assert.deepEqual([made.projectId, made.cycleId, made.parentId, made.stateId], ['p1', 'cy1', null, 's-backlog']);
   assert.deepEqual([slice.project, slice.parent], ['p1', null]);
+
+  await items.createIssue('Polish one', 'Body.', [], { project: past.project, sprint: true, stage: 'unstarted' });
+  const followUp = fake.issues.at(-1);
+  assert.deepEqual([followUp.cycleId, followUp.stateId], ['cy1', 's-todo'], 'a ui-review\'s follow-up goes to Todo in the current cycle');
 });
 
 test('dry run: reads happen, writes are logged and not made', async () => {

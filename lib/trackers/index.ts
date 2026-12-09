@@ -225,8 +225,8 @@ export function workItems(provider: WorkItemProvider, { map = moved() }: { map?:
     links: (ref: AnyRef) => provider.links(key(ref)),
     createIssue: (
       title: string, body: string, labels: string[] = [],
-      { parent = null, priority = null, project = null, cycle = null }: { parent?: AnyRef | null; priority?: Priority | null; project?: string | null; cycle?: string | null } = {},
-    ) => provider.create({ title, body, labels, parent: parent ? key(parent) : null, priority, project, cycle }),
+      { parent = null, priority = null, project = null, cycle = null, sprint = false, stage }: { parent?: AnyRef | null; priority?: Priority | null; project?: string | null; cycle?: string | null; sprint?: boolean; stage?: Stage } = {},
+    ) => provider.create({ title, body, labels, parent: parent ? key(parent) : null, priority, project, cycle, sprint, ...(stage ? { stage } : {}) }),
     editIssue: (ref: AnyRef, change: { title?: string; body?: string }) => provider.update(key(ref), change),
     attachments: (ref: AnyRef) => provider.attachments(key(ref)),
     attach: (ref: AnyRef, file: Parameters<WorkItemProvider['attach']>[1]) => provider.attach(key(ref), file),

@@ -59,7 +59,8 @@ Todo to In Progress while a pull request for it is open. A pull request
 into a project's branch moves the items it closes to Code Complete when it merges,
 and the project's own pull request into `main` moves them all on, as below, when it merges. Nothing moves work
 out of Backlog but the owner, even with a pull request open for it, except the
-parts an agent splits approved work into. When a pull request that closes it merges, the sweep
+parts an agent splits approved work into. A ui tick's follow-ups (`swarm/qa-feedback`, see
+"UI ticks") skip Backlog: the protocol approves them, and they start in Todo. When a pull request that closes it merges, the sweep
 moves it to Review if it changes what people see and use, and to Done if not:
 Review when it carries `swarm/qa`, `platform/web`, `platform/ios` or `area/app`,
 or none of `area/api`, `area/tooling` and `area/ci`. A part of a split item
@@ -178,6 +179,7 @@ Every label this protocol owns starts with `swarm/` on GitHub, and is in the
 | `swarm/hands-off` | the owner is handling this work item or PR: no agent starts, fixes, continues, reviews or merges it | the owner only |
 | `swarm/needs-<thing>` | (any but `needs-human`) the work can't be checked without `<thing>` (see "What you may take"); the tools call it `swarm/needs/<thing>` | whoever writes the work item |
 | `swarm/desk` | marks the Agent desk work item | the sweep |
+| `swarm/qa-feedback` | polish or a minor bug a ui tick found beyond the walked item's own checks, filed to Todo in the sprint (see "UI ticks") | `agent.ts create --qa-feedback` |
 
 Some of these had other names before: `needs-human` for `swarm/needs-human`, `merge/hold` for `swarm/hold`, `focus` for `swarm/focus`, `agent-desk` for `swarm/desk`, `swarm/groom` for `swarm/task-breakdown`, `agent/<name>` for `swarm/agent/<name>`, `needs/<name>` for `swarm/needs/<name>`. The tools still read the
 old names, and the sweep renames any it finds, but write only the new ones.
@@ -445,7 +447,8 @@ only steps 1 to 3, the pull request steps.
   been on for 90 minutes (the settings' `sweep.claimMinutes`), on a work item or a PR.
 - New work you find, building or reviewing, goes into Linear as a work item,
   never as a GitHub issue, written as "Writing a work item" says. Where it
-  goes depends on whether approved work waits on it:
+  goes depends on whether approved work waits on it (a ui
+  tick's follow-ups excepted: "UI ticks"):
   - **Approved work can't ship without it**: it must land before a work item
     in Todo or In Progress, or before that item's project merges. File it in
     Todo, with that item's project, priority and sprint, and set it as the
@@ -1051,7 +1054,7 @@ node ../swarm/agent.ts done <key> --as=ui-review --verdict=pass --at=<the commit
 | Verdict | When | The work item |
 | --- | --- | --- |
 | `pass` | every check seen working, at both sizes | stays in Review, for the owner |
-| `partial` | nothing failed, but the app's data couldn't show some checks: say which | stays in Review |
+| `partial` | nothing failed, but the app's data couldn't show some checks: say which (what you filed as follow-ups doesn't count) | stays in Review |
 | `not-judged` | a browser can't show it at all (an iOS-only sheet) | stays in Review |
 | `fail` | a check seen failing, or broken at either size | goes back to Todo |
 
@@ -1063,11 +1066,35 @@ item to Todo, and takes your lock off. The four verdicts are the labels of
 Linear's `qa-verdict` label group (`pass`, `partial`, `fail`,
 `not-judged`), which takes one label for each item.
 
+**What a walk finds beyond the item's checks.** Polish, a minor UX
+problem, or a bug next to the item but outside its scope, written or implied,
+is neither a failure nor a reason to hold the item. File each as a work item
+of its own while you still hold the item:
+
+```bash
+node ../swarm/agent.ts create <key> <follow-up.md> --qa-feedback
+```
+
+It is made in Todo in the sprint, in the item's project, with its
+product labels and priority, `swarm/qa-feedback` (for the owner's reports) and
+a "related" link to the item. Write it as "Writing a work item" says: the
+title in the person's words, what you saw, with the steps and a screenshot,
+and acceptance a builder can check. A bug gets the labels your repository's
+`AGENTS.md` asks of one (`--labels=…`). One follow-up per finding, never the item's own
+checks: a check that fails is a `fail`. A question with no likely right answer
+(what a pane should hold) stays a note for the owner. Name each follow-up in
+your comment.
+
+Then judge. Filing clears a `partial` only when every reason for it is polish
+or an out-of-scope bug you flagged and filed: then the verdict is `pass`. A
+check the app's data couldn't show, or a question left for the owner, keeps
+it `partial`.
+
 A `fail` is the next builder's job, and your comment is all that builder
 gets: name the check that failed in the item's own words, the steps to
 reproduce it, and what you saw. A defect inside a check that otherwise holds
-(a sentence printed twice, a toast worded differently) is a note for the
-owner, not a failure. Never move a work item to Done: a pass waits in
+(a sentence printed twice, a toast worded differently) is a follow-up, not a
+failure. Never move a work item to Done: a pass waits in
 Review for the owner. When another pull request for the item merges, the
 sweep takes the verdict's label off, and the item is walked again.
 

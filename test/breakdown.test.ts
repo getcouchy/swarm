@@ -278,6 +278,17 @@ test('create --ready: only from approved work, never for a slice or a part', asy
   }
 });
 
+test('create --qa-feedback: what a ui-review found goes to Todo in the sprint, labelled, related to the item, without its focus or verdict', async () => {
+  const walked = ['swarm/agent/ui-1', 'swarm/focus', 'swarm/qa', 'qa-verdict/fail', 'platform/web', 'area/app'];
+  const c = fakeClient(item(walked, { stage: 'qa', project: 'p1', cycle: 'cy0', sprint: false }), { files: { 's.md': '# Fix a refused load leaving its file ticked\n\nBody.' } });
+  const out = await run('create', ['COU-7', 's.md', '--qa-feedback'], c, { me: 'ui-1' });
+  assert.deepEqual(c.made, [{ title: 'Fix a refused load leaving its file ticked', body: 'Body.', labels: ['platform/web', 'area/app', 'swarm/qa-feedback'], priority: 'high', project: 'p1', sprint: true, stage: 'unstarted' }]);
+  assert.deepEqual(c.log, ['create Fix a refused load leaving its file ticked', 'relate COU-50 relates_to COU-7']);
+  assert.equal(out.created, 'COU-50');
+  const building = fakeClient(item(['swarm/agent/ui-1'], { stage: 'started' }), { files: { 's.md': '# Add one\n\nBody.' } });
+  await assert.rejects(run('create', ['COU-7', 's.md', '--qa-feedback'], building, { me: 'ui-1' }), BreakdownUsage);
+});
+
 test('create --sub and submit --split: only work the owner approved is split, and never a task-breakdown tick\'s item', async () => {
   const part = { ...item([]), key: 'COU-50', number: 'COU-50', id: 'COU-50', parent: 'i7' };
   for (const [labels, stage] of [[BUILDING, 'backlog'], [BUILDING, 'needs-human'], [[...BUILDING, 'swarm/task-breakdown'], 'unstarted']]) {

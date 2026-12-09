@@ -52,7 +52,8 @@ move it to {{state.started}} when an agent claims it, and the sweep moves it fro
 into a project's branch moves the items it closes to {{state.codeComplete}} when it merges,
 and the project's own pull request into `{{base}}` moves them all on, as below, when it merges.{{/if}} Nothing moves work
 out of {{state.backlog}} but the owner, even with a pull request open for it, except the
-parts an agent splits approved work into. When a pull request that closes it merges, the sweep
+parts an agent splits approved work into.{{#if role.ui}} A ui tick's follow-ups (`{{l.qaFeedback}}`, see
+"UI ticks") skip {{state.backlog}}: the protocol approves them, and they start in {{state.unstarted}}.{{/if}} When a pull request that closes it merges, the sweep
 moves it to {{state.qa}} if it changes what people see and use, and to {{state.completed}} if not:
 {{state.qa}} when it carries `{{l.qa}}`{{#if qa.labels}}, {{qa.labels}}{{/if}}{{#if qa.skipLabels}},
 or none of {{qa.skipLabels}}{{/if}}{{#unless qa.skipLabels}}; the settings
@@ -171,7 +172,8 @@ Every label this protocol owns starts with `{{ns}}` on GitHub, and is in the
 | `{{l.hold}}` | holds a PR's merge for a wait an agent can end; pages nobody | an agent, with a comment |
 | `{{l.handsOff}}` | the owner is handling this work item or PR: no agent starts, fixes, continues, reviews or merges it | the owner only |
 | `{{g.protocol}}/needs-<thing>` | (any but `{{c.needsHuman}}`) the work can't be checked without `<thing>` (see "What you may take"); the tools call it `{{l.needs}}<thing>` | whoever writes the work item |
-| `{{l.desk}}` | marks the Agent desk work item | the sweep |
+| `{{l.desk}}` | marks the Agent desk work item | the sweep |{{#if role.ui}}
+| `{{l.qaFeedback}}` | polish or a minor bug a ui tick found beyond the walked item's own checks, filed to {{state.unstarted}} in the sprint (see "UI ticks") | `agent.ts create --qa-feedback` |{{/if}}
 
 {{#if aliases}}
 Some of these had other names before: {{aliases}}. The tools still read the
@@ -392,7 +394,8 @@ only {{step-range:fix:resume}}, the pull request steps.
   been on for {{claim.minutes}} minutes (the settings' `sweep.claimMinutes`), on a work item or a PR.
 - New work you find, building or reviewing, goes into Linear as a work item,
   never as a GitHub issue, written as "Writing a work item" says. Where it
-  goes depends on whether approved work waits on it:
+  goes depends on whether approved work waits on it{{#if role.ui}} (a ui
+  tick's follow-ups excepted: "UI ticks"){{/if}}:
   - **Approved work can't ship without it**: it must land before a work item
     in {{state.unstarted}} or {{state.started}}, or before that item's project merges. File it in
     {{state.unstarted}}, with that item's project, priority and sprint, and set it as the
