@@ -17,7 +17,7 @@ win for that repository.
 ## Where the work is
 
 **Work items are in Linear** (https://linear.app/couchy, workspace `couchy`).
-The work for `getcouchy/couchy`, `getcouchy/couchy-agent` and `getcouchy/agent-runner` is in team `COU`. A work item is a
+The work for `getcouchy/couchy`, `getcouchy/couchy-agent`, `getcouchy/agent-runner` and `getcouchy/docs` is in team `COU`. A work item is a
 Linear issue, named by its key, `COU-12`. A team's work belongs to the
 first repository the settings list for that team, unless the item carries a label in the
 `repo` group (`repo/<the repository's name>`) that points to a different repo.
@@ -185,7 +185,7 @@ The sweep moves a work item still labelled `swarm/needs-human` to Needs Human.
 
 ## The repositories
 
-The swarm works in `getcouchy/couchy` and `getcouchy/couchy-agent`.
+The swarm works in `getcouchy/couchy`, `getcouchy/couchy-agent` and `getcouchy/docs`.
 **getcouchy/couchy** is the app and its API, and **getcouchy/couchy-agent** the
 agent that runs beside ComfyUI. Both repositories' work is in COU. Today
 getcouchy/couchy's ticks have it as their home.
@@ -443,9 +443,22 @@ only steps 1 to 3, the pull request steps.
   queue.
 - A lock is only for the length of a tick. The sweep removes any that has
   been on for 90 minutes (the settings' `sweep.claimMinutes`), on a work item or a PR.
-- New work you find goes into Linear as a work item in Backlog, never as a
-  GitHub issue, written as "Writing a work item" says. The owner decides when
-  it is ready.
+- New work you find, building or reviewing, goes into Linear as a work item,
+  never as a GitHub issue, written as "Writing a work item" says. Where it
+  goes depends on whether approved work waits on it:
+  - **Approved work can't ship without it**: it must land before a work item
+    in Todo or In Progress, or before that item's project merges. File it in
+    Todo, with that item's project, priority and sprint, and set it as the
+    item's blocker. The owner approved the work it serves, so, like a split's
+    parts, it needs no second approval. From the item you hold:
+    `agent.ts create <key> <file.md> --ready`, then
+    `agent.ts blocked-by <key> <new key>`. A reviewer, who holds the pull
+    request and not its work item, does the same through Linear's API.
+  - **Otherwise** it waits for the owner: file it in Backlog, in no project,
+    blocking nothing (`agent.ts create` without `--ready`). Nobody builds
+    Backlog work, so whatever waits on it stops until the owner happens to look:
+    an item it blocks, or a project's pull request, which any open item in the
+    project holds back. The owner decides when it is ready.
 
 ## Project branches
 
@@ -504,7 +517,7 @@ A work item's title is read alone: in Linear's list, on the Agent desk, in a
 notification, and by the owner deciding what to approve. Its reader knows the
 app, not the spec, the technical design, or the session that filed it. This
 holds for every title an agent writes: a part, a slice, an issue-sequence
-entry (which becomes a title as written), new work in Backlog, a bug, and a
+entry (which becomes a title as written), new work you find, a bug, and a
 pull request. A pull request's title may start with the prefix its
 repository's convention asks for (`form:`, `fix(sweep):`); the rest follows
 these rules.
@@ -607,7 +620,8 @@ holds, waiting for the owner's approval.)
    `# <title>` (see "Writing a work item"), a paragraph of goal, then `### Scope`, `### Not in this
    item`, `### Acceptance` and `### Verify`, and any line your repository's
    `CLAUDE.md` asks of a sub-issue. A part only divides the item's scope. New
-   work you find is a work item in Backlog, as always.
+   work you find is a work item of its own, never a part (see "While you are
+   on a work item").
 3. `agent.ts create <key> <file.md> --sub` for each, in the order to build
    them, with `--blocked-by=<keys>` where one needs another to land first. It
    is made in Backlog, with the item's product labels, priority, project and

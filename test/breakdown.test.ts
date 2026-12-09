@@ -255,6 +255,29 @@ test('create --sub: a part of the item being built is its sub-issue, with its la
   assert.deepEqual(c.log, ['create Add part one', 'relate COU-50 blocked_by COU-2'], 'it stays in Backlog until submit --split');
 });
 
+test('create --ready: work an approved item waits on goes to Todo, in its project and sprint', async () => {
+  const c = fakeClient(item(BUILDING, { stage: 'started', project: 'p1', cycle: 'cy1', sprint: true }), { files: { 's.md': '# Fix the queue staying stuck\n\nBody.' } });
+  const out = await run('create', ['COU-7', 's.md', '--ready'], c);
+  assert.deepEqual([c.made[0].project, c.made[0].cycle, 'parent' in c.made[0]], ['p1', 'cy1', false]);
+  assert.deepEqual(c.log, ['create Fix the queue staying stuck', 'stage COU-50 unstarted']);
+  assert.match(out.then, /blocked-by COU-7 COU-50/);
+});
+
+test('create: other work found on an approved item waits in Backlog, outside its project and sprint', async () => {
+  const c = fakeClient(item(BUILDING, { stage: 'started', project: 'p1', cycle: 'cy1', sprint: true }), { files: { 's.md': '# Add a nicer error\n\nBody.' } });
+  await run('create', ['COU-7', 's.md'], c);
+  assert.deepEqual([c.made[0].project, c.made[0].cycle], [null, null]);
+  assert.deepEqual(c.log, ['create Add a nicer error']);
+});
+
+test('create --ready: only from approved work, never for a slice or a part', async () => {
+  for (const [labels, stage, extra] of [[BUILDING, 'backlog', []], [SPLIT, 'unstarted', []], [BUILDING, 'started', ['--sub']]] as [string[], string, string[]][]) {
+    const c = fakeClient(item(labels, { stage }), { files: { 's.md': '# Add a thing\n\nBody.' } });
+    await assert.rejects(run('create', ['COU-7', 's.md', '--ready', ...extra], c), BreakdownUsage);
+    assert.deepEqual(c.log, []);
+  }
+});
+
 test('create --sub and submit --split: only work the owner approved is split, and never a task-breakdown tick\'s item', async () => {
   const part = { ...item([]), key: 'COU-50', number: 'COU-50', id: 'COU-50', parent: 'i7' };
   for (const [labels, stage] of [[BUILDING, 'backlog'], [BUILDING, 'needs-human'], [[...BUILDING, 'swarm/task-breakdown'], 'unstarted']]) {
