@@ -15,6 +15,8 @@
 //   node ../swarm/agent.ts waiting [role]   the job a tick of the role (else AGENT_ROLE's) would be handed now,
 //                                                or why there is none; only reads: no heartbeat, no lock, and
 //                                                AGENT_NAME is optional (set, the items it holds count as its own)
+//   node ../swarm/agent.ts candidates [role]   every work item and PR each of the role's functions could act on, in its
+//                                                order: `why` null when it can be taken, else why not; reads only, as waiting
 //   node ../swarm/agent.ts more --started=<ISO time> [--wrote=12,15] [--skip=ABC-12,57]
 //                                                after any job: the next one, while the tick has time left;
 //                                                --wrote lists the PRs this session wrote, which it won't review;
@@ -107,15 +109,15 @@ export async function main(argv: string[]) {
     process.exit(0);
   }
   const me = process.env.AGENT_NAME || process.env.AGENT_PROVIDER; // the old variable still works
-  // `verified` and `waiting` only read, and a person or script runs them: they need no name.
-  if (cmd !== 'verified' && !(cmd === 'waiting' && !me) && !isValidProvider(me)) {
+  // `verified`, `waiting` and `candidates` only read, and a person or script runs them: they need no name.
+  if (cmd !== 'verified' && !((cmd === 'waiting' || cmd === 'candidates') && !me) && !isValidProvider(me)) {
     console.error('Set AGENT_NAME to your name: lower-case letters, digits and hyphens (codex, grok, claude-2).');
     process.exit(2);
   }
   // Before anything that reaches the network: the fetch below can hang too.
   timeCommand(process.env.TICK_EVENTS_FILE, cmd ?? ''); // with no command, the line says so, as the runner reads it
   const can = new Set((process.env.AGENT_CAN ?? '').split(',').map((s) => s.trim()).filter(Boolean));
-  const roleName = (cmd === 'waiting' && args[0]) || process.env.AGENT_ROLE;
+  const roleName = ((cmd === 'waiting' || cmd === 'candidates') && args[0]) || process.env.AGENT_ROLE;
   const role = roleName ? roles.get(roleName) : roles.default;
   if (!role) {
     // Not a quiet fall back to a general tick: an architect told to run as `architekt` would start building.
@@ -166,7 +168,7 @@ export async function main(argv: string[]) {
   }
   let result;
   try {
-    // Only `verified` and `waiting` run without a name; with none, nothing counts as held by it.
+    // Only `verified`, `waiting` and `candidates` run without a name; with none, nothing counts as held by it.
     result = await run(cmd ?? '', args, { clients, me: me ?? '', can, role, entry, checkout, swarm: toolsCommit() });
   } catch (e) {
     if (!(e instanceof UsageError)) throw e;

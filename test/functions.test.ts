@@ -366,6 +366,16 @@ test('waiting offers what next --look would, and writes nothing: no heartbeat, n
   assert.ok(idle.out.why);
 });
 
+test("candidates lists what each of the role's functions could act on, takeable or not, and writes nothing", async () => {
+  const quiet = board({ writes: true });
+  const { out, event } = await run('candidates', [], { clients: [quiet], me: '', can: new Set(), role: 'pm', ceiling: 45, minutes: 20, entry: 'agent.ts' });
+  assert.equal(out.role, 'pm');
+  const first = out.candidates.find((c) => c.why === null);
+  assert.deepEqual([first.function, first.repo, first.ref, first.title], ['breakdown', 'getcouchy/couchy', 6, 'Issue 6'], 'the one waiting offers is listed first');
+  assert.deepEqual(quiet.log, []);
+  assert.equal(event, null);
+});
+
 test("a function's own commands: #58's file-design and return-design are breakdown's, and return-design hands on to tech-design", () => {
   const own = functionCommands();
   assert.deepEqual(Object.fromEntries(Object.entries(own).map(([name, c]) => [name, [c.function, c.handsTo ?? null]])), {
@@ -373,7 +383,7 @@ test("a function's own commands: #58's file-design and return-design are breakdo
     'return-design': ['breakdown', 'tech-design'],
   });
   for (const c of Object.values(own)) if (c.handsTo) assert.ok(FUNCTIONS[c.handsTo], `${c.function} hands on to ${c.handsTo}, which is a function`);
-  const core = ['next', 'waiting', 'more', 'finish', 'claim', 'release', 'needs-human', 'hold', 'roles', ...ITEM_COMMANDS];
+  const core = ['next', 'waiting', 'candidates', 'more', 'finish', 'claim', 'release', 'needs-human', 'hold', 'roles', ...ITEM_COMMANDS];
   assert.deepEqual(Object.keys(own).filter((name) => core.includes(name)), [], 'no function shadows a command every tick has');
   assert.match(USAGE, /\| file-design <key> --design=<tech-design\.md> \| return-design <key> "<the entries, and what each lacks>" \[--design-item=<key>\]$/);
 });

@@ -14,6 +14,7 @@ import { release } from './locks.ts';
 import { FUNCTIONS, FunctionUsage, functionCommands } from './functions/index.ts';
 import { MORE, advance, begin, complete, end, take } from './roles/tick.ts';
 import { item, lineOf, read } from './roles/lines.ts';
+import { snapshot } from './snapshot.ts';
 import type { CommandOutput } from './args.ts';
 import type { CommandLine } from './events.ts';
 import type { Client } from './client.ts';
@@ -36,7 +37,7 @@ export interface RunResult { out: Out; event: (() => Promise<CommandLine>) | nul
 // The functions' own commands (file-design, return-design: breakdown's), which any tick may run.
 const OWN = functionCommands();
 
-export const USAGE: string = `Usage: agent.ts next [--look] | waiting [role] | more --started=<ISO time> [--wrote=<PR numbers>] [--skip=<work items and PRs>] | finish | claim <work item or PR> | release <work item or PR> [reason] | needs-human <work item or PR> "<question>" | hold <PR> "<what it waits for>" | done <work item or PR> [--as=<function>] [what it takes] | verified [--repo=<owner/name>] | ${[...ITEM_COMMANDS.map((c) => USAGES[c]), ...Object.values(OWN).map((c) => c.usage)].join(' | ')}`;
+export const USAGE: string = `Usage: agent.ts next [--look] | waiting [role] | candidates [role] | more --started=<ISO time> [--wrote=<PR numbers>] [--skip=<work items and PRs>] | finish | claim <work item or PR> | release <work item or PR> [reason] | needs-human <work item or PR> "<question>" | hold <PR> "<what it waits for>" | done <work item or PR> [--as=<function>] [what it takes] | verified [--repo=<owner/name>] | ${[...ITEM_COMMANDS.map((c) => USAGES[c]), ...Object.values(OWN).map((c) => c.usage)].join(' | ')}`;
 
 /** A command line agent.ts can't run: it prints the message and exits 2. */
 export class UsageError extends Error {}
@@ -70,6 +71,11 @@ export async function run(given: string, args: string[], { checkout = null, ...r
     // The job a tick of this role would be handed now, or why none: read only, no heartbeat, no lock.
     const { out } = await begin(runner, null, { look: true, beat: false });
     return { out: { ...out.job }, event: null };
+  }
+  if (cmd === 'candidates') {
+    // Everything each of the role's functions could act on, in its order, and why not where it can't: read only, like waiting.
+    const views = clients.map((c) => snapshot(c));
+    return { out: { role: runner.role.name, candidates: await runner.role.list(views, { me, can: runner.can, wrote: new Map(), skip: new Set() }) }, event: null };
   }
   if (cmd === 'more') {
     // After any job: the next one, unless this tick's time is spent. It only
