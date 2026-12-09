@@ -17,9 +17,9 @@ import { claim } from '../locks.ts';
 import type { Issue, View } from '../client.ts';
 import type { Asked, Candidate, Ctx, FunctionName, SwarmFunction, Takeable } from '../functions/types.ts';
 import type { Job } from '../functions/jobs.ts';
-import type { RepoName } from '../refs.ts';
+import type { Ref, RepoName } from '../refs.ts';
 import type { RoleConfig, Scope, TickTimes } from '../settings.ts';
-import type { ChooseOptions, Idle, IdleRepo, Role, SkippedLine } from './types.ts';
+import type { ChooseOptions, Idle, IdleRepo, Listed, Role, SkippedLine } from './types.ts';
 
 /** The function of that name. resolveRoles() checks every name first. */
 const fnOf = (name: string): SwarmFunction => FUNCTIONS[name]!;
@@ -166,6 +166,32 @@ export function makeRole(name: string, r: RoleConfig, times: TickTimes): Role {
         ready[fn.name] = count;
       }
       return ready;
+    },
+
+    /**
+     * Every candidate of each of its functions, in its order, takeable or not
+     * and why: `agent.ts candidates`, for an operator to see what is waiting.
+     * Asked for its widest scope, so a focus-first role lists the work beyond
+     * focus too; `focus` says which is in it. Only reads.
+     */
+    async list(views, opts) {
+      const asked = passes[passes.length - 1]!;
+      const listed: Listed[] = [];
+      for (const fn of functions) {
+        for (const view of views) {
+          try {
+            const candidates = await fn.candidates(view, ctxFor(view, opts, asked));
+            const titles = new Map<Ref, string>([...await view.openIssues(), ...await view.openPulls()].map((x) => [x.number, x.title]));
+            for (const c of candidates) {
+              listed.push({ function: fn.name, repo: view.repo, ref: c.ref, title: titles.get(c.ref) ?? null, why: c.why, focus: c.focus, mine: canTake(c) && Boolean(c.mine) });
+            }
+          } catch (e) {
+            if (statusOf(e) !== 403 && statusOf(e) !== 404) throw e;
+            listed.push({ function: fn.name, repo: view.repo, ref: null, title: null, why: `can't read it (${statusOf(e)})`, focus: null, mine: false });
+          }
+        }
+      }
+      return listed;
     },
   };
 }

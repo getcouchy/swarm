@@ -60,7 +60,12 @@ export interface Role {
     views: readonly View[],
     opts: Pick<ChooseOptions, 'me' | 'can' | 'wrote' | 'skip'> & { asked: Asked; except?: { repo: RepoName; refs: Ref[] } | null },
   ): Promise<Partial<Record<FunctionName, number>>>;
+  /** Every candidate of each of its functions, in its order, takeable or not and why: `agent.ts candidates`. */
+  list(views: readonly View[], opts: Pick<ChooseOptions, 'me' | 'can' | 'wrote' | 'skip'>): Promise<Listed[]>;
 }
+
+/** One candidate `agent.ts candidates` lists: `why` null when it can be taken; `ref` null for a repository this token can't read. */
+export interface Listed { function: FunctionName; repo: RepoName; ref: Ref | null; title: string | null; why: string | null; focus: Ref | null; mine: boolean }
 
 /** Every role the settings define, resolved and checked once. */
 export interface Roles {
