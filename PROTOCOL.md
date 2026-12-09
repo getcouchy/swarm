@@ -450,10 +450,12 @@ only steps 1 to 3, the pull request steps.
     in Todo or In Progress, or before that item's project merges. File it in
     Todo, with that item's project, priority and sprint, and set it as the
     item's blocker. The owner approved the work it serves, so, like a split's
-    parts, it needs no second approval. From the item you hold:
-    `agent.ts create <key> <file.md> --ready`, then
-    `agent.ts blocked-by <key> <new key>`. A reviewer, who holds the pull
-    request and not its work item, does the same through Linear's API.
+    parts, it needs no second approval, but the owner is told of each one.
+    From the item you hold: `agent.ts create <key> <file.md> --ready`, then
+    `agent.ts blocked-by <key> <new key>`. A reviewer holds the pull request,
+    not its work item: claim the item for these two commands
+    (`agent.ts claim <key>`), then release it. Never file it by hand through
+    Linear's API: only the command tells the owner.
   - **Otherwise** it waits for the owner: file it in Backlog, in no project,
     blocking nothing (`agent.ts create` without `--ready`). Nobody builds
     Backlog work, so whatever waits on it stops until the owner happens to look:
@@ -745,9 +747,9 @@ Decide what you can. A question with a likely right answer is yours to answer:
 - **When you do call:** comment with the options, what each costs, and the one
   you would pick, then move the work item to Needs Human, or put
   `swarm/needs-human` on the PR (`agent.ts needs-human` does both steps, in
-  that order). Comment first:
-  the label pages the owner at once, with your latest comment as the text, so
-  open it with the question in a sentence they can answer from their phone. Then build the
+  that order). Use the command, not the label or the state by hand: the
+  command pages the owner at once with your question as the text, so open it
+  with the question in a sentence they can answer from their phone. Then build the
   safe side of the fork if there is one, or move on to other work. Don't
   guess at a real fork, and don't wait silently.
 
@@ -1118,7 +1120,9 @@ status ("Merging") on every open PR's head. A PR whose newest head has no
 `reviewed` status after a few minutes means that job is failing, not that the
 review is missing: say in your heartbeat that the job is failing.
 
-`jobs/page.ts` sends the page for `swarm/needs-human` on a PR, where it is set up.
-Where it isn't set up, the label reaches the owner through the desk's "Needs you"
-list alone. Use it as this file says all the same.
-In getcouchy/couchy it is not running today (`docs/ci.md`, "Needs-human page").
+The tick runner sends the page for `agent.ts needs-human`, on a work item or a
+PR, and tells the owner of each work item `create --ready` files. A label or
+state set by hand pages nobody, and reaches the owner through the desk's "Needs
+you" list alone. `jobs/page.ts` pages on the label itself, from a repository's
+workflow, where one is set up.
+In getcouchy/couchy no workflow pages on the label today (`docs/ci.md`, "Needs-human page"): the tick runner's pages are the ones that reach the owner.

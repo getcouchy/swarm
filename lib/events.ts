@@ -55,6 +55,7 @@ export interface CommandLine extends LineBase, Partial<EventItem> {
   passed?: string[];                                         // what `more --skip` named: keys and owner/name#number
   verdict?: string;                                          // done, for a function that gives one
   handedTo?: EventItem & { function: FunctionName };         // a command that hands work on (return-design)
+  filedReady?: EventItem;                                    // create --ready: the work item it filed in Todo
   queue?: { size: number; items: QueueItem[] };              // the first 20 (QUEUE_KEPT)
   rank?: number | null;                                      // where the job stood in `queue`, 1 first
   ready?: Partial<Record<FunctionName, number>>;             // candidates each of the role's functions could take
