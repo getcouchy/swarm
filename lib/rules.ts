@@ -93,6 +93,8 @@ export const NEEDS_PREFIX = label.needs;
 export const SWARM_PR = label.pr;
 export const HANDS_OFF = label.handsOff;
 export const REVIEW_ONLY = label.reviewOnly;
+// What a ui-review found beyond the item's own checks, filed straight to the sprint (PROTOCOL.md, "UI ticks").
+export const QA_FEEDBACK = label.qaFeedback;
 /** The branch pull requests merge into, and whose rules gate them. */
 export const BASE_BRANCH = config.baseBranch;
 /** How auto-merge merges: squash, merge or rebase. */

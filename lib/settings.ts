@@ -25,6 +25,7 @@ export const LABEL_NAMES = {
   pr: 'pr',
   handsOff: 'hands-off',
   reviewOnly: 'review-only',
+  qaFeedback: 'qa-feedback',
 };
 
 export type LabelKey = keyof typeof LABEL_NAMES;

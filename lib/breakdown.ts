@@ -9,7 +9,7 @@ import { basename, extname, join } from 'node:path';
 import { config } from './config.ts';
 import { designPaths, entryWorkItem, parseDesign, reportDesign } from './design.ts';
 import { titleWarnings } from './titles.ts';
-import { AGENT_PREFIX, DESIGN, FOCUS, TASK_BREAKDOWN, TECH_DESIGN, NEEDS_PREFIX, NS, blockGraph, isReady, labelNames, providers, requestKind } from './rules.ts';
+import { AGENT_PREFIX, DESIGN, FOCUS, QA_FEEDBACK, TASK_BREAKDOWN, TECH_DESIGN, NEEDS_PREFIX, NS, blockGraph, isReady, labelNames, providers, requestKind, uiVerdictLabels } from './rules.ts';
 import { inputs } from './args.ts';
 import type { CommandCtx, CommandOutput } from './args.ts';
 import type { Client } from './client.ts';
@@ -28,7 +28,7 @@ export const USAGES = {
   show: 'show <key>',
   images: 'images <key> [--dir=<path>]',
   describe: 'describe <key> <file.md> [--title=<title>] [--keep-title]',
-  create: 'create <key> <file.md> [--title=<title>] [--keep-title] [--labels=a,-b] [--blocked-by=<keys>] [--priority=<p>] [--sub]',
+  create: 'create <key> <file.md> [--title=<title>] [--keep-title] [--labels=a,-b] [--blocked-by=<keys>] [--priority=<p>] [--sub | --qa-feedback]',
   'blocked-by': 'blocked-by <key> <keys>',
   labels: 'labels <key> +<name> -<name>…',
   attach: 'attach <key> <file>…',
@@ -249,18 +249,23 @@ export async function breakdownCommand(
     if (!file) throw new BreakdownUsage(`Usage: agent.ts ${BREAKDOWN_USAGE.split(' | ').find((u) => u.startsWith('create'))}`);
     const asPart = args.includes('--sub') ? { parent: key } : {};
     if (asPart.parent) splittable();
+    // What a ui-review of merged work found beyond the item's checks: straight to Todo in the sprint, approved by the protocol.
+    const followUp = args.includes('--qa-feedback');
+    if (followUp && (asPart.parent || item.stage !== 'qa')) throw new BreakdownUsage(`--qa-feedback files what a ui-review found on merged work in Review, as a work item of its own: ${key} is in ${item.stage}${asPart.parent ? ', and it takes no --sub' : ''}.`);
     const { title, body } = titled(readFile(file, 'utf8'), opt(args, 'title'));
     checkTitle(title, args);
-    const labels = sliceLabels(item, keys(opt(args, 'labels')));
+    const sliced = sliceLabels(item, keys(opt(args, 'labels')));
+    const labels = followUp ? [...sliced.filter((l) => l !== FOCUS && !uiVerdictLabels(item).includes(l)), QA_FEEDBACK] : sliced;
     // A sibling of the item, not its child (but with --sub): what it needs from the item, it is given here.
     const made = await client.createIssue(title, body, labels, {
       ...asPart,
       priority: (opt(args, 'priority') as Priority | undefined) ?? item.priority ?? null,
       project: item.project ?? null,
-      cycle: item.sprint ? item.cycle ?? null : null,
+      ...(followUp ? { sprint: true, stage: 'unstarted' as const } : { cycle: item.sprint ? item.cycle ?? null : null }),
     });
     const blockedBy = keys(opt(args, 'blocked-by'));
     if (made && blockedBy.length) await client.relate(made.key, 'blocked_by', blockedBy);
+    if (made && followUp) await client.relate(made.key, 'relates_to', [key]);
     return { from: key, ...asPart, created: made?.key ?? null, title, labels, blockedBy, url: made?.html_url ?? null };
   }
 

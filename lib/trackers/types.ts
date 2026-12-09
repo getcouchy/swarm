@@ -61,6 +61,8 @@ export interface NewItem {
   priority?: Priority | null;
   project?: string | null;
   cycle?: string | null;
+  sprint?: boolean;            // in the team's current cycle, when `cycle` names none
+  stage?: Stage;               // Backlog unless this says otherwise
 }
 
 /** One tracker's API. providerContract (test/linear.test.ts) holds every adapter to it. */
@@ -85,7 +87,7 @@ export interface WorkItemProvider {
   relate(key: Key, kind: 'blocked_by' | 'blocking' | 'relates_to', keys: Key[]): Promise<void>;
   addLink(key: Key, url: string, title: string): Promise<boolean>;   // false when already linked
   links(key: Key): Promise<{ url: string; title: string }[]>;        // what is linked to it (its PRs), uploads aside
-  create(item: NewItem): Promise<WorkItem | null>;   // always in Backlog; `project` and `cycle` are ids as a WorkItem carries them
+  create(item: NewItem): Promise<WorkItem | null>;   // in Backlog unless `stage` says otherwise; `project` and `cycle` are ids as a WorkItem carries them
   update(key: Key, change: { title?: string; body?: string }): Promise<void>;
   attachments(key: Key): Promise<{ id: string; name: string; type: string; size: number | null }[]>;   // uploaded files only
   attach(key: Key, file: { name: string; type: string; bytes: Uint8Array }): Promise<{ id: string; name: string } | null>;
