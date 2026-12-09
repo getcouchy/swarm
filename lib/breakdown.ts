@@ -28,7 +28,7 @@ export const USAGES = {
   show: 'show <key>',
   images: 'images <key> [--dir=<path>]',
   describe: 'describe <key> <file.md> [--title=<title>] [--keep-title]',
-  create: 'create <key> <file.md> [--title=<title>] [--keep-title] [--labels=a,-b] [--blocked-by=<keys>] [--priority=<p>] [--sub | --qa-feedback]',
+  create: 'create <key> <file.md> [--title=<title>] [--keep-title] [--labels=a,-b] [--blocked-by=<keys>] [--priority=<p>] [--sub | --ready | --qa-feedback]',
   'blocked-by': 'blocked-by <key> <keys>',
   labels: 'labels <key> +<name> -<name>…',
   attach: 'attach <key> <file>…',
@@ -254,19 +254,27 @@ export async function breakdownCommand(
     if (followUp && (asPart.parent || item.stage !== 'qa')) throw new BreakdownUsage(`--qa-feedback files what a ui-review found on merged work in Review, as a work item of its own: ${key} is in ${item.stage}${asPart.parent ? ', and it takes no --sub' : ''}.`);
     const { title, body } = titled(readFile(file, 'utf8'), opt(args, 'title'));
     checkTitle(title, args);
+    // Work found on an approved item (not a slice, not a part). With --ready the item waits on it, so it shares
+    // the item's approval; a --qa-feedback follow-up is approved by the protocol; otherwise it waits for the
+    // owner in Backlog, and must hold up no project meanwhile.
+    const found = !asPart.parent && !requestKind(item);
+    const ready = args.includes('--ready');
+    if (ready && !(found && isReady(item))) throw new BreakdownUsage(`--ready files work ${key} waits on, so ${key} must be approved (Todo or In Progress) and not waiting for a breakdown, and the work not a part.`);
+    const loose = found && !ready && !followUp;
     const sliced = sliceLabels(item, keys(opt(args, 'labels')));
     const labels = followUp ? [...sliced.filter((l) => l !== FOCUS && !uiVerdictLabels(item).includes(l)), QA_FEEDBACK] : sliced;
     // A sibling of the item, not its child (but with --sub): what it needs from the item, it is given here.
     const made = await client.createIssue(title, body, labels, {
       ...asPart,
       priority: (opt(args, 'priority') as Priority | undefined) ?? item.priority ?? null,
-      project: item.project ?? null,
-      ...(followUp ? { sprint: true, stage: 'unstarted' as const } : { cycle: item.sprint ? item.cycle ?? null : null }),
+      project: loose ? null : item.project ?? null,
+      ...(followUp ? { sprint: true, stage: 'unstarted' as const } : { cycle: !loose && item.sprint ? item.cycle ?? null : null }),
     });
+    if (made && ready) await client.setStage(made.key, 'unstarted');
     const blockedBy = keys(opt(args, 'blocked-by'));
     if (made && blockedBy.length) await client.relate(made.key, 'blocked_by', blockedBy);
     if (made && followUp) await client.relate(made.key, 'relates_to', [key]);
-    return { from: key, ...asPart, created: made?.key ?? null, title, labels, blockedBy, url: made?.html_url ?? null };
+    return { from: key, ...asPart, created: made?.key ?? null, title, labels, blockedBy, ...(ready ? { ready, then: `Set it as ${key}'s blocker: agent.ts blocked-by ${key} ${made?.key}` } : {}), url: made?.html_url ?? null };
   }
 
   if (cmd === 'blocked-by') {

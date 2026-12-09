@@ -148,7 +148,8 @@ export async function run(given: string, args: string[], { checkout = null, ...r
     }
     // Not handed off until the label is on or the item in Needs Human: no line for the runner to count.
     if (!out.labelled && out.stage !== 'needs-human') return { out, event: null };
-    return done(out, () => read(client, number));
+    // The question rides on the line: the tick runner pages the owner with it.
+    return done(out, async () => ({ ...(await read(client, number)), why: text }));
   }
   if (cmd === 'verified') {
     // The newest commit with no unwalked or failed work in it, as the sweep last recorded it on that
@@ -184,6 +185,8 @@ export async function run(given: string, args: string[], { checkout = null, ...r
       ...item(client.repo, text, 'issue', client.seen?.(text)?.title),
       ...(owned ? { function: owned.function } : {}),
       ...(out.released?.length ? { released: out.released.map((k) => item(client.repo, k, 'issue')) } : {}),
+      // Work filed straight into Todo for an approved item: the tick runner tells the owner.
+      ...(cmd === 'create' && out.ready && out.created ? { filedReady: item(client.repo, out.created as Key, 'issue', out.title as string) } : {}),
       ...(owned?.handsTo && out.returnedTo ? { handedTo: { function: owned.handsTo, ...item(client.repo, out.returnedTo as Key, 'issue', client.seen?.(out.returnedTo as Key)?.title) } } : {}),
     }));
   }

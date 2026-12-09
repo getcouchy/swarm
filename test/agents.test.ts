@@ -1528,14 +1528,14 @@ test('needs-human and hold: the comment, then the label, then the line the runne
   const home = fake({ issues: [issue(3)], comments });
   const other = fake({ repo: agent, pulls: [pull(13, ['swarm/pr'], { pull_request: {} })] });
   let { out, line } = await tickEvent([home, other], 'needs-human', ['3', 'Keep the old rows or drop them? I would keep them.']);
-  assert.deepEqual(home.log, ['comment 3', 'add 3 swarm/needs-human'], 'the label pages with the latest comment, so it comes second');
+  assert.deepEqual(home.log, ['comment 3', 'add 3 swarm/needs-human'], 'the comment first: the item must say why before it waits on a person');
   assert.equal(comments[3][0].body, 'Keep the old rows or drop them? I would keep them.\n\n<!-- agent: codex -->');
   assert.deepEqual(out, { repo: 'getcouchy/couchy', issue: 3, label: 'swarm/needs-human', commented: true, labelled: true });
-  assert.deepEqual(line, { v: 1, cmd: 'needs-human', role: 'general', repo: 'getcouchy/couchy', number: 3, type: 'issue', title: 'Issue 3', rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'needs-human', role: 'general', repo: 'getcouchy/couchy', number: 3, type: 'issue', title: 'Issue 3', why: 'Keep the old rows or drop them? I would keep them.', rateLimitRemaining: null });
 
   ({ out, line } = await tickEvent([home, other], 'hold', [`${agent}#13`, 'Waits for #12 to merge.']));
   assert.deepEqual(other.log, ['comment 13', 'add 13 swarm/hold']);
-  assert.deepEqual(line, { v: 1, cmd: 'hold', role: 'general', repo: agent, number: 13, type: 'pull', title: 'PR 13', rateLimitRemaining: null });
+  assert.deepEqual(line, { v: 1, cmd: 'hold', role: 'general', repo: agent, number: 13, type: 'pull', title: 'PR 13', why: 'Waits for #12 to merge.', rateLimitRemaining: null });
 
   // A step that fails stops it there, says how far it got, and writes nothing.
   const broken = (step) => Object.assign(fake({ issues: [issue(3)] }), { [step]: async () => { throw new Error(`${step}: 502`); } });
@@ -2202,6 +2202,12 @@ test('event lines: one of every shape, as test/fixtures/events.jsonl holds them'
   await keep([fake({ issues: [issue(3, ['swarm/agent/codex'])] })], 'release', ['3', 'blocked on #9']);
   await keep([fake({ issues: [issue(3)] })], 'needs-human', ['3', 'Keep the old rows?']);
   await keep([fake({ pulls: [pull(13, ['swarm/pr'], { pull_request: {} })] })], 'hold', ['13', 'Waits for #12.']);
+  const found = join(mkdtempSync(join(tmpdir(), 'tick-found-')), 'found.md');
+  writeFileSync(found, '# Fix the queue staying stuck\n\nBody.');
+  const builder = fake({ issues: [issue('COU-3', ['swarm/agent/codex'], { stage: 'started' })] });
+  builder.createIssue = async (title) => ({ ...issue('COU-50', [], { title }), key: 'COU-50' });
+  builder.setStage = async (_, stage) => stage;
+  await keep([builder], 'create', ['COU-3', found, '--ready']);
   const reviewer = fake({ pulls: [pull(21, ['swarm/pr'], { body: 'Closes COU-4' })] });
   reviewer.createReview = async () => {};
   await keep([reviewer], 'done', ['21', '--verdict=ok', 'Meets all four checks.']);
