@@ -103,6 +103,8 @@ export function vars(cfg: SwarmConfig): Record<string, Value> {
     // and `projectBranches.pattern` is what a branch left from when they were is called.
     projectBranches: cfg.projects.branching.strategy === 'project_branches' ? fill(cfg.projects.branching.pattern, PROJECT_BRANCH) : null,
     'projectBranches.pattern': fill(cfg.projects.branching.pattern, PROJECT_BRANCH),
+    // The projects whose work ships item by item into the base branch, where the rest are built on branches.
+    'projectBranches.direct': cfg.projects.branching.strategy === 'project_branches' && cfg.projects.branching.direct.length ? listed(cfg.projects.branching.direct) : null,
     // What a work item's branch is called.
     issueBranch: fill(cfg.issues.branching.pattern, { 'issue.id': '<key>', 'issue.slug': '<slug>' }),
     // The title of a project's pull request, as the settings write it.

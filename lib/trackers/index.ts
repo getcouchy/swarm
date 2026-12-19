@@ -77,11 +77,12 @@ export const closedStage = (stage: string) => ['completed', 'cancelled', 'qa'].i
  * the base branch, and so does the project's work in another repository,
  * whose branch of the project is not this one. Where work is not built on
  * project branches (the strategy `none`, with a branch from before being
- * wound down), what waits starts from the base branch, so Code Complete blocks
- * like any open state until the branch merges. A closed blocker never holds anything up.
+ * wound down, or a project of `projects.branching.direct`), what waits starts
+ * from the base branch, so Code Complete blocks like any open state until the
+ * branch merges. A closed blocker never holds anything up.
  */
-export const stillBlocks = (blocker: { state: string; stage?: string; project?: string | null; repo?: string }, item: { project?: string | null; repo?: string }) =>
-  blocker.state === 'open' && !(onProjectBranches() && blocker.stage === 'code-complete' && Boolean(blocker.project) && blocker.project === item.project && blocker.repo === item.repo);
+export const stillBlocks = (blocker: { state: string; stage?: string; project?: string | null; projectSlug?: string | null; projectIdentifier?: string | null; repo?: string }, item: { project?: string | null; repo?: string }) =>
+  blocker.state === 'open' && !(onProjectBranches(blocker) && blocker.stage === 'code-complete' && Boolean(blocker.project) && blocker.project === item.project && blocker.repo === item.repo);
 
 /**
  * What items moved between trackers used to be called: `{ "OLD-12":

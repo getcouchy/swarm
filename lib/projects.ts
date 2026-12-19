@@ -46,14 +46,21 @@ import type { WorkItem } from './trackers/types.ts';
 const BASE = config.baseBranch;
 /** What tells a project's branch from any other, under either strategy: the settings' template, as a ruleset pattern. */
 const MATCH = patternRegex(globOf(config.projects.branching.pattern));
-/**
- * Whether work that starts now is built on its project's branch: the settings' `projects.branching.strategy`. Read each
- * time it is asked, not once, so the one place that answers is here. Everything that follows a branch already
- * there (a merge into it, its PR into the base branch) asks the pattern instead, and so works under either strategy.
- */
-export const onProjectBranches = (): boolean => config.projects.branching.strategy === 'project_branches';
-
 export type InProject = Pick<WorkItem, 'project'> & Partial<Pick<WorkItem, 'projectSlug' | 'projectIdentifier' | 'projectName' | 'projectUrl'>>;
+
+/** Whether an item's project ships item by item into the base branch: the settings' `projects.branching.direct` names it. */
+export const shipsDirect = (item: Partial<InProject>): boolean => {
+  const names = [item.projectIdentifier, item.projectSlug, item.project].filter(Boolean);
+  return names.length > 0 && config.projects.branching.direct.some((p) => names.includes(p));
+};
+/**
+ * Whether work that starts now is built on its project's branch: the settings' `projects.branching.strategy`, and,
+ * for an item, that its project isn't one of `projects.branching.direct`. Read each time it is asked, not once, so
+ * the one place that answers is here. Everything that follows a branch already there (a merge into it, its PR into
+ * the base branch) asks the pattern instead, and so works under either strategy.
+ */
+export const onProjectBranches = (item?: Partial<InProject>): boolean =>
+  config.projects.branching.strategy === 'project_branches' && !(item && shipsDirect(item));
 type Branched = { base?: { ref: string } | null; head?: { ref: string } | null };
 
 /**
@@ -77,7 +84,7 @@ export const projectBranch = (item: InProject): string | null => (item.project &
   ? fill(config.projects.branching.pattern, { 'project.id': (item.projectIdentifier ?? '').replace(/[^A-Za-z0-9_-]+/g, '-') || item.projectSlug, 'project.slug': slugOf(item) })
   : null);
 /** The branch an item's work starts from and merges into, when it starts now and its project has no branch yet. */
-export const baseFor = (item: InProject): string => (onProjectBranches() ? projectBranch(item) : null) ?? BASE;
+export const baseFor = (item: InProject): string => (onProjectBranches(item) ? projectBranch(item) : null) ?? BASE;
 export const isProjectBranch = (ref: string | null | undefined): boolean => Boolean(ref && MATCH.test(ref));
 /** A PR into a project's branch: one item's work. */
 export const intoProject = (pr: Branched): boolean => isProjectBranch(pr.base?.ref);
@@ -113,7 +120,7 @@ export async function jobBase(
   gh: { hasStage?(stage: 'code-complete'): Promise<boolean>; openPulls?(): Promise<Branched[]> },
   item: InProject,
 ): Promise<{ base?: string }> {
-  if (!onProjectBranches() || !projectBranch(item) || !((await gh.hasStage?.('code-complete')) ?? true)) return {};
+  if (!onProjectBranches(item) || !projectBranch(item) || !((await gh.hasStage?.('code-complete')) ?? true)) return {};
   return { base: branchOf(item, (await gh.openPulls?.()) ?? [])! };
 }
 
@@ -165,7 +172,7 @@ async function headOf(gh: ProjectGh, branch: string): Promise<string | null> {
  * on the desk; once the PR is ready, a tick's resolve job pushes a merge commit
  * to the branch, since a PR into the branch is squashed and records no merge.
  *
- * With the strategy `none`, no branch is made and only one that still has
+ * With the strategy `none`, or for a project of `projects.branching.direct`, no branch is made and only one that still has
  * work on it (a Code Complete item) or coming into it (an open PR into it, or
  * its own PR) is kept. New work in its project is built on the base branch, so
  * its PR is marked ready once no PR into it is left open, for the items that
@@ -188,16 +195,16 @@ export async function keepProjects(
 ): Promise<{ lines: string[]; flags: ProjectFlag[] }> {
   const lines: string[] = [];
   const flags: ProjectFlag[] = [];
-  const building = onProjectBranches();
   const mine = issues.filter((i) => i.state === 'open' && i.repo === gh.repo && projectBranch(i));
   // By the project's short id, not by its branch's name, which is another once the project is renamed.
   const projects = new Map<string, WorkItem[]>();
   for (const item of mine) projects.set(item.projectSlug!, [...(projects.get(item.projectSlug!) ?? []), item]);
-  if (building && projects.size && gh.hasStage && !(await gh.hasStage('code-complete'))) {
+  if ([...projects.values()].some((items) => onProjectBranches(items[0])) && gh.hasStage && !(await gh.hasStage('code-complete'))) {
     flags.push({ key: 'projects:no-state', line: `Project branches need a "${config.linear.states.codeComplete}" state in the tracker (a Started state after In Progress): without it, work merged into a project's branch looks unfinished.` });
     return { lines, flags };
   }
   for (const items of projects.values()) {
+    const building = onProjectBranches(items[0]); // a project of projects.branching.direct is wound down as under `none`
     const branch = branchOf(items[0]!, pulls)!;
     const project = items.find((i) => i.projectName) ?? items[0]!;
     const name = project.projectName ?? branch;
