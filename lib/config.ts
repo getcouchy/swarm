@@ -64,6 +64,11 @@ export const DEFAULTS: Defaults = {
       // branch-pattern.ts). Each field stands for one path segment, so the ruleset that protects them is this
       // with a `*` for each (project/*/*). Read under either strategy, to know a project's branch when one is there.
       pattern: 'project/%{project.id}/%{project.slug}',
+      // Projects whose work ships item by item, each pull request straight into baseBranch, as with the strategy
+      // "none", though the rest are built on branches: an ongoing queue (bug intake) that never finishes, so one
+      // pull request for all of it would hold every fix back. Each is the project's identifier (P-COU-64) or its
+      // short id. A branch it has from before is wound down as under "none".
+      direct: [],
       // The project's pull request into baseBranch: the labels it carries, and its title and the first line of its
       // body, where %{project.id}, %{project.name} and %{project.url} are the project's identifier, name and address
       // in the tracker. GitHub shows a title as plain text, so a link belongs in the body. The sweep keeps an open
@@ -234,6 +239,7 @@ function check(cfg: Raw): void {
   string(cfg.baseBranch, 'baseBranch');
   const branching = cfg.projects.branching;
   if (!['project_branches', 'none'].includes(branching.strategy)) fail('projects.branching.strategy must be project_branches or none');
+  if (!Array.isArray(branching.direct) || branching.direct.some((p: unknown) => typeof p !== 'string' || !p)) fail('projects.branching.direct must be a list of project identifiers or short ids');
   const pulls = (at: string, given: Raw, fields: Record<string, string>) => {
     if (!Array.isArray(given.labels) || given.labels.some((l: unknown) => typeof l !== 'string' || !l)) fail(`${at}.labels must be a list of label names`);
     for (const key of ['title', 'body']) {

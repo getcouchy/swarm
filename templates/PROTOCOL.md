@@ -424,7 +424,10 @@ address, its name and then its short id (`wan-lora-pairs-f7a71afe93f7`). A
 branch keeps the name it was made with if the project is renamed, so take
 the name from the job's `base`, never from the project's name. The project merges into `{{base}}` all at
 once, as one pull request, when its last work is done. Work in no project goes straight to
-`{{base}}` as before.
+`{{base}}` as before.{{#if projectBranches.direct}} So does the work of {{projectBranches.direct}}: an
+ongoing queue, such as bug intake, that never finishes, so each of its items ships on its own,
+in its own pull request into `{{base}}`, and moves to {{state.qa}} or {{state.completed}} when that merges,
+not to {{state.codeComplete}}. A branch it has from before merges as it is, and nothing new goes into it.{{/if}}
 
 - **Starting.** `next` gives the branch as the job's `base`. Start your branch
   from it and open your PR into it. The sweep makes the branch when the

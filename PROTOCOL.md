@@ -476,7 +476,10 @@ address, its name and then its short id (`wan-lora-pairs-f7a71afe93f7`). A
 branch keeps the name it was made with if the project is renamed, so take
 the name from the job's `base`, never from the project's name. The project merges into `main` all at
 once, as one pull request, when its last work is done. Work in no project goes straight to
-`main` as before.
+`main` as before. So does the work of `P-COU-64`: an
+ongoing queue, such as bug intake, that never finishes, so each of its items ships on its own,
+in its own pull request into `main`, and moves to Review or Done when that merges,
+not to Code Complete. A branch it has from before merges as it is, and nothing new goes into it.
 
 - **Starting.** `next` gives the branch as the job's `base`. Start your branch
   from it and open your PR into it. The sweep makes the branch when the

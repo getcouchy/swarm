@@ -9,6 +9,7 @@
     "branching": { 
       "strategy": "project_branches", 
       "pattern": "project/%{project.id}/%{project.slug}", 
+      "direct": ["P-COU-64"], 
       "pulls": { 
         "labels": ["scope/project"], 
         "body": "Closes [%{project.id}](%{project.url})"

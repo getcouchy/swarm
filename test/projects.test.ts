@@ -255,6 +255,43 @@ test('projects.branching.strategy none: a branch with work on it is wound down, 
   });
 });
 
+/** Run `fn` with `projects` shipping item by item (`projects.branching.direct`), then put the setting back. */
+async function withDirect(projects: string[], fn: () => Promise<void>): Promise<void> {
+  const was = config.projects.branching.direct;
+  config.projects.branching.direct = projects;
+  try {
+    await fn();
+  } finally {
+    config.projects.branching.direct = was;
+  }
+}
+
+test('projects.branching.direct: its work ships item by item into main, while other projects keep their branches', async () => {
+  const other = (n: number, stage: string) => item(n, stage, { project: 'p2', projectSlug: 'def', projectIdentifier: 'P-COU-8', projectName: 'Bug intake' });
+  for (const name of ['P-COU-8', 'def']) {
+    await withDirect([name], async () => {
+      assert.equal(baseFor(other(5, 'unstarted')), 'main', `named by ${name}`);
+      assert.deepEqual(await jobBase({}, other(5, 'unstarted')), {}, 'the job names no base: its PR goes into main');
+      assert.equal(baseFor(item(1, 'unstarted')), 'project/P-COU-7/graph-functions-abc', 'a project it doesn\'t name keeps its branch');
+      assert.equal(stillBlocks(other(5, 'code-complete'), other(6, 'unstarted')), true, 'what waits starts from main, so it waits for the old branch to merge');
+      assert.equal(stillBlocks(item(1, 'code-complete'), item(2, 'unstarted')), false);
+    });
+  }
+  await withDirect(['P-COU-8'], async () => {
+    // No branch for the direct project: nothing is made or asked for it, and a PR into main for its work stays there.
+    const gh = fakeHost();
+    const intoMain = { number: 72, draft: false, head: { ref: 'claude/cou-5' }, base: { ref: 'main' } };
+    const kept = await keepProjects(gh, { issues: [other(5, 'started')], pulls: [intoMain] as Untyped, label: 'swarm/pr', moving: [{ pull: intoMain as Untyped, items: [other(5, 'started')] }] });
+    assert.deepEqual([kept, gh.calls, intoMain.base.ref], [{ lines: [], flags: [] }, [], 'main']);
+    // A branch it has from before, with fixes on it and nothing more coming in: its PR is marked ready, as under `none`.
+    const draft = projectPull([other(3, 'code-complete')], { head: { ref: 'project/P-COU-8/bug-intake-def' } });
+    const drained = fakeHost({ branches: { 'project/P-COU-8/bug-intake-def': { ahead: 2, behind: 0 } } });
+    const ready = await keepProjects(drained, { issues: [other(3, 'code-complete'), other(5, 'unstarted')], pulls: [draft] as Untyped, label: 'swarm/pr' });
+    assert.deepEqual(ready.lines, ['project/P-COU-8/bug-intake-def: #90 is ready to merge Bug intake into main.']);
+    assert.deepEqual(drained.calls, ['ready #90', 'label #90 swarm/pr'], 'its body already lists what is on the branch, not the work now built on main: nothing to edit');
+  });
+});
+
 test('a pull request open into main for a project\'s work has its base changed to the project\'s branch', async () => {
   const branch = 'project/P-COU-7/graph-functions-abc';
   const open = (n: number, more: Untyped = {}): Untyped => ({ number: n, draft: false, head: { ref: `claude/pr-${n}` }, base: { ref: 'main' }, ...more });
