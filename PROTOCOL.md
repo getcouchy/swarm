@@ -635,12 +635,16 @@ holds, waiting for the owner's approval.)
 3. `agent.ts create <key> <file.md> --sub` for each, in the order to build
    them, with `--blocked-by=<keys>` where one needs another to land first. It
    is made in Backlog, with the item's product labels, priority, project and
-   sprint (`--labels` and `--priority` change them, as for a slice).
+   sprint (`--labels` and `--priority` change them, as for a slice). To change a
+   part you made (a label, a blocker, its text), run `create` again with the
+   same title: the part in Backlog is given what it lacks, and no second one is made.
 4. `agent.ts submit <key> "<how you cut it>" --split=<every part's key>`
    moves the parts to Todo, lists them in a comment on the item, and takes your
    lock off it. The owner approved the item, so its parts need no second
    approval. Don't end the tick between steps 3 and 4: parts left in Backlog
-   are built by nobody.
+   are built by nobody, and hold the item's project back for good. `submit`
+   refuses while a part of the item in Backlog is not in `--split`; one made by
+   mistake goes in `--drop=<keys>`, which cancels it.
 5. `agent.ts claim` the part you build now. If a PR for the item is open
    already, its body now says `Closes` that part.
 

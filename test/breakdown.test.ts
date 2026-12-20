@@ -308,6 +308,29 @@ test('submit --split: the parts go to Todo together, the item says what they are
   assert.deepEqual(c.item.labels.map((l) => l.name), ['swarm/focus', 'swarm/qa', 'area/app']);
 });
 
+test('create --sub made again: the part already in Backlog is given what it lacks, not made twice', async () => {
+  const c = fakeClient(item(BUILDING, { stage: 'started', project: 'p1' }), { files: { 'a.md': '# Add part one\n\nBody.', 'b.md': '# Add part one\n\nBody, sharper.' } });
+  const first = await run('create', ['COU-7', 'a.md', '--sub'], c);
+  c.log.length = 0;
+  const again = await run('create', ['COU-7', 'b.md', '--sub', '--blocked-by=COU-2,COU-3'], c);
+  assert.deepEqual([again.created, again.reused, c.made.length], [first.created, true, 1]);
+  assert.deepEqual(c.log, ['describe Body, sharper.', 'relate COU-50 blocked_by COU-3'], 'a new body, and only the blocker it lacked');
+  const other = await run('create', ['COU-7', 'a.md'], c);
+  assert.equal(other.reused, undefined, 'found work, no part: made as before');
+});
+
+test('submit --split: a part left in Backlog that it does not list stops it; --drop cancels one made by mistake', async () => {
+  const part = (key, extra = {}) => ({ ...item([]), key, number: key, id: key, title: `Part ${key}`, parent: 'i7', ...extra });
+  const parts = () => [part('COU-50'), part('COU-51'), part('COU-53', { title: 'Part COU-50' })];
+  const c = fakeClient(item(BUILDING, { id: 'i7', stage: 'started' }), { others: parts() });
+  await assert.rejects(run('submit', ['COU-7', 'Parts.', '--split=COU-50,COU-51'], c), (e) => e instanceof BreakdownUsage && /COU-53 \("Part COU-50"\): a part of COU-7 in Backlog that --split leaves out[^]*--drop=COU-53/.test(e.message));
+  await assert.rejects(run('submit', ['COU-7', 'Parts.', '--split=COU-50,COU-51', '--drop=COU-51,COU-53'], c), /--drop=COU-51: --drop takes only parts/);
+  assert.deepEqual(c.log, [], 'nothing changes');
+  const out = await run('submit', ['COU-7', 'Parts.', '--split=COU-50,COU-51', '--drop=COU-53'], c);
+  assert.deepEqual(c.log.slice(0, 3), ['comment Made by mistake while COU-7 was split; its parts are COU-50, COU-51.', 'stage COU-53 cancelled', 'comment Parts.']);
+  assert.deepEqual(out.dropped, ['COU-53']);
+});
+
 test('submit --split: a key that is not a sub-issue of the item stops it before anything changes', async () => {
   const other = { ...item([]), key: 'COU-50', number: 'COU-50', id: 'COU-50', parent: 'i8' };
   const c = fakeClient(item(BUILDING, { id: 'i7', stage: 'started' }), { others: [other] });

@@ -135,6 +135,19 @@ test('a project\'s PR that is ready keeps its head while it can merge as it is: 
   assert.deepEqual(await kept('dirty'), ['merge main into project/P-COU-7/graph-functions-abc'], 'a conflict: the merge says so on the desk');
 });
 
+test('a project\'s draft held back only by work in Backlog goes on the desk, since no tick takes it', async () => {
+  const branches = { 'project/P-COU-7/graph-functions-abc': { ahead: 4, behind: 0 } };
+  const held = [item(1, 'code-complete'), item(2, 'backlog'), item(3, 'backlog')];
+  const kept = await keepProjects(fakeHost({ branches }), { issues: held, pulls: [projectPull(held)], label: 'swarm/pr' });
+  assert.deepEqual(kept.flags.map((f) => f.key), ['projects:backlog:project/P-COU-7/graph-functions-abc']);
+  assert.match(kept.flags[0]!.line, /^#90 \(Graph functions\) waits only on COU-2, COU-3, in Backlog, which no tick takes: move each to Todo/);
+  const building = [item(1, 'code-complete'), item(2, 'backlog'), item(3, 'unstarted')];
+  const fine = await keepProjects(fakeHost({ branches }), { issues: building, pulls: [projectPull(building)], label: 'swarm/pr' });
+  assert.deepEqual(fine.flags, [], 'work a tick will take is still coming: no flag');
+  const done = [item(1, 'code-complete')];
+  assert.deepEqual((await keepProjects(fakeHost({ branches }), { issues: done, pulls: [projectPull(done)], label: 'swarm/pr' })).flags, [], 'ready: no flag');
+});
+
 test('a branch an agent made a moment before the sweep could is not a failure', async () => {
   const gh = fakeHost({ taken: true });
   const { lines } = await keepProjects(gh, { issues: [item(1, 'unstarted')], pulls: [], label: 'swarm/pr' });

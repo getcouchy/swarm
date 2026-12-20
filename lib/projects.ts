@@ -269,6 +269,13 @@ export async function keepProjects(
     // the sweep's text, where that is unchanged.
     const body = withHead(pullRequest.body, head, (b) => (b.startsWith(head) ? b.slice(head.length) : ''));
     if (pullRequest.title !== title || pullRequest.body !== body) await gh.editIssue(pullRequest.number, { title, body });
+    // Held back only by work in Backlog: no tick takes that, so the draft would wait for good with nobody told
+    // (P-COU-55 waited 17 days on parts a split left there). The owner decides each: approved, cancelled or moved out.
+    const held = items.filter((i) => !DONE_HERE.has(i.stage));
+    if (building && pullRequest.draft && !ready && !coming && held.every((i) => i.stage === 'backlog')) {
+      const many = held.length > 1;
+      flags.push({ key: `projects:backlog:${branch}`, line: `#${pullRequest.number} (${name}) waits only on ${held.map((i) => i.number).join(', ')}, in Backlog, which no tick takes: move ${many ? 'each' : 'it'} to Todo, cancel ${many ? 'them' : 'it'}, or take ${many ? 'them' : 'it'} out of the project.` });
+    }
     if (!pullRequest.draft || !ready) continue;
     await gh.markReady(pullRequest.number);
     await gh.addLabel(pullRequest.number, label);

@@ -32,7 +32,7 @@ export const USAGES = {
   'blocked-by': 'blocked-by <key> <keys>',
   labels: 'labels <key> +<name> -<name>…',
   attach: 'attach <key> <file>…',
-  submit: 'submit <key> "<summary>" [--replaced-by=<slice keys> | --filed=<work item keys> | --split=<sub-issue keys> | --design=<tech-design.md>]',
+  submit: 'submit <key> "<summary>" [--replaced-by=<slice keys> | --filed=<work item keys> | --split=<sub-issue keys> [--drop=<sub-issue keys>] | --design=<tech-design.md>]',
   'file-design': 'file-design <key> --design=<tech-design.md>',
   'return-design': 'return-design <key> "<the entries, and what each lacks>" [--design-item=<key>]',
 };
@@ -176,6 +176,8 @@ export async function breakdownCommand(
     if (requestKind(item)) throw new BreakdownUsage(`${key} is waiting for ${requestKind(item)}: its slices are work items of their own, never sub-issues.`);
     if (!isReady(item)) throw new BreakdownUsage(`${key} is in ${item.stage}: only an item in Todo or In Progress is split into sub-issues.`);
   };
+  // Its open sub-issues. A WorkItem's parent is the tracker's id for it; one this run just made may carry the key.
+  const openParts = async () => (await client.openIssues()).filter((i) => i.key !== item.key && i.parent != null && (i.parent === item.id || i.parent === item.key));
   // file-design and return-design work a merged technical design's "Task breakdown" item.
   const breakdownOnly = () => {
     if (requestKind(item) !== 'task-breakdown') throw new BreakdownUsage(`${cmd} takes only a "Task breakdown" item (${TASK_BREAKDOWN}), the one a merged technical design hands on; ${key} is not one.`);
@@ -263,6 +265,20 @@ export async function breakdownCommand(
     const loose = found && !ready && !followUp;
     const sliced = sliceLabels(item, keys(opt(args, 'labels')));
     const labels = followUp ? [...sliced.filter((l) => l !== FOCUS && !uiVerdictLabels(item).includes(l)), QA_FEEDBACK] : sliced;
+    // A part made again (a retry, or remade to add a label or a blocker) is the one already there, given what it lacks.
+    // A second one would stay in Backlog when submit --split lists the first, built by nobody, and hold the item's
+    // project back for good (COU-1436 to COU-1438 did for 17 days).
+    const again = asPart.parent ? (await openParts()).find((p) => p.title === title && p.stage === 'backlog') : undefined;
+    if (again) {
+      if ((again.body ?? '').trim() !== body.trim()) await client.editIssue(again.key, { body });
+      const has = new Set(labelNames(again));
+      for (const l of labels.filter((x) => !has.has(x))) await client.addLabel(again.key, l);
+      const blockedBy = keys(opt(args, 'blocked-by'));
+      const had = new Set(blockedBy.length ? await client.blockers(again) : []);
+      const missing = blockedBy.filter((k) => !had.has(k));
+      if (missing.length) await client.relate(again.key, 'blocked_by', missing);
+      return { from: key, ...asPart, created: again.key, reused: true, title, labels, blockedBy, url: again.html_url ?? null };
+    }
     // A sibling of the item, not its child (but with --sub): what it needs from the item, it is given here.
     const made = await client.createIssue(title, body, labels, {
       ...asPart,
@@ -388,11 +404,25 @@ export async function breakdownCommand(
       const parts = await Promise.all(split.map((k) => client.issue(k)));
       const others = split.filter((k, i) => parts[i]?.parent !== item.id);
       if (others.length || !split.length) throw new BreakdownUsage(`${split.length ? `${others.join(', ')}: not a sub-issue of ${key}` : '--split needs the keys of its sub-issues'} (agent.ts create ${key} <file.md> --sub makes one).`);
-      await client.comment(key, `${text}\n\nSplit into ${split.join(', ')}.\n\n<!-- agent: ${me} -->`);
+      // Every part in Backlog is listed or dropped: one left there is offered to no tick, and the item and its
+      // project never finish (PROTOCOL.md, "Splitting a work item").
+      const drop = keys(opt(args, 'drop'));
+      const waiting = (await openParts()).filter((p) => p.stage === 'backlog');
+      const strays = drop.filter((k) => split.includes(k) || !waiting.some((p) => p.key === k));
+      if (strays.length) throw new BreakdownUsage(`--drop=${strays.join(',')}: --drop takes only parts of ${key} still in Backlog that --split does not list.`);
+      const left = waiting.filter((p) => !split.includes(p.key) && !drop.includes(p.key));
+      if (left.length) {
+        throw new BreakdownUsage(`${left.map((p) => `${p.key} ("${p.title}")`).join(', ')}: ${left.length > 1 ? 'parts' : 'a part'} of ${key} in Backlog that --split leaves out. Nothing takes a part from Backlog, so it would hold ${key} and its project back for good. List it in --split, or, if it was made by mistake (a part made twice), add --drop=${left.map((p) => p.key).join(',')} to cancel it.`);
+      }
+      for (const k of drop) {
+        await client.comment(k, `Made by mistake while ${key} was split; its parts are ${split.join(', ')}.\n\n<!-- agent: ${me} -->`);
+        await client.setStage(k, 'cancelled');
+      }
+      await client.comment(key, `${text}\n\nSplit into ${split.join(', ')}.${drop.length ? ` Dropped ${drop.join(', ')}, made by mistake.` : ''}\n\n<!-- agent: ${me} -->`);
       // All of them at once, after the last is made: until then one in Backlog keeps the item from counting as finished.
       for (const p of parts as WorkItem[]) if (p.stage === 'backlog') await client.setStage(p.key, 'unstarted'); // each a sub-issue, checked above
       await client.removeLabel(key, AGENT_PREFIX + me);
-      return { key, submitted: true, split, released: [key], then: `Claim the part you build now, e.g. agent.ts claim ${split[0]}; its PR says "Closes <its key> (part of ${key})".` };
+      return { key, submitted: true, split, ...(drop.length ? { dropped: drop } : {}), released: [key], then: `Claim the part you build now, e.g. agent.ts claim ${split[0]}; its PR says "Closes <its key> (part of ${key})".` };
     }
     const request = async () => {
       for (const label of [TASK_BREAKDOWN, DESIGN]) if (labelNames(item).includes(label)) await client.removeLabel(key, label);
