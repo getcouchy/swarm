@@ -74,7 +74,8 @@ function repo({ name = 'getcouchy/couchy', issues = [], pulls = [], qa = [], rev
 // Something for every function to find.
 const board = (extra?) => repo({
   issues: [issue(1), issue(2), issue(3), issue(5, ['swarm/focus', 'swarm/needs/design']),
-    issue(6, ['swarm/task-breakdown'], { stage: 'backlog' }), issue(7, ['swarm/tech-design'], { stage: 'backlog' })],
+    issue(6, ['swarm/task-breakdown'], { stage: 'backlog' }), issue(7, ['swarm/tech-design'], { stage: 'backlog' }),
+    issue(11, ['swarm/validation'], { body: 'Project: [P-COU-5: Shared albums](https://linear.app/couchy/project/shared-albums-abc123)' })],
   pulls: [
     pull(20, ['swarm/pr'], { body: 'Closes #9' }),
     pull(21, ['swarm/pr'], { body: 'Closes #8' }),
@@ -381,11 +382,12 @@ test("a function's own commands: #58's file-design and return-design are breakdo
   assert.deepEqual(Object.fromEntries(Object.entries(own).map(([name, c]) => [name, [c.function, c.handsTo ?? null]])), {
     'file-design': ['breakdown', null],
     'return-design': ['breakdown', 'tech-design'],
+    checklist: ['validation', null],
   });
   for (const c of Object.values(own)) if (c.handsTo) assert.ok(FUNCTIONS[c.handsTo], `${c.function} hands on to ${c.handsTo}, which is a function`);
   const core = ['next', 'waiting', 'candidates', 'more', 'finish', 'claim', 'release', 'needs-human', 'hold', 'roles', ...ITEM_COMMANDS];
   assert.deepEqual(Object.keys(own).filter((name) => core.includes(name)), [], 'no function shadows a command every tick has');
-  assert.match(USAGE, /\| file-design <key> --design=<tech-design\.md> \| return-design <key> "<the entries, and what each lacks>" \[--design-item=<key>\]$/);
+  assert.match(USAGE, /\| file-design <key> --design=<tech-design\.md> \| return-design <key> "<the entries, and what each lacks>" \[--design-item=<key>\] \| checklist <key>$/);
 });
 
 test("return-design's line names its function, the lock it took off, and what it handed to the architect's", async () => {

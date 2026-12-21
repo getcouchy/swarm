@@ -26,6 +26,7 @@ export const LABEL_NAMES = {
   handsOff: 'hands-off',
   reviewOnly: 'review-only',
   qaFeedback: 'qa-feedback',
+  validation: 'validation',
 };
 
 export type LabelKey = keyof typeof LABEL_NAMES;
@@ -70,6 +71,14 @@ export interface ProjectSettings {
       body: string;     // template for the pull request body (prefix only); supported placeholders: %{project.id}, %{project.name}, %{project.url}
     }
   }
+  validation: ValidationSettings;
+}
+
+/** The owner's pass over a finished project before it is marked complete (validation.ts): the tracker's names for it. */
+export interface ValidationSettings {
+  status: string | null;   // the project status a finished project waits in for the owner's pass; null: no such stage
+  active: string;          // the project status it comes from, and goes back to when a check fails
+  checklist: string;       // the title of the project's document that holds the checklist
 }
 
 export interface IssueSettings {

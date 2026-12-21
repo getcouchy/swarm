@@ -92,7 +92,9 @@ The first of these that holds:
 | `merge` | Pull requests not set to merge |
 | `human` | Needs you |
 | `qa` | Waiting for your review |
-| `task-breakdown` | Waiting for task breakdown |
+| `task-breakdown` | Waiting for task breakdown (and a finished project's acceptance checklist) |
+| `validation` | Projects to validate: its checklist waits for the owner's pass; `number` is empty |
+| `validating` | Projects to validate: in Validation, with work that has yet to ship or be walked; `number` is empty |
 | `quiet` | Agents not ticking; `number` is empty and `agent` names the agent |
 
 ### The two counters

@@ -22,6 +22,7 @@ Linear issue, named by its key, `COU-12`. A team's work belongs to the
 first repository the settings list for that team, unless the item carries a label in the
 `repo` group (`repo/<the repository's name>`) that points to a different repo.
 Projects are the epics; the team's current cycle is the sprint.
+What a project's status means is in "Validating a project".
 
 The work moved here from Plane. An old Plane key (`COUCHYUX-12`, `RUNNER-3`)
 or the number of the GitHub issue an item was copied from still reaches the
@@ -180,6 +181,7 @@ Every label this protocol owns starts with `swarm/` on GitHub, and is in the
 | `swarm/needs-<thing>` | (any but `needs-human`) the work can't be checked without `<thing>` (see "What you may take"); the tools call it `swarm/needs/<thing>` | whoever writes the work item |
 | `swarm/desk` | marks the Agent desk work item | the sweep |
 | `swarm/qa-feedback` | polish or a minor bug a ui tick found beyond the walked item's own checks, filed to Todo in the sprint (see "UI ticks") | `agent.ts create --qa-feedback` |
+| `swarm/validation` | write the acceptance checklist of a project whose work has all shipped (see "Validating a project"); no tick builds it | the sweep |
 
 Some of these had other names before: `needs-human` for `swarm/needs-human`, `merge/hold` for `swarm/hold`, `focus` for `swarm/focus`, `agent-desk` for `swarm/desk`, `swarm/groom` for `swarm/task-breakdown`, `agent/<name>` for `swarm/agent/<name>`, `needs/<name>` for `swarm/needs/<name>`. The tools still read the
 old names, and the sweep renames any it finds, but write only the new ones.
@@ -221,7 +223,7 @@ the tools' functions (`node agent.ts roles` prints them).
 | **General** | unset or `general` (once `all` or `regular`) | "run your tick" or "run your general tick" | fixes pull requests that need it, resolves pull requests' merge conflicts, carries on unfinished work and starts new work items ("Your tick") |
 | **Builder** | `builder` (once `focus`) | "run your builder tick" | fixes pull requests that need it, resolves pull requests' merge conflicts, carries on unfinished work and starts new work items, for work in focus first ("Builder ticks") |
 | **Reviewer** | `reviewer` | "run your reviewer tick" | resolves pull requests' merge conflicts and reviews ("Reviewer ticks") |
-| **PM** | `pm` (once `task-breakdown`, `shape` or `shaping`) | "run your pm tick" | breaks work down until an agent can build it ("PM ticks") |
+| **PM** | `pm` (once `task-breakdown`, `shape` or `shaping`) | "run your pm tick" | breaks work down until an agent can build it and writes the acceptance checklist of a finished project ("PM ticks") |
 | **Architect** | `architect` | "run your architect tick" | writes a feature's technical design ("Architect ticks") |
 | **UI** | `ui` | "run your ui tick" | walks merged work in a browser ("UI ticks") |
 
@@ -873,7 +875,8 @@ fixes and merges nothing, and never moves a work item's state, except to close
 one it split or filed work from, and to send a merged technical design back
 to its architect (both below): the owner moves the finished work to Todo, and
 that is the approval. While an item carries
-either label no tick builds it, even in Todo.
+either label no tick builds it, even in Todo. When none of that is left, it
+writes the acceptance checklist of a finished project, a job with rules of its own ("Validating a project").
 
 Read the work item, its comments and its images first: `agent.ts show
 <key>`, then `agent.ts images <key>` and read each file it saves. On a
@@ -1114,6 +1117,121 @@ sweep works it out on every run and writes it on the Agent desk, and
 whose merge is oldest is the one that holds it, which is why `next` offers
 that one first.
 
+## Validating a project
+
+The owner walks each work item in Review on its own. A project gets one pass more,
+over the whole of it, before it is marked complete: a short list of what a
+person can now do, which the swarm writes and the owner walks once. What a project's status means here:
+
+| Project status | Means | Who moves it on |
+| --- | --- | --- |
+| In Progress | its work is being built, reviewed and walked, or its checklist is being written | the pm tick that writes the checklist, to Validation |
+| Validation | everything in it has shipped, and its "Acceptance checklist" waits for the owner's pass | the owner: to the workspace's completed status when it passes, or back to In Progress when a check fails |
+| Completed, Canceled | finished, or not being done | nobody |
+
+**When a checklist is due.** The sweep files "Write the acceptance checklist for
+<project>", labelled `swarm/validation`, in Todo and in no project, once a project in
+In Progress or Validation has shipped something and has nothing left that is:
+
+- open, in any repository: Backlog, Needs Human and Code Complete count as open;
+- or in Review without a ui-review's verdict. With a verdict, an item in Review
+  doesn't hold the checklist back: the owner may walk the list first and close the items
+  after.
+
+It asks again when the project comes back to In Progress and its work has shipped,
+or when something ships that the checklist doesn't name. `P-COU-64` never
+finishes, so it has none.
+
+**The checklist is a document on the project**, "Acceptance checklist", with a box for each check.
+The owner's pass:
+
+- ticks each check that holds;
+- under one that doesn't, writes what they saw, on a line of its own, and leaves it unticked;
+- then moves the project: to the completed status when every check holds, else back to
+  In Progress, which is what sends the notes to the swarm.
+
+Each note becomes a work item in the project, and the project returns to Validation once
+they have shipped, with the checks to do again unticked and the rest as the
+owner left them. Sending a single item back from Review still works as it always has.
+
+**No agent marks a project complete**, takes a tick off for any other reason, or
+changes a project's status by hand: `done --as=validation` moves it to Validation,
+and nothing else here moves one. The Agent desk lists each project that is
+ready, with how far the owner's ticks are.
+
+**Write the acceptance checklist of a finished project.** The sweep files a work item for it, labelled
+`swarm/validation` ("Validating a project"), and it is a job of its own: change
+no code, and walk nothing.
+
+1. **Read what there is.** `agent.ts checklist <key>` gives the project, every
+   item it shipped, and the checklist already on it, if any, with the notes
+   Eric left (`failed`). Read each shipped item with its comments
+   (`agent.ts show <key>`): its acceptance checks, and what the ui-review saw or
+   couldn't show. Read the feature's spec in getcouchy/couchy-design, when the items
+   name one.
+2. **A note under a check is a failure to fix first.** File each as a work item,
+   unless its fix has shipped already (an item in `shipped` that the checklist
+   doesn't name):
+   `agent.ts create <key> <fix.md> --labels=<area, platform…>`, written as
+   "Writing a work item" says, with the check in its own words, the note, and
+   the item that shipped it. It goes in the project, in Todo in the sprint: the note
+   is the approval. Then end with
+   `agent.ts submit <key> "<what failed, and what you filed>" --filed=<their keys>`.
+   The project stays in In Progress, and the sweep asks for the checklist
+   again once they ship.
+3. **Otherwise write the checklist**, in the shape below, and finish:
+
+```bash
+node ../swarm/agent.ts done <key> --as=validation --body=<checklist.md> --seen=<the `seen` that checklist printed>
+```
+
+It puts the list on the project, moves the project to Validation, and the work item
+to Done. It refuses while the project has work that hasn't shipped, when a
+shipped item isn't named, and when the list has changed since you read it.
+
+**The checklist is one pass, not every item's checks again.** Each item was
+reviewed and walked on its own. What nobody has looked at is the project as a
+whole, and that is what the list is for:
+
+- **A check is something a person does in the app and what they then see**, in
+  the words on the screen. No code, route, table, flag or test, and nothing that
+  needs a terminal. One line each: anything under a check is Eric's note.
+- **Follow what a person came to do**, across items: "make a collection, give it
+  to a team, and see it from a member's account" is one check, not three.
+- **Put them in the order one walk takes**, each starting where the last ended,
+  with the accounts, devices and data it needs once, at the top.
+- **5 to 12 checks**, about 20 minutes. Past that, merge checks, and leave out
+  wording, spacing and rare states that an item's own review saw.
+- **Say what no agent could see** (a ui-review's `partial` or `not-judged`): end that
+  check with "Not seen by an agent yet". Those matter most.
+- **Name the items each check covers**, in brackets at its end. An item with
+  nothing to see goes under "Left out", with why. So every item is in the list
+  once, and Eric can tell nothing was dropped.
+- **Done isn't proof that it was built.** For an item with no merged pull request,
+  look for the thing itself in the code. If it isn't there, keep its check and end it with
+  "Not found in the code", so Eric can send it back or let it go.
+- **On a list that is there already, keep every tick and its order.** Take the
+  tick off only where something that shipped since changes that check. Where a fix shipped
+  for a note, replace the note: end the check with "Fixed in <key>, check it again".
+
+```markdown
+<One or two sentences: what people can do now that they couldn't before.>
+
+**Before you start:** <the build or address, the accounts, the device, the data>. About <n> minutes.
+
+## Checks
+
+- [ ] <Do this, there>. <You see that>. (ABC-12, ABC-15)
+- [ ] <The next thing, from where that ended>. <You see that>. Not seen by an agent yet. (ABC-14)
+
+## Left out
+
+- ABC-11: <why there is nothing to see, or which check shows it working>.
+```
+
+Where nothing a project shipped can be seen by a person (tooling, CI), write a
+line that starts "Nothing to check:" with why, in place of the checks.
+
 ## What you may take
 
 - `swarm/needs/<thing>` on a work item (in Linear `needs-<thing>` in the
@@ -1146,7 +1264,7 @@ work item in Linear current with whatever is overdue: a ready work item in focus
 no agent has taken, a PR without a review, a failing PR its author left, a PR whose
 auto-merge it couldn't turn on or off itself (it keeps auto-merge right: "Merging"), a PR held with `swarm/hold` for a day, anything
 waiting on a person (a work item in Needs Human, a PR labelled `swarm/needs-human`;
-with the work items it holds up, those in focus marked), work waiting in Review, work waiting for a
+with the work items it holds up, those in focus marked), work waiting in Review, projects in Validation, work waiting for a
 pm or architect tick, an agent that stopped ticking. A pm
 tick's lock on a Backlog item is expected; any other tick's lock on one is
 listed.

@@ -105,6 +105,10 @@ export function vars(cfg: SwarmConfig): Record<string, Value> {
     'projectBranches.pattern': fill(cfg.projects.branching.pattern, PROJECT_BRANCH),
     // The projects whose work ships item by item into the base branch, where the rest are built on branches.
     'projectBranches.direct': cfg.projects.branching.strategy === 'project_branches' && cfg.projects.branching.direct.length ? listed(cfg.projects.branching.direct) : null,
+    // The project status that waits for the owner's pass (validation.ts), when there is one; the one before it; and the checklist's title.
+    validation: cfg.projects.validation.status,
+    'validation.active': cfg.projects.validation.active,
+    'validation.checklist': cfg.projects.validation.checklist,
     // What a work item's branch is called.
     issueBranch: fill(cfg.issues.branching.pattern, { 'issue.id': '<key>', 'issue.slug': '<slug>' }),
     // The title of a project's pull request, as the settings write it.

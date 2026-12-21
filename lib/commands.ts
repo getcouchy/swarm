@@ -180,13 +180,13 @@ export async function run(given: string, args: string[], { checkout = null, ...r
     try {
       out = owned ? await owned.run(args, { client, me }) : await breakdownCommand(cmd, args, { client, me });
     } catch (e) {
-      if (e instanceof BreakdownUsage) throw new UsageError(e.message);
+      if (e instanceof BreakdownUsage || e instanceof FunctionUsage) throw new UsageError(e.message);
       throw e;
     }
     // Reading a work item is no event; changing one is. Its line names the
     // function a command is of, what lock it took off (submit, file-design,
     // return-design), and what it handed to another function.
-    if (cmd === 'show' || cmd === 'images') return { out, event: null };
+    if (['show', 'images', 'checklist'].includes(cmd)) return { out, event: null };
     return done(out, () => ({
       ...item(client.repo, text, 'issue', client.seen?.(text)?.title),
       ...(owned ? { function: owned.function } : {}),

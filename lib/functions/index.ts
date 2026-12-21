@@ -18,13 +18,14 @@ import start from './start.ts';
 import breakdown from './breakdown.ts';
 import techDesign from './tech-design.ts';
 import uiReview from './ui-review.ts';
+import validation from './validation.ts';
 import type { FunctionName, SwarmFunction } from './types.ts';
 import type { FunctionCommand } from '../args.ts';
 
 export { FunctionUsage } from './usage.ts';
 
 // The contract every function meets (SwarmFunction, Candidate, Ctx, DeskLine) is in types.ts.
-export const FUNCTIONS: Record<string, SwarmFunction> = Object.fromEntries([fix, resolve, autoMerge, review, resume, start, breakdown, techDesign, uiReview].map((f) => [f.name, f]));
+export const FUNCTIONS: Record<string, SwarmFunction> = Object.fromEntries([fix, resolve, autoMerge, review, resume, start, breakdown, techDesign, uiReview, validation].map((f) => [f.name, f]));
 
 /**
  * Every function's own commands, by name: { usage, run, handsTo, function }.
