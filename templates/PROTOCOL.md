@@ -824,7 +824,15 @@ waiting behind the rest.
 
 The owner walks each work item in {{state.qa}} on its own. A project gets one pass more,
 over the whole of it, before it is marked complete: a short list of what a
-person can now do, which the swarm writes and the owner walks once. What a project's status means here:
+person can now do, which the owner walks once.
+
+**The checks come from the feature's spec.** Its "{{validation.checklist}}" section says what the
+owner will walk when it is all built, and the owner approves it by merging the
+spec. The checks inside each work item are another thing: they cover one item in
+detail, and its reviewer and the owner use them on that item alone. Where there is no spec, or
+the spec has no such section, the pm tick writes the checks from the work items.
+
+What a project's status means here:
 
 | Project status | Means | Who moves it on |
 | --- | --- | --- |
@@ -845,10 +853,12 @@ It asks again when the project comes back to {{validation.active}} and its work 
 or when something ships that the checklist doesn't name.{{#if projectBranches.direct}} {{projectBranches.direct}} never
 finishes, so it has none.{{/if}}
 
-**The checklist is a document on the project**, "{{validation.checklist}}", with a box for each check.
+**The checklist is a document on the project**, "{{validation.checklist}}", with a box for each check. It
+is the spec's list, with how to set up, the items each check covers, and a
+line on each check where the build differs from the spec.
 The owner's pass:
 
-- ticks each check that holds;
+- ticks each check that holds, or whose difference from the spec is fine as it is;
 - under one that doesn't, writes what they saw, on a line of its own, and leaves it unticked;
 - then moves the project: to the completed status when every check holds, else back to
   {{validation.active}}, which is what sends the notes to the swarm.

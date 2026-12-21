@@ -17,6 +17,7 @@ const NAME = 'validation';
 /** What its done takes: the checklist, and when the tick read the one it replaces. */
 export const DONE = inputs({
   body: { kind: 'file', required: true, hint: 'checklist.md', message: `done --as=${NAME} needs the checklist: --body=<checklist.md>.` },
+  spec: { kind: 'file', hint: 'spec.md', message: 'the feature\'s spec, where it lists the checks' },
   seen: { kind: 'time', hint: 'the `seen` agent.ts checklist gave, where there is a checklist already' },
 });
 
@@ -37,8 +38,8 @@ export default requestFunction({
       },
     },
   },
-  complete: completion(DONE, async (ref, { body, seen }, { client, me, readFile = readFileSync }) => {
+  complete: completion(DONE, async (ref, { body, spec, seen }, { client, me, readFile = readFileSync }) => {
     if (!isKey(ref)) throw new FunctionUsage(`done --as=${NAME} is for a work item (ABC-12), not pull request ${ref}.`);
-    return submitChecklist(client, ref, { body: bodyText({ file: body }, readFile), seen }, me);
+    return submitChecklist(client, ref, { body: bodyText({ file: body }, readFile), spec: spec ? bodyText({ file: spec }, readFile) : undefined, seen }, me);
   }),
 });

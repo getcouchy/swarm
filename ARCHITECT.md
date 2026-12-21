@@ -56,6 +56,9 @@ As [`TICK.md`](TICK.md) says, and also:
 2. **The spec and its wireframes**, on couchy-design's `main`. A spec that is
    not `Ready` is not yours to design from: say so on the work item with
    `agent.ts needs-human <key> "<what is missing>"` and take the next job.
+   Its "Acceptance checklist" is what the owner walks once the whole project is built.
+   Don't copy it into an entry's Acceptance, but see that the entries together
+   make every check on it true.
 3. **The code the feature touches**, and the code beside it. Find how the
    nearest existing feature does the same thing before you propose a way.
 4. **What is in flight**: `gh pr list --label swarm/pr --json number,title,files`

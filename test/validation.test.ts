@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { config, resolveConfig, toolsRoot } from '../lib/config.ts';
 import { breakdownCommand } from '../lib/breakdown.ts';
-import { checksIn, keepValidation, namedIn, readChecklist, requestFor, requestedSlug } from '../lib/validation.ts';
+import { checksIn, keepValidation, namedIn, readChecklist, requestFor, requestedSlug, specChecks } from '../lib/validation.ts';
 import { linearClient } from '../lib/trackers/linear/client.ts';
 import { whyNotClaimable } from '../lib/rules.ts';
 import { renderDocument } from '../lib/render.ts';
@@ -160,7 +160,7 @@ test('done --as=validation: the checklist goes on the project, the project to th
   assert.deepEqual(gh.log, [], 'nothing is written until it holds');
   const { out } = await done(gh, [write(good)]);
   assert.deepEqual([out.status, out.checks, gh.projectList[0].status, gh.projectList[0].checklist.body], ['Validation', 1, 'Validation', good]);
-  assert.deepEqual(gh.log.slice(0, 5), ['save', 'status Validation', 'comment COU-50 P-COU-5: Shared albums is in Validation, with 1 check to walk: https://linear.app/couchy/document/d1', 'stage COU-50 completed', `remove COU-50 swarm/agent/${ME}`]);
+  assert.deepEqual(gh.log.slice(0, 5), ['save', 'status Validation', 'comment COU-50 P-COU-5: Shared albums is in Validation, with 1 check to walk, written from its work items: https://linear.app/couchy/document/d1', 'stage COU-50 completed', `remove COU-50 swarm/agent/${ME}`]);
 
   const nothing = fake({ items: [item(1), request()] });
   assert.equal((await done(nothing, [write('Nothing to check: COU-1 is CI only.')])).out.checks, 0);
@@ -173,6 +173,25 @@ test('done --as=validation: the checklist goes on the project, the project to th
   const stays = later({ status: 'Validation' });
   await done(stays, [write(good), '--seen=t1']);
   assert.ok(!stays.log.includes('status Validation'), 'it is there already');
+});
+
+test('done --spec: the spec\'s checks go on the project word for word, with only what is added at their ends', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'checklist-'));
+  const write = (name: string, body: string) => { writeFileSync(join(dir, name), body); return join(dir, name); };
+  const section = ['## Acceptance checklist', '', 'What the owner walks.', '', '- [ ] Share an album. The other account', '  sees it.', '- [ ] Take it back. The other account loses it.', ''];
+  const spec = ['# Shared albums', '', '## Acceptance', '', '- [ ] A check of one item.', '', ...section, '### Not the end', '', '## Decisions', '', '- [ ] Not a check.'].join('\n');
+  assert.deepEqual(specChecks(spec)!.map((c) => c.trim()), ['Share an album. The other account sees it.', 'Take it back. The other account loses it.']);
+  assert.equal(specChecks('# Old spec\n\n## Acceptance\n\n- [ ] One item'), null);
+
+  const gh = fake({ items: [item(1), item(2), request()] });
+  const go = (body: string, given = spec) => done(gh, [`--body=${write('c.md', body)}`, `--spec=${write('spec.md', given)}`]);
+  const both = (second: string) => `- [ ] Share an album. The other account sees it. (COU-1)\n- [ ] ${second} (COU-2)`;
+  await assert.rejects(go('- [ ] Share an album. The other account sees it. (COU-1, COU-2)'), /leaves out or rewords a check of the spec: "Take it back\. The other account loses it\."/);
+  await assert.rejects(go(both('Take it back, and it is gone.')), /Copy each word for word/);
+  await assert.rejects(go(both('Take it back. The other account loses it.'), '# Old spec'), /no checks under "## Acceptance checklist".*leave --spec off/);
+  assert.deepEqual(gh.log, []);
+  await go(both('Take it back. The other account loses it. The build differs: it asks first.'));
+  assert.match(gh.log.find((l: string) => l.startsWith('comment'))!, /with 2 checks to walk, from the spec:/);
 });
 
 test('a note becomes an approved work item in the project, and submit --filed ends the request', async () => {

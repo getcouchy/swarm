@@ -36,7 +36,7 @@ call a person").
 | **Owner** | Whether to build it, what it is for, the plan's size, whether it shipped right, real forks | Reviews code or picks a pattern | The spec, the plan card, the weekly digest | Merges, QA comments, answers |
 | **Design agent** | What the person sees and does: screens, states, wording, on the phone and at desk width | Says how to build it | couchy-design, the design system, the live app | `spec.md`, wireframes |
 | **Architect** | How it is built: which patterns, what is shared, the order, the cut into packages | Changes what the person sees; reviews routine PRs; sets priority | The spec, the code, the repository's rules, every stream in flight | `tech-design.md` and its proposed issue sequence; later, rules and their lint checks **(new)** |
-| **PM** (task breakdown) | How a merged design's issue sequence, and work that did not come through the architect, become work items an agent can build without asking; what a finished project's acceptance checklist asks the owner to look at | Redesigns; builds | The work item, the spec, the technical design | Work items (`PROTOCOL.md`, "PM ticks") and acceptance checklists ("Validating a project") |
+| **PM** (task breakdown) | How a merged design's issue sequence, and work that did not come through the architect, become work items an agent can build without asking; a finished project's acceptance checklist, from its spec | Redesigns; builds | The work item, the spec, the technical design | Work items (`PROTOCOL.md`, "PM ticks") and acceptance checklists ("Validating a project") |
 | **Builder** | Everything inside one work item | Redesigns: a wrong design goes back to the architect | The work item, the repository's rules | Pull requests |
 | **Reviewer** | `ok` or `changes` on one pull request | Reviews a PR it wrote in the same session | The PR, its work item, the rules, the item's other PRs **(new)** | A verdict |
 | **UI tick** | `pass`, `partial`, `fail` or `not-judged` on one merged work item, from what a browser shows | Takes the code as evidence; moves work to Done | The work item, the running app | A verdict with screenshots: a comment, and the verdict's label from Linear's `qa-verdict` label group |
@@ -79,13 +79,16 @@ design, and the architect's design is reviewed by another agent.
   screen, "What a still cannot show" for desk width, the design system pieces,
   what is out of scope, the decisions made, and
   **acceptance: checks a person can walk**, written so they can be copied word
-  for word into work items.
+  for word into work items. A section of its own, **"Acceptance checklist"
+  (new)**, holds the 5 to 12 things the owner will walk once the whole project is
+  built (stage 9). Those stay whole: no work item copies them.
 - **It does not hold how to build it.** No file to change, no helper to
   write, no count of call sites. The template's "Implementation notes"
   becomes "Notes for the architect" **(new)**: what the design agent noticed
   in the code, as observations the architect may ignore.
 - **Gate:** the owner reads it and merges the PR. Merging sets the spec to
-  `Ready` and is the approval (couchy-design, "Merging is approval").
+  `Ready` and is the approval (couchy-design, "Merging is approval"), of the
+  acceptance checklist too: what "done" means is settled before anything is built.
 - **Hand-off:** one work item in the feature's Linear project, "Technical
   design: <feature>", naming the spec by path and labelled
   `swarm/tech-design`. The design agent files it when the spec merges, or the
@@ -213,15 +216,18 @@ design, and the architect's design is reviewed by another agent.
 
 - **Who:** a pm tick, then the owner, once every work item of the project has
   shipped and been walked.
-- **In:** the spec, the shipped work items and the ui ticks' verdicts.
-- **Artifact:** "Acceptance checklist", a document on the project in Linear: 5 to
-  12 things a person does and what they then see, in the order one walk takes, each
-  naming the work items it covers. The sweep files the work item that asks for
+- **In:** the spec's acceptance checklist, the shipped work items and the ui
+  ticks' verdicts.
+- **Artifact:** "Acceptance checklist", a document on the project in Linear. It is the
+  spec's list, word for word, with how to set up, the work items each check
+  covers, and a line where the build differs from the spec. A project whose spec has no
+  list gets one written from its work items. The sweep files the work item that asks for
   it, and the pm tick that writes it moves the project from In Progress to
   Validation (`PROTOCOL.md`, "Validating a project").
 - **It is not the items' checks again.** Stage 8 asks whether each item does what
   it said. This asks whether the project does what the spec was for, across its items.
-- **Gate:** the owner ticks what holds and moves the project to Completed. Under
+- **Gate:** the owner ticks what holds, and what differs from the spec but is fine as
+  it is, and moves the project to Completed. Under
   a check that fails the owner writes what they saw, and moves the project back
   to In Progress; a pm tick files each note as a work item, and the project comes back to
   Validation when they have shipped, with only those checks unticked.
@@ -302,8 +308,8 @@ signatures, close to reading Go interfaces. Nothing waits on that.
 
 In the order that makes each stage true:
 
-1. The spec template: "Case against", "Acceptance", and "Notes for the
-   architect" in place of "Implementation notes" (couchy-design).
+1. The spec template: "Case against", "Acceptance", "Acceptance checklist", and
+   "Notes for the architect" in place of "Implementation notes" (couchy-design).
 2. The design agent's brief: stage 1's five points, as its standing prompt.
 3. `tech-design.md` in the feature template, with the plan card (couchy-design).
 4. The architect's other two jobs: a stopped work item, and the daily trend.

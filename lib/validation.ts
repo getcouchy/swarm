@@ -1,6 +1,6 @@
 // The owner's pass over a finished project (PROTOCOL.md, "Validating a
-// project"): once every work item of a project has shipped, the swarm writes its
-// acceptance checklist, a document of the project's in the tracker, and moves the
+// project"): once every work item of a project has shipped, the swarm puts its
+// acceptance checklist, which its spec lists, in a document of the project's in the tracker, and moves the
 // project to the settings' `projects.validation.status`. The owner walks the
 // list once and marks the project complete; no tool ever does that.
 //
@@ -49,6 +49,20 @@ export function checksIn(body: string): Check[] {
   return checks;
 }
 
+/**
+ * The checks a feature's spec lists for the owner's pass, in the section titled as
+ * the checklist is; null where the spec has none. A line under a check carries it on: a spec holds no notes.
+ */
+export function specChecks(spec: string): string[] | null {
+  const lines = spec.split('\n');
+  const title = config.projects.validation.checklist.toLowerCase();
+  const from = lines.findIndex((l) => /^##\s/.test(l) && l.slice(2).trim().toLowerCase() === title);
+  if (from < 0) return null;
+  const to = lines.findIndex((l, i) => i > from && /^##?\s/.test(l));
+  return checksIn(lines.slice(from + 1, to < 0 ? undefined : to).join('\n')).map((c) => `${c.text} ${c.note}`);
+}
+const plain = (text: string) => text.replace(/\s+/g, ' ').trim();
+
 /** The work items a checklist names, by key. A project's identifier (`P-ABC-4`) is not one. */
 export const namedIn = (body: string): Set<Key> => new Set([...body.matchAll(/(?<![\w-])[A-Z][A-Z0-9]*-\d+\b/g)].map((m) => m[0] as Key));
 
@@ -89,18 +103,19 @@ export async function readChecklist(client: Reads, item: WorkItem): Promise<Comm
     shipped: shipped.map((s) => ({ ...s, named: named.has(s.key) })),
     checklist: project.checklist ? { url: project.checklist.url, seen: project.checklist.updatedAt, body } : null,
     failed: checks.filter((c) => !c.ticked && c.note).map(({ text, note }) => ({ check: text, note })),
-    then: `Read each shipped item with its comments (agent.ts show <key>), then finish with agent.ts done ${item.key} --as=validation --body=<checklist.md>${project.checklist ? ` --seen=${project.checklist.updatedAt}` : ''}.`,
+    then: `Read each shipped item with its comments (agent.ts show <key>) and the feature's spec, then finish with agent.ts done ${item.key} --as=validation --body=<checklist.md> --spec=<spec.md, where it has the list>${project.checklist ? ` --seen=${project.checklist.updatedAt}` : ''}.`,
   };
 }
 
 /**
  * `done <key> --as=validation`: the checklist goes on the project, the project
  * to the owner, and the request is Done. Refused while the project has open
- * work, for a checklist that leaves a shipped item out, and when the owner
- * changed the one there since this tick read it (`seen`): ticks and notes are
- * the owner's.
+ * work, for a checklist that leaves a shipped item out or rewords a check of the
+ * feature's spec (`spec`, which the owner approved by merging it), and when the
+ * owner changed the one there since this tick read it (`seen`): ticks and notes
+ * are the owner's.
  */
-export async function submitChecklist(client: Client, key: Key, { body, seen }: { body: string; seen?: string | undefined }, me: string): Promise<CommandOutput> {
+export async function submitChecklist(client: Client, key: Key, { body, seen, spec }: { body: string; seen?: string | undefined; spec?: string | undefined }, me: string): Promise<CommandOutput> {
   const { status, active } = config.projects.validation;
   if (!status) throw new FunctionUsage('The settings have no validation stage (projects.validation.status).');
   const item = await client.issue(key);
@@ -116,9 +131,13 @@ export async function submitChecklist(client: Client, key: Key, { body, seen }: 
   if (missing.length) throw new FunctionUsage(`The checklist leaves out ${missing.map((s) => `${s.key} ("${s.title}")`).join(', ')}. Name each shipped item beside the check that covers it, or under "Left out" with why.`);
   const checks = checksIn(body);
   if (!checks.length && !NOTHING.test(body)) throw new FunctionUsage('The checklist has no check ("- [ ] …"). Where nothing the project shipped can be seen by a person, say so in a line that starts "Nothing to check:".');
+  const agreed = spec === undefined ? null : specChecks(spec);
+  if (spec !== undefined && !agreed?.length) throw new FunctionUsage(`The spec has no checks under "## ${config.projects.validation.checklist}": write the list from the work items, and leave --spec off.`);
+  const lost = (agreed ?? []).filter((a) => !checks.some((c) => plain(c.text).startsWith(plain(a))));
+  if (lost.length) throw new FunctionUsage(`The checklist leaves out or rewords ${lost.length === 1 ? 'a check' : `${lost.length} checks`} of the spec: ${lost.map((l) => `"${plain(l)}"`).join(', ')}. Copy each word for word, and add what differs at its end.`);
   const saved = await client.saveChecklist!(project, body);
   if (project.status !== status) await client.setProjectStatus!(project.id, status);
-  await client.comment(key, `${label(project)} is in ${status}, with ${checks.length} ${checks.length === 1 ? 'check' : 'checks'} to walk: ${saved?.url ?? project.url}\n\n<!-- agent: ${me} -->`);
+  await client.comment(key, `${label(project)} is in ${status}, with ${checks.length} ${checks.length === 1 ? 'check' : 'checks'} to walk, ${agreed ? 'from the spec' : 'written from its work items'}: ${saved?.url ?? project.url}\n\n<!-- agent: ${me} -->`);
   // It keeps its label, so it is Done before the lock comes off: no other tick takes it.
   await client.setStage(key, 'completed');
   await client.removeLabel(key, AGENT_PREFIX + me);
@@ -138,7 +157,7 @@ export function requestFor(project: ProjectState, why: string): { title: string;
     body: [
       `Project: [${label(project)}](${project.url})`,
       '',
-      `Every work item of this project has shipped, and ${why}. Write the list of what ${config.owner ?? 'the owner'} checks in one pass before the project is marked complete, as the protocol's "Validating a project" says. It goes on the project as "${config.projects.validation.checklist}", and the project to ${status}.`,
+      `Every work item of this project has shipped, and ${why}. Put together the list ${config.owner ?? 'the owner'} checks in one pass before the project is marked complete, from the feature's spec where it has one, as the protocol's "Validating a project" says. It goes on the project as "${config.projects.validation.checklist}", and the project to ${status}.`,
       '',
       'Filed by the sweep, outside the project so that it does not hold the project back.',
     ].join('\n'),

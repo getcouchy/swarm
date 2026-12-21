@@ -1121,7 +1121,15 @@ that one first.
 
 The owner walks each work item in Review on its own. A project gets one pass more,
 over the whole of it, before it is marked complete: a short list of what a
-person can now do, which the swarm writes and the owner walks once. What a project's status means here:
+person can now do, which the owner walks once.
+
+**The checks come from the feature's spec.** Its "Acceptance checklist" section says what the
+owner will walk when it is all built, and the owner approves it by merging the
+spec. The checks inside each work item are another thing: they cover one item in
+detail, and its reviewer and the owner use them on that item alone. Where there is no spec, or
+the spec has no such section, the pm tick writes the checks from the work items.
+
+What a project's status means here:
 
 | Project status | Means | Who moves it on |
 | --- | --- | --- |
@@ -1142,10 +1150,12 @@ It asks again when the project comes back to In Progress and its work has shippe
 or when something ships that the checklist doesn't name. `P-COU-64` never
 finishes, so it has none.
 
-**The checklist is a document on the project**, "Acceptance checklist", with a box for each check.
+**The checklist is a document on the project**, "Acceptance checklist", with a box for each check. It
+is the spec's list, with how to set up, the items each check covers, and a
+line on each check where the build differs from the spec.
 The owner's pass:
 
-- ticks each check that holds;
+- ticks each check that holds, or whose difference from the spec is fine as it is;
 - under one that doesn't, writes what they saw, on a line of its own, and leaves it unticked;
 - then moves the project: to the completed status when every check holds, else back to
   In Progress, which is what sends the notes to the swarm.
@@ -1167,8 +1177,8 @@ no code, and walk nothing.
    item it shipped, and the checklist already on it, if any, with the notes
    Eric left (`failed`). Read each shipped item with its comments
    (`agent.ts show <key>`): its acceptance checks, and what the ui-review saw or
-   couldn't show. Read the feature's spec in getcouchy/couchy-design, when the items
-   name one.
+   couldn't show. Read the feature's spec in getcouchy/couchy-design: the project's
+   "Technical design" item or its other items name it.
 2. **A note under a check is a failure to fix first.** File each as a work item,
    unless its fix has shipped already (an item in `shipped` that the checklist
    doesn't name):
@@ -1179,55 +1189,74 @@ no code, and walk nothing.
    `agent.ts submit <key> "<what failed, and what you filed>" --filed=<their keys>`.
    The project stays in In Progress, and the sweep asks for the checklist
    again once they ship.
-3. **Otherwise write the checklist**, in the shape below, and finish:
+3. **Otherwise write the checklist.** Take the checks from the spec's
+   "Acceptance checklist" section, on couchy-design's `main` as it is now.
+   Eric approved them there before anything was built. Where the
+   project has no spec, or its spec has no such section, write the checks
+   yourself from the work items. Then finish:
 
 ```bash
-node ../swarm/agent.ts done <key> --as=validation --body=<checklist.md> --seen=<the `seen` that checklist printed>
+node ../swarm/agent.ts done <key> --as=validation --body=<checklist.md> --spec=<the spec.md, where it has the section> --seen=<the `seen` that checklist printed>
 ```
 
 It puts the list on the project, moves the project to Validation, and the work item
 to Done. It refuses while the project has work that hasn't shipped, when a
-shipped item isn't named, and when the list has changed since you read it.
+shipped item isn't named, when a check of the spec is missing or reworded, and
+when the list has changed since you read it.
 
-**The checklist is one pass, not every item's checks again.** Each item was
-reviewed and walked on its own. What nobody has looked at is the project as a
-whole, and that is what the list is for:
+**The spec's checks are copied, not improved.** Each keeps its words and its
+place, and you add none. What you add:
+
+- **"Before you start"**, at the top: the build or address, the accounts, the
+  devices and the data one walk needs.
+- **The items each check covers**, in brackets at its end.
+- **What Eric should know before trusting it**, after the check's own words:
+  - "Not seen by an agent yet", where no ui-review could show it (a `partial` or
+    `not-judged`). Those matter most.
+  - "The build differs: <what it does instead, and the item that decided so>",
+    where what shipped isn't what the spec says. The spec's words stay, and
+    Eric ticks the check to accept the build as it is, or writes a note to have it changed.
+  - "Not found in the code", where nothing in the project built it. Done isn't
+    proof that it was: for an item with no merged pull request, look for the
+    thing itself.
+
+An item that no check covers goes under "Left out" with why: there is nothing
+to see, or it adds something the spec's list doesn't mention, and then say what
+a person would see. So every item is in the list once, and Eric can tell
+nothing was dropped.
+
+**On a list that is there already, keep every tick and its order.** Take the
+tick off only where something that shipped since changes that check. Where a fix shipped
+for a note, replace the note: end the check with "Fixed in <key>, check it again".
+
+```markdown
+<One or two sentences: what people can do now that they couldn't before.>
+<"The checks are from the spec." with its address, or "The spec has no checklist, so these are written from the work items.">
+
+**Before you start:** <the build or address, the accounts, the device, the data>. About <n> minutes.
+
+## Checks
+
+- [ ] <The spec's check, word for word: do this, there. You see that.> (ABC-12, ABC-15)
+- [ ] <The next one.> Not seen by an agent yet. (ABC-14)
+
+## Left out
+
+- ABC-11: <why there is nothing to see, or what it adds that the spec's list doesn't mention>.
+```
+
+**Checks you write yourself**, where no spec lists them, follow the rules the
+spec's do. Each item was reviewed and walked on its own, so the list is for what
+nobody has looked at, the project as a whole:
 
 - **A check is something a person does in the app and what they then see**, in
   the words on the screen. No code, route, table, flag or test, and nothing that
   needs a terminal. One line each: anything under a check is Eric's note.
 - **Follow what a person came to do**, across items: "make a collection, give it
   to a team, and see it from a member's account" is one check, not three.
-- **Put them in the order one walk takes**, each starting where the last ended,
-  with the accounts, devices and data it needs once, at the top.
+- **Put them in the order one walk takes**, each starting where the last ended.
 - **5 to 12 checks**, about 20 minutes. Past that, merge checks, and leave out
   wording, spacing and rare states that an item's own review saw.
-- **Say what no agent could see** (a ui-review's `partial` or `not-judged`): end that
-  check with "Not seen by an agent yet". Those matter most.
-- **Name the items each check covers**, in brackets at its end. An item with
-  nothing to see goes under "Left out", with why. So every item is in the list
-  once, and Eric can tell nothing was dropped.
-- **Done isn't proof that it was built.** For an item with no merged pull request,
-  look for the thing itself in the code. If it isn't there, keep its check and end it with
-  "Not found in the code", so Eric can send it back or let it go.
-- **On a list that is there already, keep every tick and its order.** Take the
-  tick off only where something that shipped since changes that check. Where a fix shipped
-  for a note, replace the note: end the check with "Fixed in <key>, check it again".
-
-```markdown
-<One or two sentences: what people can do now that they couldn't before.>
-
-**Before you start:** <the build or address, the accounts, the device, the data>. About <n> minutes.
-
-## Checks
-
-- [ ] <Do this, there>. <You see that>. (ABC-12, ABC-15)
-- [ ] <The next thing, from where that ended>. <You see that>. Not seen by an agent yet. (ABC-14)
-
-## Left out
-
-- ABC-11: <why there is nothing to see, or which check shows it working>.
-```
 
 Where nothing a project shipped can be seen by a person (tooling, CI), write a
 line that starts "Nothing to check:" with why, in place of the checks.
