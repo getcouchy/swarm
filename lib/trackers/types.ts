@@ -65,6 +65,19 @@ export interface NewItem {
   stage?: Stage;               // Backlog unless this says otherwise
 }
 
+/** A project's acceptance checklist, a document of the project's in the tracker. */
+export interface ChecklistDoc { id: string; url: string; body: string; updatedAt: string }
+/** A project, as the owner's pass over it needs it (validation.ts). */
+export interface ProjectState {
+  id: string;
+  slug: string;                // its short id that never changes, as a WorkItem's projectSlug
+  identifier: string | null;
+  name: string;
+  url: string;
+  status: string;              // the tracker's own name for its status
+  checklist: ChecklistDoc | null;
+}
+
 /** One tracker's API. providerContract (test/linear.test.ts) holds every adapter to it. */
 export interface WorkItemProvider {
   readonly name: string;                            // `linear`
@@ -96,4 +109,10 @@ export interface WorkItemProvider {
   webUrl(key: Key): string;
   rateLimitRemaining(): number | null;
   complexityRemaining?(): number | null;
+  // The owner's pass over a finished project (validation.ts). A tracker without projects has none of these.
+  projects?(statuses: string[]): Promise<ProjectState[]>;          // the team's projects in these statuses
+  project?(slug: string): Promise<ProjectState | null>;            // one, whatever its status
+  shipped?(projectId: string): Promise<{ key: Key; title: string }[]>;   // its finished work: not a part of a split item, not canceled, not a request
+  saveChecklist?(project: ProjectState, body: string): Promise<{ url: string } | null>;   // made, or written over; null on a dry run
+  setProjectStatus?(projectId: string, status: string): Promise<void>;   // throws when the tracker has no such status
 }

@@ -95,6 +95,8 @@ export const HANDS_OFF = label.handsOff;
 export const REVIEW_ONLY = label.reviewOnly;
 // What a ui-review found beyond the item's own checks, filed straight to the sprint (PROTOCOL.md, "UI ticks").
 export const QA_FEEDBACK = label.qaFeedback;
+/** A finished project whose acceptance checklist has to be written (validation.ts). */
+export const VALIDATION = label.validation;
 /** The branch pull requests merge into, and whose rules gate them. */
 export const BASE_BRANCH = config.baseBranch;
 /** How auto-merge merges: squash, merge or rebase. */
@@ -379,17 +381,19 @@ export function whyNotClaimable(issue: Item, ctx: { parents?: Set<string>; linke
 export const whyNotResumable = (item: Item, ctx: { can?: { has(n: string): boolean } }): string | null =>
   whyNotClaimable({ ...item, labels: (item.labels ?? []).filter((l) => !providers({ labels: [l] }).length) }, { can: ctx.can });
 
-const REQUEST_LABEL: Record<RequestKind, string> = { 'tech-design': TECH_DESIGN, design: DESIGN, 'task-breakdown': TASK_BREAKDOWN };
+const REQUEST_LABEL: Record<RequestKind, string> = { 'tech-design': TECH_DESIGN, design: DESIGN, 'task-breakdown': TASK_BREAKDOWN, validation: VALIDATION };
 
 /**
  * What a work item waits for before it can be built: 'tech-design' (an
  * architect's), 'design' (which breaks it down too), 'task-breakdown', or null.
+ * 'validation' is never built: it asks for a finished project's acceptance checklist.
  */
 /** What a work item waits for, by its label. */
-export type RequestKind = 'tech-design' | 'design' | 'task-breakdown';
+export type RequestKind = 'tech-design' | 'design' | 'task-breakdown' | 'validation';
 export function requestKind(item: Labelled): RequestKind | null {
   const names = labelNames(item);
-  return names.includes(TECH_DESIGN) ? 'tech-design' : names.includes(DESIGN) ? 'design' : names.includes(TASK_BREAKDOWN) ? 'task-breakdown' : null;
+  return names.includes(TECH_DESIGN) ? 'tech-design' : names.includes(DESIGN) ? 'design' : names.includes(TASK_BREAKDOWN) ? 'task-breakdown'
+    : names.includes(VALIDATION) ? 'validation' : null;
 }
 
 /**
@@ -400,7 +404,7 @@ export function requestKind(item: Labelled): RequestKind | null {
 export function whyNotBreakdown(item: Item): string | null {
   const names = labelNames(item);
   if (item.pull_request) return 'a pull request';
-  if (!requestKind(item)) return `not labelled ${TASK_BREAKDOWN}, ${DESIGN} or ${TECH_DESIGN}`;
+  if (!requestKind(item)) return `not labelled ${TASK_BREAKDOWN}, ${DESIGN}, ${TECH_DESIGN} or ${VALIDATION}`;
   if (item.state && item.state !== 'open') return 'closed';
   if (item.stage === 'needs-human') return 'in Needs Human: waiting on a person';
   if (!['backlog', 'unstarted'].includes(item.stage ?? '')) return `in ${item.stage}: task breakdown is for Backlog and Todo`;

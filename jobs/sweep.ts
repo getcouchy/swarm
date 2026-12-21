@@ -40,6 +40,7 @@ import type { LabelLike } from '../lib/rules.ts';
 import { isKey } from '../lib/refs.ts';
 import { inBranch, intoProject, keepProjects, mergesProject, projectBranch } from '../lib/projects.ts';
 import { keepIssuePulls } from '../lib/issues.ts';
+import { keepValidation } from '../lib/validation.ts';
 import type { Key, Ref } from '../lib/refs.ts';
 import type { JoinedClient } from '../lib/client.ts';
 import type { Comment, WorkItem } from '../lib/trackers/types.ts';
@@ -141,7 +142,7 @@ const STATE = /<!-- agent-desk-state: (.*?) -->/s;
 const RECENT = /<!-- swarm-recent: (.*?) -->/s;
 // The desk comments only for what waits on the owner; the rest is listed in its body.
 // Not `qa`: every merge that needs QA lands there, and the Review state is already its queue.
-const ANNOUNCED = new Set(['human', 'quiet', 'hold', 'held', 'unapproved']);
+const ANNOUNCED = new Set(['human', 'quiet', 'hold', 'held', 'unapproved', 'validation']);
 const REMEMBER_HOURS = 24;
 
 /**
@@ -377,12 +378,15 @@ export async function sweep(
   for (const f of projects.flags) flag('Project branches', f.key, f.line);
   // The verified commit, where some role's function walks merged work: without one, nothing ever gives a verdict.
   const walked = functions.some((f) => f.holds?.includes('qa'));
+  // Projects whose work has all shipped: the request for their acceptance checklist, and those ready for the owner's pass.
+  const validation = await keepValidation(gh, { walked });
+  for (const f of validation.flags) flag(f.section, f.key, f.line);
   const { waiting, verified, lines: verifiedLines } = walked && gh.findIssue
     ? await trackVerified(gh, { stored, merges: merged, now })
     : { waiting: {} as Record<Key, Waiting>, verified: null as Verified | null, lines: [] as string[] };
   // The lint suppressions per rule, and the rules that stall (suppressions.ts).
   const suppressions = await trackSuppressions(gh, { stored, now });
-  return { fixed, overdue, desk, stateComment, pulls: pullStates, issues: issueStates, locks, heartbeats, fixedCounts, labelled, followed: [...followed, ...projects.lines, ...issuePulls], linked: linkedPairs, merges, waiting, verified, verifiedLines, suppressions };
+  return { fixed, overdue, desk, stateComment, pulls: pullStates, issues: issueStates, locks, heartbeats, fixedCounts, labelled, followed: [...followed, ...projects.lines, ...issuePulls, ...validation.lines], linked: linkedPairs, merges, waiting, verified, verifiedLines, suppressions };
 }
 
 const LINKED = /<!-- swarm-linked: (.*?) -->/s;

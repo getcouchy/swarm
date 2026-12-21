@@ -29,7 +29,7 @@ import { config } from '../../config.ts';
 import { AGENT_PREFIX, BLOCKED, DESIGN, DESK, FOCUS, TASK_BREAKDOWN, HANDS_OFF, HOLD, NEEDS_HUMAN, NEEDS_PREFIX, NS, QA, TECH_DESIGN } from '../../rules.ts';
 import { LabelGroupTaken, aliasesFor, closedStage, isKey, moved, parsePairs } from '../index.ts';
 import type { Key } from '../../refs.ts';
-import type { Stage, WorkItem, WorkItemProvider } from '../types.ts';
+import type { ProjectState, Stage, WorkItem, WorkItemProvider } from '../types.ts';
 import type { MovedMap } from '../index.ts';
 
 export const API = 'https://api.linear.app/graphql';
@@ -87,6 +87,8 @@ const groupTaken = (e: LinearError) => e.errors?.find((x) => /not exclusive/i.te
 const ITEM = `id identifier title description priority url createdAt updatedAt
   state { id name type } labels(first: 20) { nodes { id name retiredAt parent { name } } } parent { id } cycle { id isActive } project { id name slugId identifier url }`;
 const COMMENT = 'id body createdAt updatedAt';
+const PROJECT = `id slugId identifier name url status { name }
+  documents(first: 1, filter: { title: { eq: $title } }) { nodes { id url content updatedAt } }`;
 
 /** What `ITEM` asks Linear for, field for field: if the two disagree, the mistake is here. */
 interface IssueNode {
@@ -103,6 +105,17 @@ interface IssueNode {
   parent: { id: string } | null;
   cycle: { id: string; isActive: boolean } | null;
   project: { id: string; name?: string; slugId?: string; identifier?: string; url?: string } | null;
+}
+
+/** What `PROJECT` asks for. */
+interface ProjectNode {
+  id: string;
+  slugId: string;
+  identifier?: string | null;
+  name: string;
+  url: string;
+  status: { name: string };
+  documents: { nodes: { id: string; url: string; content: string | null; updatedAt: string }[] };
 }
 
 /** A GraphQL answer: the data, or what went wrong. */
@@ -513,6 +526,18 @@ export function linearClient({
     { id: item.id })).issue.attachments.nodes;
   const isUpload = (url: string) => /^https:\/\/uploads\.linear\.app\//.test(url);
 
+  const shapeProject = (raw: ProjectNode): ProjectState => {
+    const doc = raw.documents.nodes[0];
+    return {
+      id: raw.id, slug: raw.slugId, identifier: raw.identifier ?? null, name: raw.name, url: raw.url, status: raw.status.name,
+      checklist: doc ? { id: doc.id, url: doc.url, body: doc.content ?? '', updatedAt: doc.updatedAt } : null,
+    };
+  };
+  const projectsWhere = async (filter: Record<string, unknown>): Promise<ProjectState[]> =>
+    (await pages<ProjectNode>(`query($filter: ProjectFilter!, $title: String!, $after: String) {
+      projects(first: 50, after: $after, filter: $filter) { nodes { ${PROJECT} } pageInfo { hasNextPage endCursor } }
+    }`, { filter, title: config.projects.validation.checklist }, (d) => d.projects)).map(shapeProject);
+
   return {
     name: 'linear',
     repo,
@@ -652,6 +677,38 @@ export function linearClient({
     },
     /** An item's page: its own URL when this client has read it, else built from the workspace's URL key. */
     webUrl: (key) => last.get(key)?.html_url ?? shared.list?.find((i) => i.key === key)?.html_url ?? `https://linear.app/${[shared.urlKey ?? config.linear.workspace, 'issue', key].filter(Boolean).join('/')}`,
+    projects: (statuses) => projectsWhere({ accessibleTeams: { some: { key: { eq: team } } }, status: { name: { in: statuses } } }),
+    project: async (slug) => (await projectsWhere({ slugId: { eq: slug } }))[0] ?? null,
+    shipped: async (projectId) => {
+      // Done or in Review, and work of its own: a part is walked with the item it is part of, and a request ships nothing.
+      const requests = [TASK_BREAKDOWN, DESIGN, TECH_DESIGN].map((l) => l.slice(NS.length));
+      const filter = {
+        project: { id: { eq: projectId } }, parent: { null: true },
+        and: [
+          { or: [{ state: { type: { eq: 'completed' } } }, { state: { name: { eq: qaState } } }] },
+          { or: [{ labels: { length: { eq: 0 } } }, { labels: { every: { name: { nin: requests } } } }] },
+        ],
+      };
+      return (await pages<{ identifier: Key; title: string }>(`query($filter: IssueFilter!, $after: String) {
+        issues(first: 100, after: $after, filter: $filter) { nodes { identifier title } pageInfo { hasNextPage endCursor } }
+      }`, { filter }, (d) => d.issues)).map((i) => ({ key: i.identifier, title: i.title }));
+    },
+    saveChecklist: async (project, body) => {
+      const doc = project.checklist
+        ? (await gql(`mutation($id: String!, $input: DocumentUpdateInput!) { documentUpdate(id: $id, input: $input) { document { url } } }`,
+          { id: project.checklist.id, input: { content: body } }, { write: true }))?.documentUpdate.document
+        : (await gql(`mutation($input: DocumentCreateInput!) { documentCreate(input: $input) { document { url } } }`,
+          { input: { projectId: project.id, title: config.projects.validation.checklist, content: body } }, { write: true }))?.documentCreate.document;
+      return doc ? { url: doc.url } : null;
+    },
+    setProjectStatus: async (projectId, status) => {
+      const all = await pages<{ id: string; name: string }>(`query($after: String) { projectStatuses(first: 50, after: $after) { nodes { id name } pageInfo { hasNextPage endCursor } } }`,
+        {}, (d) => d.projectStatuses);
+      const to = all.find((s) => s.name === status);
+      if (!to) throw new Error(`Linear has no project status "${status}" (${all.map((s) => s.name).join(', ')})`);
+      await gql(`mutation($id: String!, $input: ProjectUpdateInput!) { projectUpdate(id: $id, input: $input) { success } }`,
+        { id: projectId, input: { statusId: to.id } }, { write: true });
+    },
     rateLimitRemaining: () => shared.requests,
     complexityRemaining: () => shared.complexity,
     shared,

@@ -11,6 +11,7 @@ import { designPaths, entryWorkItem, parseDesign, reportDesign } from './design.
 import { titleWarnings } from './titles.ts';
 import { AGENT_PREFIX, DESIGN, FOCUS, QA_FEEDBACK, TASK_BREAKDOWN, TECH_DESIGN, NEEDS_PREFIX, NS, blockGraph, isReady, labelNames, providers, requestKind, uiVerdictLabels } from './rules.ts';
 import { inputs } from './args.ts';
+import { requestedProject } from './validation.ts';
 import type { CommandCtx, CommandOutput } from './args.ts';
 import type { Client } from './client.ts';
 import type { Priority, WorkItem } from './trackers/types.ts';
@@ -263,6 +264,9 @@ export async function breakdownCommand(
     const ready = args.includes('--ready');
     if (ready && !(found && isReady(item))) throw new BreakdownUsage(`--ready files work ${key} waits on, so ${key} must be approved (Todo or In Progress) and not waiting for a breakdown, and the work not a part.`);
     const loose = found && !ready && !followUp;
+    // The fix of a check the owner's pass failed (validation.ts): the owner's note on the checklist is the approval,
+    // and it goes in the project, which waits for it, though the request itself is outside.
+    const validated = requestKind(item) === 'validation' ? await requestedProject(client, item) : null;
     const sliced = sliceLabels(item, keys(opt(args, 'labels')));
     const labels = followUp ? [...sliced.filter((l) => l !== FOCUS && !uiVerdictLabels(item).includes(l)), QA_FEEDBACK] : sliced;
     // A part made again (a retry, or remade to add a label or a blocker) is the one already there, given what it lacks.
@@ -283,8 +287,8 @@ export async function breakdownCommand(
     const made = await client.createIssue(title, body, labels, {
       ...asPart,
       priority: (opt(args, 'priority') as Priority | undefined) ?? item.priority ?? null,
-      project: loose ? null : item.project ?? null,
-      ...(followUp ? { sprint: true, stage: 'unstarted' as const } : { cycle: !loose && item.sprint ? item.cycle ?? null : null }),
+      project: loose ? null : validated?.id ?? item.project ?? null,
+      ...(followUp || validated ? { sprint: true, stage: 'unstarted' as const } : { cycle: !loose && item.sprint ? item.cycle ?? null : null }),
     });
     if (made && ready) await client.setStage(made.key, 'unstarted');
     const blockedBy = keys(opt(args, 'blocked-by'));
@@ -428,6 +432,7 @@ export async function breakdownCommand(
       for (const label of [TASK_BREAKDOWN, DESIGN]) if (labelNames(item).includes(label)) await client.removeLabel(key, label);
     };
     const filed = keys(opt(args, 'filed'));
+    if (!filed.length && requestKind(item) === 'validation') throw new BreakdownUsage(`${key} asks for a project's acceptance checklist: finish it with agent.ts done ${key} --as=validation --body=<checklist.md>, or, when the project has work to finish first, with submit --filed=<that work's keys>.`);
     const slices = filed.length ? filed : keys(opt(args, 'replaced-by'));
     if (!slices.length && requestKind(item) === 'tech-design') {
       checkDesignFile(opt(args, 'design'), readFile);

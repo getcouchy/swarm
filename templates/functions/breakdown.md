@@ -10,7 +10,8 @@ fixes and merges nothing, and never moves a work item's state, except to close
 one it split or filed work from, and to send a merged technical design back
 to its architect (both below): the owner moves the finished work to {{state.unstarted}}, and
 that is the approval. While an item carries
-either label no tick builds it, even in {{state.unstarted}}.
+either label no tick builds it, even in {{state.unstarted}}.{{#if validation}} When none of that is left, it
+writes the acceptance checklist of a finished project, a job with rules of its own ("Validating a project").{{/if}}
 
 Read the work item, its comments and its images first: `agent.ts show
 <key>`, then `agent.ts images <key>` and read each file it saves. On a

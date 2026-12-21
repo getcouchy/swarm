@@ -61,7 +61,7 @@ export type ImplementOffer = ImplementItemOffer | ImplementPullOffer;
 /** Work the owner asked to have broken down, or designed (requests.ts). */
 export interface BreakdownOffer extends OnItem, Focused {
   job: 'task-breakdown';
-  kind: RequestKind;          // requestKind(): task-breakdown, design or tech-design
+  kind: RequestKind;          // requestKind(): task-breakdown, design, tech-design or validation
   labels: string[];
   resumed?: true;
 }

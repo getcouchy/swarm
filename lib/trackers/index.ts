@@ -221,6 +221,13 @@ export function workItems(provider: WorkItemProvider, { map = moved() }: { map?:
     /** The open items its "blocking" relations say wait on this one. Descriptions' side: rules.ts, blockGraph. */
     blocking: async (item: { key: Key }) => (await provider.relations(item.key)).blocking.filter((r) => r.open).map((r) => r.key),
     relate: (ref: AnyRef, kind: Parameters<WorkItemProvider['relate']>[1], keys: AnyRef[]) => provider.relate(key(ref), kind, keys.map(key)),
+    /** Every item the provider holds, whichever repository it is for: a project's work can be in several. */
+    everyItem: () => provider.all(),
+    projects: provider.projects,
+    project: provider.project,
+    shipped: provider.shipped,
+    saveChecklist: provider.saveChecklist,
+    setProjectStatus: provider.setProjectStatus,
     find: (ref: AnyRef) => find(typeof ref === 'string' ? { key: ref } : { number: ref }),
     addLink: (ref: AnyRef, url: string, title: string) => provider.addLink(key(ref), url, title),
     links: (ref: AnyRef) => provider.links(key(ref)),

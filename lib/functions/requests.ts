@@ -10,7 +10,7 @@ import { FunctionUsage } from './usage.ts';
 import { PASSED, board, passedOver, startOrder, url } from '../work.ts';
 import type { BreakdownOffer } from './jobs.ts';
 import type { FunctionName, Skipped, SwarmFunction, Takeable } from './types.ts';
-import type { FunctionCommand } from '../args.ts';
+import type { Completion, FunctionCommand } from '../args.ts';
 import type { RequestKind } from '../rules.ts';
 import type { Stage, WorkItem } from '../trackers/types.ts';
 
@@ -24,10 +24,12 @@ export interface RequestSpec {
   commands?: Record<string, FunctionCommand>;
   /** What its done's usage line names, of SUBMIT's flags. */
   done?: readonly (keyof typeof SUBMIT.flags & string)[];
+  /** Its done, where that isn't submit. */
+  complete?: Completion;
 }
 
 /** A function that takes the work items labelled for one of `kinds`. */
-export function requestFunction({ name, summary, kinds, holds, idle, commands = {}, done = ['summary'] }: RequestSpec): SwarmFunction<BreakdownOffer> {
+export function requestFunction({ name, summary, kinds, holds, idle, commands = {}, done = ['summary'], complete }: RequestSpec): SwarmFunction<BreakdownOffer> {
   const wanted = (i: WorkItem) => { const kind = requestKind(i); return kind != null && kinds.includes(kind); };
   const wants = wanted;
   // Only an item one of its kinds wants gets a job, so it has a kind.
@@ -43,7 +45,7 @@ export function requestFunction({ name, summary, kinds, holds, idle, commands = 
     commands,
     /** Done is `submit` (breakdown.ts): the summary, then whichever ending its work takes. */
     // SUBMIT declares what it takes; submit itself still checks it, in the order it always has (holding first).
-    complete: completion(SUBMIT, async (ref, _values, ctx, args) => {
+    complete: complete ?? completion(SUBMIT, async (ref, _values, ctx, args) => {
       try {
         return await breakdownCommand('submit', [String(ref), ...args.filter((a) => !a.startsWith('--as=')).filter((a) => a !== String(ref))], ctx);
       } catch (e) {

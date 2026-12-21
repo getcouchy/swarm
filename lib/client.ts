@@ -7,7 +7,7 @@
 import type { CheckRun, CodeHost, Commit, CommitStatus, HostComment, HostEvent, HostIssue, MergeMethod, PullRequest, Review } from './hosts/types.ts';
 import type { Key, Ref, RepoName } from './refs.ts';
 import type { WorkItems } from './trackers/index.ts';
-import type { Comment, LabelEvent, Stage, WorkItem } from './trackers/types.ts';
+import type { Comment, LabelEvent, ProjectState, Stage, WorkItem } from './trackers/types.ts';
 
 import { isKey } from './refs.ts';
 import { moved, workItems } from './trackers/index.ts';
@@ -48,6 +48,9 @@ export interface ClientReads {
   comments(ref: Ref): Promise<(Comment | HostComment)[]>;   // a work item's, or the host's on a PR
   events(ref: Ref): Promise<(LabelEvent | HostEvent)[]>;
   seen?(key: Key): WorkItem | null;
+  everyItem?(): Promise<WorkItem[]>;                           // every repository's: a project's work can be in several
+  project?(slug: string): Promise<ProjectState | null>;
+  shipped?(projectId: string): Promise<{ key: Key; title: string }[]>;
   findIssue?(ref: Ref): Promise<WorkItem | null>;      // a work item by its key, or by the GitHub issue it was copied from
 }
 
@@ -63,6 +66,8 @@ export interface Client extends ClientReads {
   attach: WorkItems['attach'];
   attachmentUrl: WorkItems['attachmentUrl'];
   download: WorkItems['download'];
+  saveChecklist?: WorkItems['saveChecklist'];         // a finished project's acceptance checklist, and its status (validation.ts)
+  setProjectStatus?: WorkItems['setProjectStatus'];
   readonly dryRun?: boolean;                          // writes are logged, not made
   addLabel(ref: Ref, name: string): Promise<unknown>;
   removeLabel(ref: Ref, name: string): Promise<unknown>;
@@ -111,6 +116,12 @@ export function joinClient(gh: CodeHost, provider: WorkItemProvider, { map = mov
     addLink: items.addLink,
     links: items.links,
     findIssue: items.find,
+    everyItem: items.everyItem,
+    projects: items.projects,
+    project: items.project,
+    shipped: items.shipped,
+    saveChecklist: items.saveChecklist,
+    setProjectStatus: items.setProjectStatus,
     seen: items.seen,
     // A key reaches a work item (or null); a number, the host's issue or PR.
     issue: ((ref: AnyRef) => (isKey(ref) ? items.issue(ref) : gh.issue(ref as number))) as {

@@ -19,7 +19,8 @@ win for that repository.
 Linear issue, named by its key, `{{KEY}}-12`. A team's work belongs to the
 first repository the settings list for that team, unless the item carries a label in the
 `{{g.repo}}` group (`{{g.repo}}/<the repository's name>`) that points to a different repo.
-Projects are the epics; the team's current cycle is the sprint.
+Projects are the epics; the team's current cycle is the sprint.{{#if validation}}
+What a project's status means is in "Validating a project".{{/if}}
 
 {{note:where-the-work-is}}
 
@@ -173,7 +174,8 @@ Every label this protocol owns starts with `{{ns}}` on GitHub, and is in the
 | `{{l.handsOff}}` | the owner is handling this work item or PR: no agent starts, fixes, continues, reviews or merges it | the owner only |
 | `{{g.protocol}}/needs-<thing>` | (any but `{{c.needsHuman}}`) the work can't be checked without `<thing>` (see "What you may take"); the tools call it `{{l.needs}}<thing>` | whoever writes the work item |
 | `{{l.desk}}` | marks the Agent desk work item | the sweep |{{#if role.ui}}
-| `{{l.qaFeedback}}` | polish or a minor bug a ui tick found beyond the walked item's own checks, filed to {{state.unstarted}} in the sprint (see "UI ticks") | `agent.ts create --qa-feedback` |{{/if}}
+| `{{l.qaFeedback}}` | polish or a minor bug a ui tick found beyond the walked item's own checks, filed to {{state.unstarted}} in the sprint (see "UI ticks") | `agent.ts create --qa-feedback` |{{/if}}{{#if validation}}
+| `{{l.validation}}` | write the acceptance checklist of a project whose work has all shipped (see "Validating a project"); no tick builds it | the sweep |{{/if}}
 
 {{#if aliases}}
 Some of these had other names before: {{aliases}}. The tools still read the
@@ -817,6 +819,62 @@ waiting behind the rest.
 {{function:ui-review}}
 
 {{/if}}
+{{#if validation}}
+## Validating a project
+
+The owner walks each work item in {{state.qa}} on its own. A project gets one pass more,
+over the whole of it, before it is marked complete: a short list of what a
+person can now do, which the owner walks once.
+
+**The checks come from the feature's spec.** Its "{{validation.checklist}}" section says what the
+owner will walk when it is all built, and the owner approves it by merging the
+spec. The checks inside each work item are another thing: they cover one item in
+detail, and its reviewer and the owner use them on that item alone. Where there is no spec, or
+the spec has no such section, the pm tick writes the checks from the work items.
+
+What a project's status means here:
+
+| Project status | Means | Who moves it on |
+| --- | --- | --- |
+| {{validation.active}} | its work is being built, reviewed and walked, or its checklist is being written | the pm tick that writes the checklist, to {{validation}} |
+| {{validation}} | everything in it has shipped, and its "{{validation.checklist}}" waits for the owner's pass | the owner: to the workspace's completed status when it passes, or back to {{validation.active}} when a check fails |
+| Completed, Canceled | finished, or not being done | nobody |
+
+**When a checklist is due.** The sweep files "Write the acceptance checklist for
+<project>", labelled `{{l.validation}}`, in {{state.unstarted}} and in no project, once a project in
+{{validation.active}} or {{validation}} has shipped something and has nothing left that is:
+
+- open, in any repository: {{state.backlog}}, {{state.needsHuman}}{{#if projectBranches}} and {{state.codeComplete}}{{/if}} count as open;{{#if role.ui}}
+- or in {{state.qa}} without a ui-review's verdict. With a verdict, an item in {{state.qa}}
+  doesn't hold the checklist back: the owner may walk the list first and close the items
+  after.{{/if}}
+
+It asks again when the project comes back to {{validation.active}} and its work has shipped,
+or when something ships that the checklist doesn't name.{{#if projectBranches.direct}} {{projectBranches.direct}} never
+finishes, so it has none.{{/if}}
+
+**The checklist is a document on the project**, "{{validation.checklist}}", with a box for each check. It
+is the spec's list, with how to set up, the items each check covers, and a
+line on each check where the build differs from the spec.
+The owner's pass:
+
+- ticks each check that holds, or whose difference from the spec is fine as it is;
+- under one that doesn't, writes what they saw, on a line of its own, and leaves it unticked;
+- then moves the project: to the completed status when every check holds, else back to
+  {{validation.active}}, which is what sends the notes to the swarm.
+
+Each note becomes a work item in the project, and the project returns to {{validation}} once
+they have shipped, with the checks to do again unticked and the rest as the
+owner left them. Sending a single item back from {{state.qa}} still works as it always has.
+
+**No agent marks a project complete**, takes a tick off for any other reason, or
+changes a project's status by hand: `done --as=validation` moves it to {{validation}},
+and nothing else here moves one. The Agent desk lists each project that is
+ready, with how far the owner's ticks are.
+
+{{function:validation}}
+
+{{/if}}
 ## What you may take
 
 - `{{l.needs}}<thing>` on a work item (in Linear `needs-<thing>` in the
@@ -849,7 +907,7 @@ no agent has taken, a PR without a review, a failing PR its author left, {{#if m
 reviewed `ok` with auto-merge still off{{/if}}{{#unless merge.byTicks}}a PR whose
 auto-merge it couldn't turn on or off itself (it keeps auto-merge right: "Merging"){{/unless}}, a PR held with `{{l.hold}}` for a day, anything
 waiting on a person (a work item in {{state.needsHuman}}, a PR labelled `{{l.needsHuman}}`;
-with the work items it holds up, those in focus marked), work waiting in {{state.qa}}, work waiting for a
+with the work items it holds up, those in focus marked), work waiting in {{state.qa}}, {{#if validation}}projects in {{validation}}, {{/if}}work waiting for a
 pm or architect tick, an agent that stopped ticking. A pm
 tick's lock on a {{state.backlog}} item is expected; any other tick's lock on one is
 listed.

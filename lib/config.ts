@@ -79,6 +79,11 @@ export const DEFAULTS: Defaults = {
         body: 'Shipping %{project.name} [%{project.name}](%{project.url})',
       },
     },
+    // The owner's pass over a finished project before it is complete (validation.ts; PROTOCOL.md, "Validating a
+    // project"). `status` is the tracker's project status it waits in meanwhile; null turns the stage off. `active`
+    // is the status it comes from and goes back to, and `checklist` the title of the project's document that
+    // holds its acceptance checklist. The projects of `branching.direct` never finish, so they have none.
+    validation: { status: null, active: 'In Progress', checklist: 'Acceptance checklist' },
   },
   // What a work item's branch and pull request are called. The agent makes both; its job gives them filled in.
   issues: {
@@ -256,6 +261,11 @@ function check(cfg: Raw): void {
   // A branch is known as its project's by the short id its last segment ends in (projects.ts, inBranch).
   if (!branching.pattern.endsWith('%{project.slug}')) fail('projects.branching.pattern must end in %{project.slug}: a project\'s branch is known by the short id it ends in');
   pulls('projects.branching.pulls', branching.pulls, PROJECT);
+  const validation = cfg.projects.validation;
+  string(validation.status, 'projects.validation.status', { nullable: true });
+  string(validation.active, 'projects.validation.active');
+  string(validation.checklist, 'projects.validation.checklist');
+  if (validation.status === validation.active) fail('projects.validation.status and projects.validation.active must be two statuses');
   const issues = cfg.issues.branching;
   branch('issues.branching.pattern', issues.pattern, ISSUE_BRANCH, 'issue.id');
   const projectBranch = patternRegex(globOf(branching.pattern));
