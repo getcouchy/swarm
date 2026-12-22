@@ -62,6 +62,14 @@ export const verifiedMarkers = ({ waiting, verified }: { waiting?: Record<Key, W
   ...(verified ? [`<!-- swarm-verified: ${JSON.stringify(verified)} -->`] : []),
 ];
 
+/** The desk's state with `merges` in its `swarm-waiting` record, as trackVerified would add them: for a run that may not get that far. */
+export function recordMerges(stored: string, merges: Merge[]): string {
+  if (!merges.length) return stored;
+  const waiting = { ...readWaiting(stored) };
+  for (const m of merges) waiting[m.key] ??= { pull: m.pull, sha: m.sha ?? null, at: m.at };
+  return [...stored.split('\n').filter((l) => !/^<!-- swarm-waiting: /.test(l.trim())), ...verifiedMarkers({ waiting })].join('\n');
+}
+
 /** Whether merged work in Review has no verdict standing on it: it holds the verified commit, the owner's own included. */
 const unwalked = (item: WorkItem) => item.stage === 'qa' && !requestKind(item) && !uiVerdict(item);
 

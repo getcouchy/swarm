@@ -29,12 +29,12 @@ import { expectsLock, rolesFrom } from '../lib/roles/index.ts';
 import { snapshot } from '../lib/snapshot.ts';
 import { age, board, codeCompleteParts, finishedParts, lastLabeled } from '../lib/work.ts';
 import { keepAutoMerge, toolsKeepAutoMerge } from '../lib/automerge.ts';
-import { trackVerified, verifiedLine, verifiedMarkers } from '../lib/verified.ts';
+import { readVerified, readWaiting, recordMerges, trackVerified, verifiedLine, verifiedMarkers } from '../lib/verified.ts';
 import { stallSection, suppressionsMarkers, trackSuppressions } from '../lib/suppressions.ts';
 import {
   AGENT_PREFIX, BLOCKED, DESK, HANDS_OFF, HOLD, REVIEW_ONLY, SWARM_PR, NEEDS_HUMAN, agentOf, canonical, claimWinner, closingIssues, handsOff,
   heartbeatId, isReady, isReviewOnly, isReviewable, isSwarmPull, pullState, lockLapsed, hoursSince, labelNames, linkedPulls, blockGraph, downstream,
-  linkedTo, needsQA, openParents, partOfIssues, providers, refText, uiVerdict, uiVerdictLabels, whyNotClaimable, lastVerdict,
+  linkedTo, needsQA, openParents, partOfIssues, providers, refText, uiVerdict, uiVerdictIn, uiVerdictLabel, uiVerdictLabels, whyNotClaimable, lastVerdict,
 } from '../lib/rules.ts';
 import type { LabelLike } from '../lib/rules.ts';
 import { isKey } from '../lib/refs.ts';
@@ -173,6 +173,9 @@ export async function findDesk(gh: Pick<SweepGh, 'findIssue' | 'addLabel'>, issu
  *   heartbeats   [{ agent, at }]
  *   fixedCounts  { lock_lapsed, lock_doubled }
  *   labelled     { needsHuman: [{ number, type, agent }], hold: [{ number, agent }] }
+ *   failed       the errors of the steps that failed once the merges were being followed. From there on the run
+ *                has changed work items, and what it changed must reach the desk: a step that fails is listed
+ *                there and the rest go on. sweepAndSave() fails the run once the desk is saved.
  */
 export async function sweep(
   gh: SweepGh,
@@ -367,30 +370,51 @@ export async function sweep(
   });
   const pullStates = pulls.filter(isReviewable)
     .map((pr) => ({ number: pr.number, state: states.get(pr.number) ?? (pr.draft ? 'draft' : 'waiting'), agent: agentOf(pr) }));
-  const stored = deskState(desk, stateComment);
-  const { lines: followed, linked: linkedPairs, merged } = await followPulls(gh, { pulls: pulls.filter((p) => !handsOff(p)), stored, now });
-  // Project branches (projects.ts): made, kept current with the base branch, and merged once their work is in.
-  // After followPulls, which moves what merged into a project's branch to Code Complete.
-  const moving = await movablePulls(gh, pulls);
-  const projects = gh.findIssue ? await keepProjects(gh, { issues: await gh.openIssues(), pulls, label: SWARM_PR, moving }) : { lines: [] as string[], flags: [] };
-  // The agents' PRs' titles and the tops of their bodies, as the settings fill them in now (issues.ts).
-  const issuePulls = await keepIssuePulls(gh, moving);
-  for (const f of projects.flags) flag('Project branches', f.key, f.line);
   // The verified commit, where some role's function walks merged work: without one, nothing ever gives a verdict.
   const walked = functions.some((f) => f.holds?.includes('qa'));
+  const stored = deskState(desk, stateComment);
+  const failed: Error[] = [];
+  /** `run`'s answer, or, when it fails, `otherwise`'s: the failure goes on the desk and fails the run at its end. */
+  const step = async <T>(name: string, run: () => Promise<T>, otherwise: () => T): Promise<T> => {
+    try {
+      return await run();
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e);
+      failed.push(new Error(`${name}: ${why}`, { cause: e }));
+      flag('Steps of the sweep that failed', `sweep:${name}`, `${name}: ${why.replace(/\s+/g, ' ').slice(0, 200)}`);
+      return otherwise();
+    }
+  };
+  let recorded: Followed = { linked: readLinked(stored, gh.repo), merged: [] }; // what stands if following fails part way
+  const { lines: followed, linked: linkedPairs, merged } = await step('following pull requests', () => followPulls(gh, {
+    pulls: pulls.filter((p) => !handsOff(p)), stored, now,
+    save: (done) => {
+      recorded = done;
+      return saveFollowed(gh, stateComment, { ...done, merged: walked ? done.merged : [] });
+    },
+  }), () => ({ lines: [], ...recorded }));
+  // Project branches (projects.ts): made, kept current with the base branch, and merged once their work is in.
+  // After followPulls, which moves what merged into a project's branch to Code Complete.
+  const moving = await step('finding the pull requests to keep', () => movablePulls(gh, pulls), () => []);
+  const projects = await step('project branches', async () => (gh.findIssue ? keepProjects(gh, { issues: await gh.openIssues(), pulls, label: SWARM_PR, moving }) : { lines: [], flags: [] }), () => ({ lines: [], flags: [] }));
+  // The agents' PRs' titles and the tops of their bodies, as the settings fill them in now (issues.ts).
+  const issuePulls = await step('pull request titles', () => keepIssuePulls(gh, moving), () => []);
+  for (const f of projects.flags) flag('Project branches', f.key, f.line);
   // Projects whose work has all shipped: the request for their acceptance checklist, and those ready for the owner's pass.
-  const validation = await keepValidation(gh, { walked });
+  const validation = await step('project validation', () => keepValidation(gh, { walked }), () => ({ lines: [], flags: [] }));
   for (const f of validation.flags) flag(f.section, f.key, f.line);
   const { waiting, verified, lines: verifiedLines } = walked && gh.findIssue
-    ? await trackVerified(gh, { stored, merges: merged, now })
+    ? await step('the verified commit', () => trackVerified(gh, { stored, merges: merged, now }),
+      () => ({ waiting: readWaiting(recordMerges(stored, merged)), verified: readVerified(stored), lines: [] })) // as the last run had it, and this run's merges
     : { waiting: {} as Record<Key, Waiting>, verified: null as Verified | null, lines: [] as string[] };
   // The lint suppressions per rule, and the rules that stall (suppressions.ts).
-  const suppressions = await trackSuppressions(gh, { stored, now });
-  return { fixed, overdue, desk, stateComment, pulls: pullStates, issues: issueStates, locks, heartbeats, fixedCounts, labelled, followed: [...followed, ...projects.lines, ...issuePulls, ...validation.lines], linked: linkedPairs, merges, waiting, verified, verifiedLines, suppressions };
+  const suppressions = await trackSuppressions(gh, { stored, now }); // never throws
+  return { fixed, overdue, desk, stateComment, pulls: pullStates, issues: issueStates, locks, heartbeats, fixedCounts, labelled, followed: [...followed, ...projects.lines, ...issuePulls, ...validation.lines], linked: linkedPairs, merges, waiting, verified, verifiedLines, suppressions, failed };
 }
 
-// Each repository's sweep keeps its own pairs, `<!-- swarm-linked owner/name: […] -->`: repositories whose
-// tracker is the same team share one desk, and one list would be replaced by whichever sweep ran last.
+// Each repository's sweep keeps its own pairs, `<!-- swarm-linked owner/name: […] -->`. Each has a desk of its own too
+// (findDesk looks among its repository's items, also where several are in one team), so the name matters only if two
+// sweeps are ever pointed at one desk: one list would be replaced by whichever ran last.
 // The unkeyed marker is the list from before that, read only while a repository has none of its own.
 const LINKED = /<!-- swarm-linked: (.*?) -->/s;
 const LINKED_LINE = /^<!-- swarm-linked(?: (\S+))?: .* -->$/;
@@ -475,16 +499,24 @@ export function otherLinked(body: string | null | undefined, repo: string | unde
  * sub-issues follows those instead (finishSplit). Returns the lines to log,
  * the pairs recorded so far, and `merged`: the merges it followed into Review
  * this run, [{ key, pull, sha, at }], for the verified commit (verified.ts).
+ *
+ * A run can stop anywhere: a request fails, or the job is killed. So a pair is recorded only after everything
+ * it stands for is done, and `save` is given what is recorded before the rest of the run, also when this throws
+ * part way. What isn't recorded is done again by the next run, which finds nothing left to do for the steps that
+ * went through: a verdict comes off before its item moves on to where a retry wouldn't look, and one given on a
+ * commit that has the merge stays (verdictSince), whether or not the desk remembers the merge.
  */
 export async function followPulls(
   gh: SweepGh,
-  { pulls, stored = '', now = Date.now() }: { pulls: PullRequest[]; stored?: string; now?: number },
+  { pulls, stored = '', now = Date.now(), save }: { pulls: PullRequest[]; stored?: string; now?: number; save?: (done: Followed) => Promise<void> },
 ): Promise<{ lines: string[]; linked: string[]; merged: Merge[] }> {
   if (!gh.findIssue) return { lines: [], linked: [], merged: [] };
   const find = gh.findIssue;
   const seen = new Set(readLinked(stored, gh.repo));
   const lines: string[] = [];
   const merged: Merge[] = [];
+  const known = seen.size;
+  const done = (): Followed => ({ linked: [...seen].slice(-1000), merged });
   // Only a merged PR goes into Review.
   const intoReview = (item: WorkItem, pr: PullRequest) => merged.push({ key: item.number, pull: pr.number, sha: pr.merge_commit_sha ?? null, at: pr.merged_at! });
   const link = async (item: WorkItem, pr: PullRequest) => {
@@ -493,104 +525,156 @@ export async function followPulls(
     await gh.addLink(item.number, pr.html_url, `PR #${pr.number}: ${pr.title}`);
     seen.add(pair);
   };
-  for (const pr of pulls) {
-    for (const ref of new Set([...closingIssues(pr.body), ...partOfIssues(pr.body)])) {
-      const item = await find(ref);
-      if (!item || item.state !== 'open') continue;
-      if (item.stage === 'unstarted') {
-        await gh.setStage(item.number, 'started');
-        lines.push(`${item.number} is In Progress: PR #${pr.number} is open for it.`);
-      }
-      await link(item, pr);
-    }
-  }
-  // Where the tracker has no Code Complete state there is nowhere to move such an item: keepProjects says so on the desk.
-  const canComplete = async () => (await gh.hasStage?.('code-complete')) ?? true;
-  const closed = await gh.closedPulls();
-  for (const pr of closed) {
-    if (!pr.merged_at || hoursSince(pr.merged_at, now) > 48) continue;
-    // A project's own PR merged its branch: what had merged into the branch by then moves on now. Once (a
-    // `branch>pr` entry in `seen`), and not what merged into the branch after it did: that is not on the base
-    // branch, and merges with the project's next PR. A split item waits with a part of it that does.
-    if (mergesProject(pr)) {
-      const followed = `${pr.head.ref}>${pr.number}`;
-      if (seen.has(followed)) continue;
-      const open = await gh.openIssues();
-      const late = new Set<Ref>();
-      for (const after of closed.filter((p) => p.merged_at && p.merged_at > pr.merged_at! && p.base.ref === pr.head.ref)) {
-        for (const ref of closingIssues(after.body)) {
-          const item = await find(ref);
-          if (item) late.add(item.number);
+  try {
+    for (const pr of pulls) {
+      for (const ref of new Set([...closingIssues(pr.body), ...partOfIssues(pr.body)])) {
+        const item = await find(ref);
+        if (!item || item.state !== 'open') continue;
+        if (item.stage === 'unstarted') {
+          await gh.setStage(item.number, 'started');
+          lines.push(`${item.number} is In Progress: PR #${pr.number} is open for it.`);
         }
+        await link(item, pr);
       }
-      const isLate = (i: WorkItem) => late.has(i.number) || open.some((p) => p.parent === i.id && late.has(p.number));
-      for (const item of open.filter((i) => i.stage === 'code-complete' && inBranch(i, pr.head.ref) && !isLate(i))) {
+    }
+    // Where the tracker has no Code Complete state there is nowhere to move such an item: keepProjects says so on the desk.
+    const canComplete = async () => (await gh.hasStage?.('code-complete')) ?? true;
+    const closed = await gh.closedPulls();
+    for (const pr of closed) {
+      if (!pr.merged_at || hoursSince(pr.merged_at, now) > 48) continue;
+      // A project's own PR merged its branch: what had merged into the branch by then moves on now. Once (a
+      // `branch>pr` entry in `seen`), and not what merged into the branch after it did: that is not on the base
+      // branch, and merges with the project's next PR. A split item waits with a part of it that does.
+      if (mergesProject(pr)) {
+        const followed = `${pr.head.ref}>${pr.number}`;
+        if (seen.has(followed)) continue;
+        const open = await gh.openIssues();
+        const late = new Set<Ref>();
+        for (const after of closed.filter((p) => p.merged_at && p.merged_at > pr.merged_at! && p.base.ref === pr.head.ref)) {
+          for (const ref of closingIssues(after.body)) {
+            const item = await find(ref);
+            if (item) late.add(item.number);
+          }
+        }
+        const isLate = (i: WorkItem) => late.has(i.number) || open.some((p) => p.parent === i.id && late.has(p.number));
+        for (const item of open.filter((i) => i.stage === 'code-complete' && inBranch(i, pr.head.ref) && !isLate(i))) {
+          const moved = `${item.number}>${pr.number}`;
+          if (seen.has(moved)) continue;
+          const to = needsQA(item, open) ? 'qa' : 'completed';
+          if (to === 'qa') lines.push(...await unwalk(gh, item, `PR #${pr.number} merged`, pr));
+          await link(item, pr); // before the move too: a retry looks only at what is still Code Complete
+          const stage = await gh.setStage(item.number, to);
+          lines.push(`${item.number} is ${stage === 'qa' ? 'in Review' : 'Done'}: PR #${pr.number} merged its project into ${pr.base.ref}.`);
+          if (stage === 'qa') intoReview(item, pr);
+          seen.add(moved);
+        }
+        seen.add(followed);
+        continue;
+      }
+      for (const ref of closingIssues(pr.body)) {
+        // The list leaves out finished work: one the tracker's own GitHub link moved to Done on a merge into a
+        // project's branch is read by its key, to come back to Code Complete.
+        const item = await find(ref) ?? (intoProject(pr) && isKey(ref) ? await gh.issue(ref) : null);
+        if (!item) continue;
         const moved = `${item.number}>${pr.number}`;
         if (seen.has(moved)) continue;
-        const stage = await gh.setStage(item.number, needsQA(item, open) ? 'qa' : 'completed');
-        await link(item, pr);
-        seen.add(moved);
-        lines.push(`${item.number} is ${stage === 'qa' ? 'in Review' : 'Done'}: PR #${pr.number} merged its project into ${pr.base.ref}.`);
-        if (stage === 'qa') {
+        // Merged into its project's branch: done there, but not yet on the base branch, so Code Complete rather than
+        // Review. One the tracker's own GitHub link closed on the merge comes back to it, once.
+        if (intoProject(pr)) {
+          if (item.stage === 'cancelled') continue;
+          if (item.stage !== 'code-complete') {
+            if (!(await canComplete())) continue; // followed once the tracker has the state
+            await gh.setStage(item.number, 'code-complete');
+            lines.push(`${item.number} is Code Complete: PR #${pr.number} merged into ${pr.base.ref}.`);
+          }
+          await link(item, pr);
+          seen.add(moved);
+          continue;
+        }
+        if (item.state !== 'open') {
+          // In Review already: the tracker's own link to GitHub, or a person, moved it before this run saw the merge.
+          if (item.stage !== 'qa') continue;
           intoReview(item, pr);
-          lines.push(...await unwalk(gh, item, `PR #${pr.number} merged`));
+          lines.push(...await unwalk(gh, item, `PR #${pr.number} merged`, pr));
+          await link(item, pr);
+          seen.add(moved);
+          continue;
         }
-      }
-      seen.add(followed);
-      continue;
-    }
-    for (const ref of closingIssues(pr.body)) {
-      // The list leaves out finished work: one the tracker's own GitHub link moved to Done on a merge into a
-      // project's branch is read by its key, to come back to Code Complete.
-      const item = await find(ref) ?? (intoProject(pr) && isKey(ref) ? await gh.issue(ref) : null);
-      if (!item) continue;
-      const moved = `${item.number}>${pr.number}`;
-      if (seen.has(moved)) continue;
-      // Merged into its project's branch: done there, but not yet on the base branch, so Code Complete rather than
-      // Review. One the tracker's own GitHub link closed on the merge comes back to it, once.
-      if (intoProject(pr)) {
-        if (item.stage === 'cancelled') continue;
-        if (item.stage !== 'code-complete') {
-          if (!(await canComplete())) continue; // followed once the tracker has the state
-          await gh.setStage(item.number, 'code-complete');
-          lines.push(`${item.number} is Code Complete: PR #${pr.number} merged into ${pr.base.ref}.`);
+        const to = needsQA(item, await gh.openIssues()) ? 'qa' : 'completed';
+        if (to === 'qa') {
+          // Walked with this merge in it and failed: a run that lost its record moved it to Review, and the walk sent it back.
+          if (uiVerdictLabels(item).includes(uiVerdictLabel('fail')) && (await verdictSince(gh, item, pr)) === 'fail') {
+            await link(item, pr);
+            seen.add(moved);
+            continue;
+          }
+          lines.push(...await unwalk(gh, item, `PR #${pr.number} merged`, pr));
         }
+        const stage = await gh.setStage(item.number, to);
+        lines.push(`${item.number} is ${stage === 'qa' ? 'in Review' : 'Done'}: PR #${pr.number} merged.`);
+        if (stage === 'qa') intoReview(item, pr);
         await link(item, pr);
         seen.add(moved);
-        continue;
-      }
-      if (item.state !== 'open') {
-        // In Review already: the tracker's own link to GitHub, or a person, moved it before this run saw the merge.
-        if (item.stage !== 'qa') continue;
-        await link(item, pr);
-        seen.add(moved);
-        intoReview(item, pr);
-        lines.push(...await unwalk(gh, item, `PR #${pr.number} merged`));
-        continue;
-      }
-      const stage = await gh.setStage(item.number, needsQA(item, await gh.openIssues()) ? 'qa' : 'completed');
-      await link(item, pr);
-      seen.add(moved);
-      lines.push(`${item.number} is ${stage === 'qa' ? 'in Review' : 'Done'}: PR #${pr.number} merged.`);
-      if (stage === 'qa') {
-        intoReview(item, pr);
-        lines.push(...await unwalk(gh, item, `PR #${pr.number} merged`));
       }
     }
+    lines.push(...await finishSplit(gh, { pulls, seen }));
+  } finally {
+    // Before the steps that follow, any of which can end the run. Its own failure must not hide this one's.
+    if (save && (seen.size > known || merged.length)) await save(done());
   }
-  lines.push(...await finishSplit(gh, { pulls, seen }));
-  return { lines, linked: [...seen].slice(-1000), merged };
+  return { lines, ...done() };
+}
+
+/** What followPulls has recorded: the pairs, and the merges that put an item in Review. */
+export interface Followed { linked: string[]; merged: Merge[] }
+
+/**
+ * Write what followPulls recorded into the desk's state comment at once, the rest of its markers as they are: the
+ * steps after it, and writeDesk itself, can fail, and the next run must not follow the same merges as new. A write
+ * that is refused is logged and the run goes on; verdictSince covers that case. Without a state comment (the desk's
+ * first run, or a desk that is a code host's issue) there is nothing to update.
+ */
+export async function saveFollowed(gh: Pick<SweepGh, 'editComment' | 'repo'>, stateComment: { id: string | number; body?: string | null } | null, { linked, merged }: Followed): Promise<void> {
+  if (!stateComment?.body) return;
+  const own = linkedMarker(gh.repo, linked);
+  const kept = stateComment.body.split('\n').filter((l) => !(LINKED_LINE.test(l.trim()) && LINKED_LINE.exec(l.trim())![1] === (gh.repo || undefined)));
+  const body = recordMerges([...kept, own].join('\n'), merged);
+  try {
+    await gh.editComment(stateComment.id, body);
+  } catch (e) {
+    console.error(`could not save the merges followed on the desk (${body.length} characters): ${(e as Error).message}`);
+  }
+}
+
+/**
+ * The verdict a ui-review gave on a commit that has `pr`'s merge in it, by the marker its last comment on the item ends with,
+ * or null: none, one on an older commit, or no way to tell (a commit GitHub no longer knows).
+ */
+async function verdictSince(gh: Pick<SweepGh, 'comments' | 'contains'>, item: WorkItem, pr: PullRequest): Promise<string | null> {
+  if (!pr.merge_commit_sha) return null;
+  const last = [...await gh.comments(item.number)].sort((a, b) => a.created_at.localeCompare(b.created_at)).map((c) => uiVerdictIn(c.body)).filter((v) => v != null).at(-1);
+  if (!last) return null;
+  try {
+    return (await gh.contains(last.at, pr.merge_commit_sha)) ? last.verdict : null;
+  } catch (e) {
+    if ((e as { status?: number }).status === 404) return null;
+    throw e;
+  }
 }
 
 /**
  * Take a ui-review's verdict label off a work item whose code has changed
  * since (`why`), so the label describes what is on the base branch and the
- * item waits for a walk again. `item` is updated in place. Returns the lines
- * to log.
+ * item waits for a walk again. A verdict given with the merge of `pr` in what
+ * was walked stays: this run sees the merge as new only because an earlier one
+ * could not record it. `item` is updated in place. Returns the lines to log.
  */
-async function unwalk(gh: Pick<JoinedClient, 'removeLabel'>, item: WorkItem, why: string): Promise<string[]> {
+async function unwalk(gh: Pick<SweepGh, 'removeLabel' | 'comments' | 'contains'>, item: WorkItem, why: string, pr?: PullRequest): Promise<string[]> {
   const lines: string[] = [];
-  for (const name of uiVerdictLabels(item)) {
+  const labels = uiVerdictLabels(item);
+  const stands = labels.length && pr ? await verdictSince(gh, item, pr) : null;
+  if (stands && labels.includes(uiVerdictLabel(stands))) return lines;
+  for (const name of labels) {
     await gh.removeLabel(item.number, name);
     dropLabel(item, name);
     lines.push(`${item.number}: \`${name}\` taken off: ${why} since that verdict.`);
@@ -623,9 +707,10 @@ async function finishSplit(gh: SweepGh, { pulls, seen }: { pulls: PullRequest[];
     if (!parts) continue;
     const done = `${item.number}>${parts.map((p) => p.number).sort().join('+')}`;
     if (!seen.has(done)) {
-      const stage = await gh.setStage(item.number, needsQA(item, open) ? 'qa' : 'completed');
+      const to = needsQA(item, open) ? 'qa' : 'completed';
+      if (to === 'qa') lines.push(...await unwalk(gh, item, 'its sub-issues are done')); // first: once in Review it isn't looked at here again
+      const stage = await gh.setStage(item.number, to);
       lines.push(`${item.number} is ${stage === 'qa' ? 'in Review' : 'Done'}: its sub-issues are done.`);
-      if (stage === 'qa') lines.push(...await unwalk(gh, item, 'its sub-issues are done'));
     }
     seen.delete(done); // to the end: `linked` keeps the newest entries
     seen.add(done);
@@ -749,22 +834,40 @@ export async function writeDesk(
   const lines = body.split('\n');
   const shown = workItem ? lines.filter((l) => !isMarker(l)).join('\n').trimEnd() : body;
   const state = ['The Agent sweep reads this back on its next run; don\'t edit it.', '', ...lines.filter(isMarker)].join('\n');
+  // The description is for people and the state is what the next run goes by, so one that is refused doesn't cost
+  // the other. The run still fails, and says which.
+  const refused: Error[] = [];
+  let recorded: boolean;
+  const attempt = async (what: string, size: number, write: () => Promise<unknown>) => {
+    try {
+      await write();
+    } catch (e) {
+      refused.push(new Error(`the desk's ${what} (${size} characters) could not be written: ${(e as Error).message}`, { cause: e }));
+    }
+  };
   if (desk) {
-    await gh.editIssue(desk.number, { body: shown });
+    const { number } = desk;
+    await attempt(workItem ? 'description' : 'body', shown.length, () => gh.editIssue(number, { body: shown }));
   } else {
     desk = await gh.createIssue('Agent desk', shown, [DESK]);
     if (!desk) return counters; // dry run
   }
   if (workItem) {
-    if (stateComment) await gh.editComment(stateComment.id, state);
-    else await gh.comment(desk.number, state);
+    const { number } = desk;
+    const before = refused.length;
+    await attempt('state', state.length, () => (stateComment ? gh.editComment(stateComment.id, state) : gh.comment(number, state)));
+    recorded = refused.length === before;
+  } else {
+    recorded = !refused.length;
   }
-  if (comments && (fresh.length || fixed.length)) {
+  // What isn't recorded would be announced again by every run, so it waits for one that records it.
+  if (recorded && comments && (fresh.length || fixed.length)) {
     await gh.comment(desk.number, [
       ...(fresh.length ? ['Newly overdue:', '', ...fresh.map((o) => `- ${o.line}`), ''] : []),
       ...(fixed.length ? ['Fixed by the sweep:', '', ...fixed.map((f) => `- ${f}`)] : []),
     ].join('\n').trim());
   }
+  if (refused.length) throw new Error(refused.map((e) => e.message).join('; '), { cause: refused[0] });
   return counters;
 }
 
@@ -815,6 +918,30 @@ export function sweepMetrics(
   if (rateLimit !== null) reg.set('swarm_github_rate_limit_remaining', {}, rateLimit);
 }
 
+/**
+ * One run: the sweep, then the desk, whatever failed on the way. Then it throws if a step or the desk did, so the job
+ * exits non-zero, with every error logged; no metrics go out, and the job's last success goes stale as for any failed run.
+ */
+export async function sweepAndSave(gh: SweepGh, { comments = true, log = console.log, logError = console.error, ...opts }: Parameters<typeof sweep>[1] & { comments?: boolean; log?: (line: string) => void; logError?: (what: unknown) => void }) {
+  const result = await sweep(gh, opts);
+  for (const f of result.fixed) log(`fixed: ${f}`);
+  for (const m of result.merges) log(`auto-merge: ${m}`);
+  for (const f of result.followed) log(`followed: ${f}`);
+  for (const v of result.verifiedLines) log(`verified: ${v}`);
+  for (const l of result.suppressions.lines) log(`suppressions: ${l}`);
+  for (const o of result.overdue) log(`overdue: ${o.line}`);
+  const errors = [...result.failed];
+  let counters: Counters | null = null;
+  try {
+    counters = await writeDesk(gh, { ...result, now: opts.now, comments });
+  } catch (e) {
+    errors.push(e as Error);
+  }
+  for (const e of errors) logError(e);
+  if (errors.length || !counters) throw new Error(`The sweep failed: ${errors.map((e) => e.message).join('; ')}`);
+  return { result, counters };
+}
+
 /** The command line. */
 export async function main(argv: string[]) {
   const startedAt = Date.now();
@@ -837,15 +964,8 @@ export async function main(argv: string[]) {
     hold: hours('HOLD_HOURS', config.sweep.holdHours),
     heartbeat: hours('HEARTBEAT_HOURS', config.sweep.heartbeatHours),
   };
-  const result = await sweep(gh, { limits });
-  for (const f of result.fixed) console.log(`fixed: ${f}`);
-  for (const m of result.merges) console.log(`auto-merge: ${m}`);
-  for (const f of result.followed) console.log(`followed: ${f}`);
-  for (const v of result.verifiedLines) console.log(`verified: ${v}`);
-  for (const l of result.suppressions.lines) console.log(`suppressions: ${l}`);
-  for (const o of result.overdue) console.log(`overdue: ${o.line}`);
   // DESK_COMMENTS=false: the desk's body is still rewritten, but nothing is commented.
-  const counters = await writeDesk(gh, { ...result, comments: process.env.DESK_COMMENTS !== 'false' });
+  const { result, counters } = await sweepAndSave(gh, { limits, comments: process.env.DESK_COMMENTS !== 'false' });
   // Last, and never fatal: the sweep's own work is done by now.
   const fill = (reg: Registry) => sweepMetrics(reg, { result, counters, migrated: renamed.length, limits, startedAt, rateLimit: gh.rateLimitRemaining() });
   if (await pushRun({ fill, job: 'swarm_sweep', repository: gh.repo })) console.log('Pushed metrics.');

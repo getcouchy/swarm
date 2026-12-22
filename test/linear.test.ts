@@ -5,12 +5,14 @@ import { DEFAULT_TEAMS, appToken, linearClient, linearFromEnv, linearPlace, prot
 import { LabelGroupTaken, PROVIDER_METHODS, assertProvider, currentKey, isKey, parsePairs } from '../lib/trackers/index.ts';
 import { joinClient as tracker } from '../lib/client.ts';
 import { bodyBlockers, closingIssues, linkedPulls, linkedTo, needsQA, partOfIssues, whyNotClaimable } from '../lib/rules.ts';
+import { config } from '../lib/config.ts';
 import { claim } from '../lib/locks.ts';
 import { focusOf } from '../lib/work.ts';
 import { projectBranch } from '../lib/projects.ts';
 import { queueOf } from '../lib/roles/lines.ts';
 import { next, run } from './runner.ts';
-import { deskBody, findDesk, movablePulls, moveHandedOff, followPulls as followPullsOf, otherLinked, readLinked, writeDesk } from '../jobs/sweep.ts';
+import { deskBody, findDesk, movablePulls, moveHandedOff, followPulls as followPullsOf, otherLinked, readLinked, sweep, sweepAndSave, writeDesk } from '../jobs/sweep.ts';
+import { readVerified, readWaiting } from '../lib/verified.ts';
 import type { Untyped } from './untyped.ts';
 // The tests hand the sweep fakes and partial results, so these are loose here.
 const followPulls = followPullsOf as (...args: Untyped[]) => Untyped;
@@ -92,7 +94,11 @@ function fakeLinear({ issues = [], labels = [], states = STATES, relations = [],
       }
       case 'issueLabelCreate': {
         const group = labels.find((l) => l.id === v.input.parentId);
-        const made = { id: `l-${group ? `${group.name}/` : ''}${v.input.name}`, ...v.input, ...(group ? { parent: { id: group.id, name: group.name } } : {}) };
+        // A group takes labels of its own team, or of the workspace when it is the workspace's.
+        if (group && (group.team?.id ?? null) !== (v.input.teamId ?? null)) {
+          return { ok: true, status: 200, json: async () => ({ errors: [{ message: 'parent label team mismatch', extensions: { code: 'INPUT_ERROR', userPresentableMessage: 'Cannot add a label to a group from a different team.' } }] }), headers: { get: () => null } };
+        }
+        const made = { id: `l-${group ? `${group.name}/` : ''}${v.input.name}`, ...v.input, ...(v.input.teamId ? { team: { id: v.input.teamId } } : {}), ...(group ? { parent: { id: group.id, name: group.name } } : {}) };
         labels.push(made);
         return reply({ issueLabelCreate: { issueLabel: made } });
       }
@@ -669,8 +675,8 @@ test('a merge takes a ui-review\'s verdict off its item, whoever moved the item 
   const first = await followPulls(t({ repo: 'getcouchy/couchy', closedPulls }, client(fake)), { pulls: [], now });
   assert.deepEqual(first.lines, [
     'COU-1: `qa-verdict/pass` taken off: PR #60 merged since that verdict.',
-    'COU-2 is in Review: PR #61 merged.',
     'COU-2: `qa-verdict/fail` taken off: PR #61 merged since that verdict.',
+    'COU-2 is in Review: PR #61 merged.',
   ]);
   // The merges it followed into Review, for the verified commit: not the one whose item is Done.
   assert.deepEqual(first.merged.map((m) => [m.key, m.pull, m.at]), [['COU-1', 60, '2026-11-16T10:00:00Z'], ['COU-2', 61, '2026-11-16T10:00:00Z']]);
@@ -724,6 +730,208 @@ test('two repositories on one desk each keep their own pairs, so a verdict given
   assert.deepEqual((await run(agent())).lines, []);
   assert.deepEqual((await run(couchy())).lines, []);
   assert.deepEqual(fake.issues.slice(0, 2).map((i) => i.labelIds), [['l-app', 'l-pass'], ['l-app', 'l-pass']]);
+});
+
+// A desk whose state comment is there, one item in progress with a verdict from before its PR #60 merged, and a
+// client whose calls can be made to fail: what a run that stops part way leaves for the next.
+function failing({ labels = ['l-app', 'l-pass'], stage = 's-doing', project = {}, more = [] as Untyped[] }: Untyped = {}): Untyped {
+  const verdict = (id, name) => ({ id, name, parent: { id: 'g-v', name: 'qa-verdict' } });
+  const now = Date.parse('2026-11-16T12:00:00Z');
+  const fake = fakeLinear({
+    states: [...STATES, QA_STATE, CODE_STATE],
+    labels: [{ id: 'l-app', name: 'area/app' }, { id: 'l-desk', name: 'swarm/desk' }, verdict('l-pass', 'pass'), verdict('l-fail', 'fail')],
+    issues: [item(1, { stateId: stage, labelIds: labels, ...project }), item(90, { title: 'Agent desk', labelIds: ['l-desk'], stateId: 's-backlog' }), ...more],
+  });
+  fake.comments.i90 = [{ id: 'state', body: 'Kept.\n\n<!-- agent-desk-state: ["human:COU-7"] -->\n<!-- swarm-recent: {"human:COU-7":"2026-11-16T11:50:00Z"} -->', createdAt: '2026-11-10T00:00:00Z', updatedAt: '2026-11-10T00:00:00Z' }];
+  const pull = { number: 60, title: 'PR 60', body: 'Closes COU-1', merged_at: '2026-11-16T10:00:00Z', merge_commit_sha: 'aaa6060', base: { ref: 'main' }, head: { ref: 'x' }, labels: [], html_url: 'https://github.com/getcouchy/couchy/pull/60' };
+  const state = { fail: {} as Untyped, now, pulls: [pull], over: {} as Untyped };
+  /** A client as a new run makes it, with the calls named in `state.fail` refused. */
+  const gh = () => {
+    const real = t({
+      repo: 'getcouchy/couchy', openPulls: async () => [], closedPulls: async () => state.pulls, requiredChecks: async () => [],
+      pull: async (n) => state.pulls.find((p) => p.number === n), compare: async () => ({ ahead_by: 1, behind_by: 0 }),
+      commit: async (ref) => ({ sha: ref, parents: [{ sha: `before-${ref}` }] }),
+      contains: async (at, sha) => at.startsWith('bbb') && sha === 'aaa6060', branchHead: async () => { throw new Error('GET /git/ref: 502'); },
+    }, client(fake)) as Untyped;
+    Object.assign(real, state.over);
+    return new Proxy(real, { get: (o, k) => (state.fail[k] ? async (...args) => (state.fail[k](...args) ? Promise.reject(new Error(`${String(k)} refused`)) : o[k](...args)) : o[k]) });
+  };
+  const limits = { claim: 90, ready: 4, review: 4, uiReview: 12, fix: 2, hold: 24, heartbeat: 8 };
+  const opts = { now, limits, keepMerge: false, functions: [{ name: 'ui-review', holds: ['qa'] }] as Untyped };
+  return {
+    fake, state,
+    stored: () => fake.comments.i90[0].body,
+    labels: () => fake.issues[0].labelIds,
+    stage: () => fake.issues[0].stateId,
+    /** A ui-review's verdict, as `done --as=ui-review` leaves it: the comment, then the label. */
+    walk: (name, at) => {
+      (fake.comments.i1 ??= []).push({ id: `v${fake.comments.i1?.length ?? 0}`, body: `Walked.\n\n<!-- agent: ui-1 ui-review: ${name} at ${at} -->`, createdAt: `2026-11-16T11:0${fake.comments.i1.length}:00Z`, updatedAt: 'x' });
+      fake.issues[0].labelIds = ['l-app', `l-${name}`];
+    },
+    /** One whole run, the desk's write included. */
+    run: async () => (await sweepAndSave(gh(), { ...opts, log: () => {}, logError: () => {} })).result,
+    /** A run that is killed before it writes the desk. */
+    killed: () => sweep(gh(), opts),
+  };
+}
+const CODE_STATE = { id: 's-code', name: 'Code Complete', type: 'started', position: 3.2 };
+
+test('a run killed after following the merges has recorded them, so the next does not take a new verdict off', async () => {
+  const d = failing();
+  await d.killed();
+  assert.deepEqual([d.labels(), d.stage()], [['l-app'], 's-qa'], 'the merge was followed');
+  assert.ok(readLinked(d.stored(), 'getcouchy/couchy').includes('COU-1>60'), 'and recorded, though the desk was never rewritten');
+  assert.deepEqual(readWaiting(d.stored()), { 'COU-1': { pull: 60, sha: 'aaa6060', at: '2026-11-16T10:00:00Z' } }, 'with what the verified commit needs');
+  assert.match(d.stored(), /^Kept\.\n\n<!-- agent-desk-state: \["human:COU-7"\] -->\n<!-- swarm-recent: /, 'the other markers are as they were');
+
+  d.fake.issues[0].labelIds.push('l-pass'); // by hand, with no marker: only the record keeps it
+  await d.killed();
+  await d.killed();
+  assert.deepEqual(d.labels(), ['l-app', 'l-pass']);
+});
+
+test('a step that fails after the merges are followed is on the desk and fails the run, and the desk is saved', async () => {
+  // Work in a project: keepProjects asks GitHub for its branch, and that fails. So does the tracker for the verified commit.
+  const d = failing({ more: [item(5, { projectId: 'p1', projectSlug: 'abc', projectName: 'Graph functions', projectIdentifier: 'P-COU-7' })] });
+  d.fake.comments.i90[0].body += '\n<!-- swarm-waiting: {"COU-5":{"pull":50,"sha":"m50","at":"2026-11-15T10:00:00Z"}} -->\n<!-- swarm-verified: {"commit":"old","behind":1,"head":"h","asOf":"x","heldBy":[],"more":0,"counts":{},"unplaced":[]} -->';
+  d.state.fail.labelledItems = (name) => name === 'qa-verdict/fail';
+  await assert.rejects(d.run(), /The sweep failed: project branches: GET \/git\/ref: 502; the verified commit: labelledItems refused/);
+  const desk = d.fake.issues.find((i) => i.id === 'i90').description;
+  assert.match(desk, /### Steps of the sweep that failed\n\n- project branches: GET \/git\/ref: 502\n- the verified commit: labelledItems refused/);
+  assert.match(desk, /As of 2026-11-16 12:00 UTC/);
+  assert.ok(readLinked(d.stored(), 'getcouchy/couchy').includes('COU-1>60'));
+  assert.deepEqual(Object.keys(readWaiting(d.stored())), ['COU-5', 'COU-1'], 'the records it could not work out again are kept, with this run\'s merge');
+  assert.equal(readVerified(d.stored())?.commit, 'old');
+  d.fake.issues[0].labelIds.push('l-pass');
+  await assert.rejects(d.run(), /The sweep failed/);
+  assert.deepEqual(d.labels(), ['l-app', 'l-pass']);
+});
+
+test('the sweep that could not make swarm/validation: the desk is saved and the run fails; with the label made in its team, it passes', async () => {
+  const was = config.projects.validation.status;
+  config.projects.validation.status = 'Validation';
+  try {
+    const d = failing();
+    const project = { id: 'p9', slug: 'def', identifier: 'P-COU-9', name: 'Shared albums', url: 'https://linear.app/couchy/project/shared-albums-def', status: 'In Progress', checklist: null };
+    d.state.over = { projects: async () => [project], shipped: async () => [{ key: 'COU-40', title: 'Share one' }] };
+    // The workspace as it was on 2026-12-22: `swarm` is the team's group and has no `validation`.
+    d.fake.labels.push({ id: 'g-swarm', name: 'swarm', isGroup: true, team: { id: 't1' } });
+    d.state.fail.createIssue = () => true;
+    await assert.rejects(d.run(), /The sweep failed: project validation: createIssue refused/);
+    assert.ok(readLinked(d.stored(), 'getcouchy/couchy').includes('COU-1>60'));
+    d.walk('pass', 'ccc1234'); // on a commit GitHub can't place: only the record keeps it
+    await assert.rejects(d.run(), /project validation/);
+    assert.deepEqual(d.labels(), ['l-app', 'l-pass']);
+
+    d.state.fail = {};
+    const { followed } = await d.run();
+    assert.match(followed.join('\n'), /asked for its acceptance checklist/);
+    assert.deepEqual(d.fake.labels.at(-1).team, { id: 't1' });
+    assert.doesNotMatch(d.fake.issues.find((i) => i.id === 'i90').description, /Steps of the sweep that failed/);
+  } finally {
+    config.projects.validation.status = was;
+  }
+});
+
+test('a label is made where its group is: a team\'s group takes that team\'s labels, the workspace\'s its own', async () => {
+  const fake = fakeLinear({
+    issues: [item(1)],
+    labels: [{ id: 'g-swarm', name: 'swarm', isGroup: true, team: { id: 't1' } }, { id: 'g-repo', name: 'repo', isGroup: true, team: { id: 't1' } }, { id: 'g-agent', name: 'swarm-agent', isGroup: true },
+      { id: 'g-area', name: 'area', isGroup: true, team: { id: 't2' } }],
+  });
+  const docs = t({ repo: 'getcouchy/docs' }, client(fake, { repo: 'getcouchy/docs', defaultRepo: 'getcouchy/couchy' }));
+  await docs.addLabel('COU-1', 'swarm/agent/codex');
+  await docs.addLabel('COU-1', 'swarm/qa');
+  await docs.addLabel('COU-1', 'area/app');
+  const made = await docs.createIssue('Write the list', 'Body.', ['swarm/validation']);
+  assert.deepEqual(labelNamesOf(made), ['swarm/validation', 'repo/docs']);
+  assert.deepEqual(fake.labels.slice(4).map((l) => [l.name, l.parentId ?? null, l.team?.id ?? null]), [
+    ['codex', 'g-agent', null], ['qa', 'g-swarm', 't1'],
+    ['area/app', null, null], // the group is another team's, which this team can't use: a label in no group
+    ['validation', 'g-swarm', 't1'], ['docs', 'g-repo', 't1'],
+  ]);
+});
+
+test('while the desk refuses every write, a verdict given on a commit that has the merge stays; one from before it goes', async () => {
+  const d = failing();
+  d.state.fail.editComment = () => true;
+  await assert.rejects(d.run(), /the desk's state \(\d+ characters\) could not be written: editComment refused/);
+  assert.deepEqual([d.labels(), d.stage()], [['l-app'], 's-qa']);
+  assert.deepEqual(readLinked(d.stored(), 'getcouchy/couchy'), [], 'nothing could be recorded');
+
+  d.walk('pass', 'bbb1234');
+  for (let i = 0; i < 3; i++) await assert.rejects(d.run(), /could not be written/);
+  assert.deepEqual(d.labels(), ['l-app', 'l-pass'], 'the walk had the merge in it');
+
+  // A failed walk sent it back: the same merge doesn't move it to Review again.
+  d.walk('fail', 'bbb1235');
+  d.fake.issues[0].stateId = 's-todo';
+  await assert.rejects(d.run(), /could not be written/);
+  assert.deepEqual([d.labels(), d.stage()], [['l-app', 'l-fail'], 's-todo']);
+
+  // A verdict on a commit without the merge describes older code.
+  d.walk('pass', 'ccc1234');
+  d.fake.issues[0].stateId = 's-qa';
+  await assert.rejects(d.run(), /could not be written/);
+  assert.deepEqual(d.labels(), ['l-app']);
+
+  // The desk takes writes again: recorded once, and nothing is taken off after.
+  d.walk('pass', 'bbb1236');
+  d.state.fail = {};
+  await d.run();
+  assert.ok(readLinked(d.stored(), 'getcouchy/couchy').includes('COU-1>60'));
+  assert.deepEqual(d.labels(), ['l-app', 'l-pass']);
+});
+
+test('a verdict that could not be taken off is taken off by the next run, not skipped', async () => {
+  for (const stage of ['s-doing', 's-qa']) {
+    const d = failing({ stage });
+    d.state.fail.removeLabel = (_ref, name) => name === 'qa-verdict/pass';
+    await assert.rejects(d.run(), /removeLabel refused/);
+    assert.deepEqual(d.labels(), ['l-app', 'l-pass']);
+    assert.ok(!readLinked(d.stored(), 'getcouchy/couchy').includes('COU-1>60'), 'a merge is recorded only once it is wholly followed');
+    d.state.fail = {};
+    const { followed } = await d.run();
+    assert.deepEqual([d.labels(), d.stage()], [['l-app'], 's-qa']);
+    assert.equal(followed.filter((l) => /taken off/.test(l)).length, 1);
+  }
+  // The same where the project's own PR moves the item on, out of Code Complete, where a retry looks.
+  const d = failing({ stage: 's-code', project: { projectId: 'p1', projectSlug: 'abc', projectName: 'Graph functions', projectIdentifier: 'P-COU-7' } });
+  d.state.pulls = [{ ...d.state.pulls[0], number: 80, body: '', head: { ref: 'project/P-COU-7/graph-functions-abc' } }];
+  d.state.fail.removeLabel = (_ref, name) => name === 'qa-verdict/pass';
+  await assert.rejects(d.run(), /removeLabel refused/);
+  assert.equal(d.stage(), 's-code');
+  d.state.fail = {};
+  await d.run();
+  assert.deepEqual([d.labels(), d.stage()], [['l-app'], 's-qa']);
+});
+
+test('a merge followed before a later one fails is recorded', async () => {
+  const d = failing({ more: [item(2, { stateId: 's-doing', labelIds: ['l-app'] })] });
+  d.state.pulls.push({ ...d.state.pulls[0], number: 61, body: 'Closes COU-2' });
+  d.state.fail.setStage = (ref) => ref === 'COU-2';
+  await assert.rejects(d.run(), /setStage refused/);
+  const pairs = readLinked(d.stored(), 'getcouchy/couchy');
+  assert.deepEqual([pairs.includes('COU-1>60'), pairs.includes('COU-2>61')], [true, false]);
+});
+
+test('a refused description costs neither the state nor the comment, and the run still fails', async () => {
+  const d = failing();
+  d.fake.issues.push(item(3, { stateId: 's-human' }));
+  d.state.fail.editIssue = (ref) => ref === 'COU-90';
+  await assert.rejects(d.run(), /the desk's description \(\d+ characters\) could not be written: editIssue refused/);
+  assert.match(d.stored(), /agent-desk-state: \[[^\]]*"human:COU-3"/);
+  const said = () => d.fake.comments.i90.filter((c) => /^Newly overdue/.test(c.body)).length;
+  assert.equal(said(), 1);
+  await assert.rejects(d.run(), /description/);
+  assert.equal(said(), 1, 'announced once');
+
+  // With the state refused, nothing is announced: it would be again on every run.
+  const e = failing();
+  e.fake.issues.push(item(3, { stateId: 's-human' }));
+  e.state.fail.editComment = () => true;
+  await assert.rejects(e.run(), /state/);
+  assert.equal(e.fake.comments.i90.length, 1);
 });
 
 test('swarm-linked: a repository with no list of its own reads the unkeyed one from before, which stays for the others', async () => {

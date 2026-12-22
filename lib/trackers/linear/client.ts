@@ -445,14 +445,18 @@ export function linearClient({
     return item;
   };
 
-  /** The id of the label the rules call `name`, made (in its group, when Linear has that group) if it is new. */
+  /**
+   * The id of the label the rules call `name`, made (in its group, when Linear has that group) if it is new. A new
+   * label goes to whoever has its group: a team's group takes only that team's labels, and the workspace's only the
+   * workspace's, which is what a label made with no team is.
+   */
   async function labelId(name: string): Promise<string | null> {
     const c = await context();
     const have = c.byName.get(name);
     if (have) return have.id;
     const place = linearPlace(name);
     const group = place && c.groups.get(place.group);
-    const input = group ? { name: place.child, parentId: group.id, color: colorOf(name) } : { name, color: colorOf(name) };
+    const input = group ? { name: place.child, parentId: group.id, color: colorOf(name), ...(group.team ? { teamId: group.team.id } : {}) } : { name, color: colorOf(name) };
     let made: LabelNode | undefined;
     try {
       made = (await gql(`mutation($input: IssueLabelCreateInput!) { issueLabelCreate(input: $input) { issueLabel { id name } } }`,
