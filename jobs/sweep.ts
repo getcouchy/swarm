@@ -389,7 +389,13 @@ export async function sweep(
   return { fixed, overdue, desk, stateComment, pulls: pullStates, issues: issueStates, locks, heartbeats, fixedCounts, labelled, followed: [...followed, ...projects.lines, ...issuePulls, ...validation.lines], linked: linkedPairs, merges, waiting, verified, verifiedLines, suppressions };
 }
 
+// Each repository's sweep keeps its own pairs, `<!-- swarm-linked owner/name: […] -->`: repositories whose
+// tracker is the same team share one desk, and one list would be replaced by whichever sweep ran last.
+// The unkeyed marker is the list from before that, read only while a repository has none of its own.
 const LINKED = /<!-- swarm-linked: (.*?) -->/s;
+const LINKED_LINE = /^<!-- swarm-linked(?: (\S+))?: .* -->$/;
+const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const linkedMarker = (repo: string | undefined, linked: string[]) => `<!-- swarm-linked${repo ? ` ${repo}` : ''}: ${JSON.stringify(linked)} -->`;
 
 /**
  * Where the desk keeps what the next run reads back: an issue's body, or, on
@@ -410,7 +416,7 @@ export function holdsUp(blocks: Map<Ref, Set<Ref>>, item: Pick<WorkItem, 'number
 }
 
 const deskState = (desk: { body?: string | null } | null | undefined, stateComment: { body?: string | null } | null | undefined) => [desk?.body ?? '', stateComment?.body ?? ''].join('\n');
-const isMarker = (line: string) => /^<!-- (agent-desk-state|swarm-[a-z]+): /.test(line);
+const isMarker = (line: string) => /^<!-- (agent-desk-state|swarm-[a-z]+)(?: \S+)?: /.test(line);
 
 /**
  * The open PRs whose base the sweep may change to their project's branch (projects.ts, keepProjects), each with the
@@ -427,14 +433,29 @@ export async function movablePulls(gh: Pick<SweepGh, 'findIssue'>, pulls: PullRe
   }));
 }
 
-/** The `item<pr` pairs already linked in the tracker, kept in the desk so each link is added once. */
-export function readLinked(body: string | null | undefined): string[] {
-  try {
-    const list: unknown = JSON.parse(LINKED.exec(body ?? '')![1]!);
-    return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : [];
-  } catch {
-    return [];
-  }
+/**
+ * The `item<pr` pairs already linked in the tracker, kept in the desk so each link is added once:
+ * `repo`'s own, else the unkeyed list from before each repository kept its own.
+ */
+export function readLinked(body: string | null | undefined, repo?: string): string[] {
+  const parse = (re: RegExp) => {
+    const found = re.exec(body ?? '');
+    if (!found) return null;
+    try {
+      const list: unknown = JSON.parse(found[1]!);
+      return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return []; // someone edited it by hand
+    }
+  };
+  return (repo ? parse(new RegExp(`<!-- swarm-linked ${escapeRe(repo)}: (.*?) -->`, 's')) : null) ?? parse(LINKED) ?? [];
+}
+
+/** The other repositories' `swarm-linked` markers in what the desk holds, and the unkeyed one, to write back as they are. */
+export function otherLinked(body: string | null | undefined, repo: string | undefined): string[] {
+  if (!repo) return []; // a sweep that doesn't know its repository writes the unkeyed list, as before
+  const lines = (body ?? '').split('\n').map((l) => l.trim()).filter((l) => LINKED_LINE.test(l) && LINKED_LINE.exec(l)![1] !== repo);
+  return [...new Set(lines)];
 }
 
 /**
@@ -461,7 +482,7 @@ export async function followPulls(
 ): Promise<{ lines: string[]; linked: string[]; merged: Merge[] }> {
   if (!gh.findIssue) return { lines: [], linked: [], merged: [] };
   const find = gh.findIssue;
-  const seen = new Set(readLinked(stored));
+  const seen = new Set(readLinked(stored, gh.repo));
   const lines: string[] = [];
   const merged: Merge[] = [];
   // Only a merged PR goes into Review.
@@ -667,8 +688,8 @@ export function deskBody(
   overdue: Pick<Overdue, 'section' | 'key' | 'line'>[],
   now: number,
   counters?: Counters,
-  { comments = true, linked = [], recent = {}, waiting = null, verified = null, suppressions = null }: {
-    comments?: boolean; linked?: string[]; recent?: Record<string, string>; waiting?: Record<Key, Waiting> | null; verified?: Verified | null;
+  { comments = true, linked = [], repo, otherLinked = [], recent = {}, waiting = null, verified = null, suppressions = null }: {
+    comments?: boolean; linked?: string[]; repo?: string; otherLinked?: string[]; recent?: Record<string, string>; waiting?: Record<Key, Waiting> | null; verified?: Verified | null;
     suppressions?: Pick<Suppressions, 'stalls' | 'record'> | null;
   } = {},
 ): string {
@@ -687,7 +708,8 @@ export function deskBody(
     '',
     `<!-- agent-desk-state: ${JSON.stringify(overdue.map((o) => o.key).sort())} -->`,
     ...(counters ? [`<!-- swarm-counters: ${JSON.stringify(counters)} -->`] : []),
-    ...(linked.length ? [`<!-- swarm-linked: ${JSON.stringify(linked)} -->`] : []),
+    ...(linked.length ? [linkedMarker(repo, linked)] : []),
+    ...otherLinked,
     ...(Object.keys(recent).length ? [`<!-- swarm-recent: ${JSON.stringify(recent)} -->`] : []),
     ...verifiedMarkers({ waiting, verified }),
     ...suppressionsMarkers(suppressions?.record),
@@ -721,7 +743,7 @@ export async function writeDesk(
   const recent = Object.fromEntries(Object.entries<string>(read(RECENT, '{}')).filter(([, at]) => hoursSince(at, now) < REMEMBER_HOURS));
   const fresh = overdue.filter((o) => ANNOUNCED.has(o.key.split(':')[0]!) && !seen.includes(o.key) && !(o.key in recent));
   for (const o of overdue) recent[o.key] = new Date(now).toISOString();
-  const body = deskBody(overdue, now, counters, { comments, linked, recent, waiting, verified, suppressions });
+  const body = deskBody(overdue, now, counters, { comments, linked, repo: gh.repo, otherLinked: otherLinked(stored, gh.repo), recent, waiting, verified, suppressions });
   // On a work item the markers go in a comment of their own; a GitHub issue keeps them in its body.
   const workItem = Boolean(gh.findIssue);
   const lines = body.split('\n');
