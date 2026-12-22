@@ -191,10 +191,11 @@ export function client({ token, repo, dryRun = false, log = console.error, fetch
     },
     /** How many pull requests merged here since `since` (ISO) carried `label`: one search request. */
     countMerged: async ({ label, since }) => (await api('GET', `https://api.github.com/search/issues?per_page=1&q=${enc(`repo:${repo} is:pr is:merged label:"${label}" merged:>=${since.slice(0, 10)}`)}`)).total_count,
-    /** How `head` stands to `base`: { status: 'ahead' | 'behind' | 'identical' | 'diverged', ahead_by, behind_by }. A commit GitHub doesn't know is a 404. */
+    /** How `head` stands to `base`: { status: 'ahead' | 'behind' | 'identical' | 'diverged', ahead_by, behind_by, files }. A commit GitHub doesn't know is a 404. `per_page` pages the commits, not the files. */
     compare,
     /** Whether commit `head` has commit `base` in its history (or is it). */
     contains: async (head, base) => ['ahead', 'identical'].includes((await compare(base, head)).status),
+    branches: async (prefix) => (await all(`/git/matching-refs/heads/${prefix}`)).map((r: { ref: string }) => r.ref.replace(/^refs\/heads\//, '')),
     createBranch: (name, sha) => api('POST', '/git/refs', { ref: `refs/heads/${name}`, sha }),
     /** GitHub answers 201 with the merge commit, 204 when `base` has `head` already, and 409 on a conflict. */
     mergeBranch: async (base, head, message) => {
@@ -206,11 +207,6 @@ export function client({ token, repo, dryRun = false, log = console.error, fetch
       }
     },
     createPull: ({ title, head, base, body, draft = false }) => api('POST', '/pulls', { title, head, base, body, draft }),
-    /** GitHub opens no pull request for a branch with nothing on it: this commit, with its parent's tree, is something. */
-    createCommit: async (parent, message) => {
-      const { tree } = await api('GET', `/git/commits/${parent}`);
-      return (await api('POST', '/git/commits', { message, tree: tree.sha, parents: [parent] }))?.sha ?? null;
-    },
     editPull: (n, patch) => api('PATCH', `/pulls/${n}`, patch),
     markReady: async (n) => graphql('mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { clientMutationId } }', { id: await idOf(n) }),
     statuses: (sha) => all(`/commits/${sha}/statuses`),

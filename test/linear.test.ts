@@ -11,7 +11,7 @@ import { focusOf } from '../lib/work.ts';
 import { projectBranch } from '../lib/projects.ts';
 import { queueOf } from '../lib/roles/lines.ts';
 import { next, run } from './runner.ts';
-import { deskBody, findDesk, movablePulls, moveHandedOff, followPulls as followPullsOf, otherLinked, readLinked, sweep, sweepAndSave, writeDesk } from '../jobs/sweep.ts';
+import { deskBody, findDesk, movablePulls, moveHandedOff, followPulls as followPullsOf, moveShipped, otherLinked, readLinked, sweep, sweepAndSave, writeDesk } from '../jobs/sweep.ts';
 import { readVerified, readWaiting } from '../lib/verified.ts';
 import type { Untyped } from './untyped.ts';
 // The tests hand the sweep fakes and partial results, so these are loose here.
@@ -641,9 +641,8 @@ test('project branches: only what was in the branch merges with it, a finished i
   const first = await followPulls(items, { pulls: [], now });
   assert.deepEqual(first.lines, [
     'COU-2 is Code Complete: PR #81 merged into project/P-COU-7/graph-functions-abc.',
-    'COU-3 is Code Complete: PR #82 merged into project/P-COU-7/graph-functions-abc.',
+    'COU-3 is in Review: PR #80 merged its project into main.', // on main already: not back to Code Complete first
     'COU-1 is in Review: PR #80 merged its project into main.',
-    'COU-3 is in Review: PR #80 merged its project into main.',
   ]);
   assert.deepEqual(fake.issues.map((i) => i.stateId), ['s-qa', 's-code', 's-qa', 's-code', 's-todo'], 'COU-2 is not on main: it merges with the project\'s next PR');
   const again = await followPulls(t({ repo: 'getcouchy/couchy', closedPulls: async () => [closed[2]] }, client(fake)), { pulls: [], stored: `<!-- swarm-linked: ${JSON.stringify(first.linked)} -->`, now });
@@ -655,6 +654,96 @@ test('project branches: only what was in the branch merges with it, a finished i
   const bare = fakeLinear({ states: [...STATES, QA_STATE], issues: issues().slice(1, 2) });
   const none = await followPulls(t({ repo: 'getcouchy/couchy', closedPulls: async () => closed.slice(0, 1) }, client(bare)), { pulls: [], now });
   assert.deepEqual([none.lines, bare.issues[0].stateId], [[], 's-doing']);
+});
+
+/** Items of one project, and its PRs: #70 merged COU-1 into its branch, then #80 shipped the branch. */
+function shippedProject(issue: Untyped = {}, more: Untyped[] = []): Untyped {
+  const inP = { projectId: 'p1', projectSlug: 'abc', projectIdentifier: 'P-COU-7', projectName: 'Graph functions' };
+  const branch = 'project/P-COU-7/graph-functions-abc';
+  const verdict = (id, name) => ({ id, name, parent: { id: 'g-v', name: 'qa-verdict' } });
+  const fake = fakeLinear({
+    states: [...STATES, QA_STATE, { id: 's-code', name: 'Code Complete', type: 'started', position: 2.5 }],
+    labels: [{ id: 'l-app', name: 'area/app' }, verdict('l-pass', 'pass'), verdict('l-fail', 'fail')],
+    issues: [item(1, { ...inP, labelIds: ['l-app'], ...issue }), ...more.map((m, i) => item(i + 2, { ...inP, ...m }))],
+  });
+  const pr = (number, merged_at, head, base, body = ''): Untyped => ({ number, title: `PR ${number}`, body, labels: [], merged_at, merge_commit_sha: `m${number}`, html_url: `https://github.com/getcouchy/couchy/pull/${number}`, head: { ref: head }, base: { ref: base } });
+  const into = pr(70, '2026-11-16T08:36:00Z', 'issue/COU-1/x', branch, 'Closes COU-1');
+  const ship = pr(80, '2026-11-16T09:06:00Z', branch, 'main');
+  const all = [into, ship];
+  const gh = (closed = all) => t({
+    repo: 'getcouchy/couchy', closedPulls: async () => closed, pull: async (n) => all.find((p) => p.number === n),
+    contains: async (at) => at.startsWith('bbb'), // a commit with the ship in it
+  }, client(fake)) as Untyped;
+  return { fake, gh, pr, all, into, ship, branch, now: Date.parse('2026-11-16T12:00:00Z'), stage: () => fake.issues[0].stateId, labels: () => fake.issues[0].labelIds };
+}
+
+test('a merge into a project\'s branch that the project\'s PR has shipped since never moves its item back to Code Complete, in any order', async () => {
+  for (const order of ['ship first', 'ship last']) {
+    // What the desk remembers is lost before each run after the first, as when a run died or the pair was dropped.
+    const p = shippedProject({ stateId: 's-code' });
+    const closed = order === 'ship first' ? [p.ship, p.into] : [p.into, p.ship];
+    const first = await followPulls(p.gh(closed), { pulls: [], now: p.now });
+    assert.deepEqual([first.lines, p.stage()], [['COU-1 is in Review: PR #80 merged its project into main.'], 's-qa'], order);
+    assert.deepEqual((await followPulls(p.gh(closed), { pulls: [], now: p.now })).lines, [], `${order}, replayed`);
+    // The ship is no longer among the closed PRs the host lists: the link it left on the item still tells.
+    assert.deepEqual((await followPulls(p.gh([p.into]), { pulls: [], now: p.now })).lines, [], `${order}, without the ship`);
+    assert.equal(p.stage(), 's-qa');
+    // Walked and closed by the owner, or sent back and being built again: neither is touched.
+    for (const stage of ['s-done', 's-todo', 's-doing']) {
+      p.fake.issues[0].stateId = stage;
+      assert.deepEqual((await followPulls(p.gh(closed), { pulls: [], now: p.now })).lines, [], `${order}, ${stage}`);
+      assert.equal(p.stage(), stage);
+    }
+    // Its fix merges into the branch after that ship: that one is Code Complete, until the next.
+    const fix = p.pr(90, '2026-11-16T11:00:00Z', 'issue/COU-1/fix', p.branch, 'Closes COU-1');
+    p.all.push(fix);
+    const again = await followPulls(p.gh([fix, ...closed]), { pulls: [], now: p.now });
+    assert.deepEqual([again.lines, p.stage()], [[`COU-1 is Code Complete: PR #90 merged into ${p.branch}.`], 's-code'], order);
+    assert.deepEqual((await followPulls(p.gh([...closed, fix]), { pulls: [], now: p.now })).lines, [], `${order}: the older merge and ship leave the fix waiting`);
+    assert.equal(p.stage(), 's-code');
+  }
+});
+
+test('an item that merged and shipped between two sweeps goes on to Review, unless it is being built again', async () => {
+  for (const closedFirst of [0, 1]) {
+    const p = shippedProject({ stateId: 's-doing', labelIds: ['l-app', 'l-pass'] });
+    const { lines, merged } = await followPulls(p.gh(closedFirst ? [p.ship, p.into] : [p.into, p.ship]), { pulls: [], now: p.now });
+    assert.deepEqual(lines, ['COU-1: `qa-verdict/pass` taken off: PR #80 merged since that verdict.', 'COU-1 is in Review: PR #80 merged its project into main.']);
+    assert.deepEqual([p.stage(), p.labels(), merged.map((m) => [m.key, m.pull, m.sha])], ['s-qa', ['l-app'], [['COU-1', 80, 'm80']]]);
+  }
+  const p = shippedProject({ stateId: 's-doing' });
+  const open = { ...p.pr(91, null, 'issue/COU-1/again', p.branch, 'Closes COU-1'), draft: true };
+  assert.deepEqual((await followPulls(p.gh(), { pulls: [open], now: p.now })).lines, []);
+  assert.equal(p.stage(), 's-doing');
+});
+
+test('an item put back in Code Complete after it shipped moves on again, to be walked where it has no verdict on that code', async () => {
+  const comment = (name, at) => [{ id: 'v1', body: `Walked.\n\n<!-- agent: ui-1 ui-review: ${name} at ${at} -->`, createdAt: '2026-11-16T10:00:00Z', updatedAt: 'x' }];
+  const back = async (labels, comments = []) => {
+    const p = shippedProject({ stateId: 's-code' });
+    await followPulls(p.gh(), { pulls: [], now: p.now }); // the ship links itself to the item
+    Object.assign(p.fake.issues[0], { stateId: 's-code', labelIds: ['l-app', ...labels] }); // Linear's GitHub link moved it
+    p.fake.comments.i1 = comments;
+    const gh = p.gh([]);
+    return { p, lines: await moveShipped(gh, await gh.issue('COU-1')) };
+  };
+  const unwalked = await back([]);
+  assert.deepEqual(unwalked.lines, ['COU-1 is in Review: PR #80 had merged it into main, and its project\'s branch has nothing to ship.']);
+  assert.equal(unwalked.p.stage(), 's-qa', 'Review, not Done: its ui-review is still to come');
+  const passed = await back(['l-pass'], comment('pass', 'bbb1234'));
+  assert.deepEqual([passed.p.stage(), passed.p.labels()], ['s-qa', ['l-app', 'l-pass']], 'walked with that code: the verdict stands');
+  const older = await back(['l-pass'], comment('pass', 'ccc1234'));
+  assert.deepEqual([older.p.stage(), older.p.labels()], ['s-qa', ['l-app']], 'a verdict from before it is taken off');
+  const failed = await back(['l-fail'], comment('fail', 'bbb1234'));
+  assert.deepEqual([failed.lines, failed.p.stage(), failed.p.labels()], [null, 's-code', ['l-app', 'l-fail']], 'its fix is still to come');
+
+  // Nothing linked to it shipped it: another project's PR, one that closed unmerged, and its own PR into the branch don't count.
+  const p = shippedProject({ stateId: 's-code' });
+  p.all.push(p.pr(81, '2026-11-16T10:00:00Z', 'project/P-COU-1/other-def', 'main'), p.pr(82, null, p.branch, 'main'));
+  const gh = p.gh([]);
+  for (const n of [70, 81, 82]) await gh.addLink('COU-1', `https://github.com/getcouchy/couchy/pull/${n}`, `PR ${n}`);
+  assert.equal(await moveShipped(gh, await gh.issue('COU-1')), null);
+  assert.equal(p.stage(), 's-code');
 });
 
 test('a merge takes a ui-review\'s verdict off its item, whoever moved the item to Review', async () => {

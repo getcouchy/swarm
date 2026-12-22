@@ -396,7 +396,7 @@ export async function sweep(
   // Project branches (projects.ts): made, kept current with the base branch, and merged once their work is in.
   // After followPulls, which moves what merged into a project's branch to Code Complete.
   const moving = await step('finding the pull requests to keep', () => movablePulls(gh, pulls), () => []);
-  const projects = await step('project branches', async () => (gh.findIssue ? keepProjects(gh, { issues: await gh.openIssues(), pulls, label: SWARM_PR, moving }) : { lines: [], flags: [] }), () => ({ lines: [], flags: [] }));
+  const projects = await step('project branches', async () => (gh.findIssue ? keepProjects(gh, { issues: await gh.openIssues(), pulls, label: SWARM_PR, moving, moveOn: (item) => moveShipped(gh, item) }) : { lines: [], flags: [] }), () => ({ lines: [], flags: [] }));
   // The agents' PRs' titles and the tops of their bodies, as the settings fill them in now (issues.ts).
   const issuePulls = await step('pull request titles', () => keepIssuePulls(gh, moving), () => []);
   for (const f of projects.flags) flag('Project branches', f.key, f.line);
@@ -494,7 +494,10 @@ export function otherLinked(body: string | null | undefined, repo: string | unde
  * verdict was on what the base branch held before, so the item is walked again.
  * A PR into a project's branch moves the items it closes to Code Complete
  * instead, and the project's own PR, its branch into the base branch, moves
- * them on to Review or Done when it merges (projects.ts). A PR may name an item by
+ * them on to Review or Done when it merges (projects.ts). A PR into the branch
+ * whose project's PR has merged since is on the base branch with it, so it
+ * never moves an item back to Code Complete, whichever of the two this run
+ * looks at first and whatever the desk remembers. A PR may name an item by
  * its key or by the GitHub issue it was copied from. An item split into
  * sub-issues follows those instead (finishSplit). Returns the lines to log,
  * the pairs recorded so far, and `merged`: the merges it followed into Review
@@ -525,6 +528,7 @@ export async function followPulls(
     await gh.addLink(item.number, pr.html_url, `PR #${pr.number}: ${pr.title}`);
     seen.add(pair);
   };
+  const linked = linkedPulls(pulls);
   try {
     for (const pr of pulls) {
       for (const ref of new Set([...closingIssues(pr.body), ...partOfIssues(pr.body)])) {
@@ -537,9 +541,31 @@ export async function followPulls(
         await link(item, pr);
       }
     }
+    const closed = await gh.closedPulls();
+    // The project's own PR that merged `pr`, a PR into its branch, into the base branch: the first merged after it. From the
+    // closed PRs, else, for one no longer among them, from what is linked to the item.
+    const shippedWith = async (item: WorkItem, pr: PullRequest) => closed
+      .filter((p) => mergesProject(p) && p.head.ref === pr.base.ref && p.merged_at && p.merged_at >= pr.merged_at!)
+      .sort((a, b) => a.merged_at!.localeCompare(b.merged_at!))[0] ?? shipOf(gh, item, pr.merged_at!);
+    /** What `ship` does for an item it merged that wasn't Code Complete then: once, and not to one it moved before or that is being built again. */
+    const shippedAlready = async (item: WorkItem, ship: PullRequest) => {
+      const moved = `${item.number}>${ship.number}`;
+      // The link outlasts the desk's record, and is put on as the item moves: whoever moved the item since meant it.
+      if (seen.has(moved) || seen.has(`${item.number}<${ship.number}`) || (await gh.links(item.number)).some((l) => l.url === ship.html_url)) return;
+      if (!['unstarted', 'started', 'qa', 'completed'].includes(item.stage) || providers(item).length || linkedTo(linked, item).length) return;
+      const to = item.stage === 'qa' || needsQA(item, await gh.openIssues()) ? 'qa' : 'completed';
+      if (to === 'qa') lines.push(...await unwalk(gh, item, `PR #${ship.number} merged`, ship));
+      let stage = item.stage;
+      if (stage !== to) {
+        stage = await gh.setStage(item.number, to);
+        lines.push(`${item.number} is ${stage === 'qa' ? 'in Review' : 'Done'}: PR #${ship.number} merged its project into ${ship.base.ref}.`);
+      }
+      if (stage === 'qa') intoReview(item, ship);
+      await link(item, ship); // after the move: a link says the move was made
+      seen.add(moved);
+    };
     // Where the tracker has no Code Complete state there is nowhere to move such an item: keepProjects says so on the desk.
     const canComplete = async () => (await gh.hasStage?.('code-complete')) ?? true;
-    const closed = await gh.closedPulls();
     for (const pr of closed) {
       if (!pr.merged_at || hoursSince(pr.merged_at, now) > 48) continue;
       // A project's own PR merged its branch: what had merged into the branch by then moves on now. Once (a
@@ -582,7 +608,10 @@ export async function followPulls(
         // Review. One the tracker's own GitHub link closed on the merge comes back to it, once.
         if (intoProject(pr)) {
           if (item.stage === 'cancelled') continue;
-          if (item.stage !== 'code-complete') {
+          const ship = item.stage === 'code-complete' ? null : await shippedWith(item, pr);
+          if (ship) {
+            await shippedAlready(item, ship);
+          } else if (item.stage !== 'code-complete') {
             if (!(await canComplete())) continue; // followed once the tracker has the state
             await gh.setStage(item.number, 'code-complete');
             lines.push(`${item.number} is Code Complete: PR #${pr.number} merged into ${pr.base.ref}.`);
@@ -644,6 +673,36 @@ export async function saveFollowed(gh: Pick<SweepGh, 'editComment' | 'repo'>, st
   } catch (e) {
     console.error(`could not save the merges followed on the desk (${body.length} characters): ${(e as Error).message}`);
   }
+}
+
+/**
+ * The last of an item's project's own PRs that is linked to it and has merged, no earlier than `since`: the sweep puts that
+ * link on as the PR's merge moves the item on, so it shows, whatever the desk remembers, that the item shipped.
+ */
+async function shipOf(gh: Pick<SweepGh, 'links' | 'pull' | 'repo'>, item: WorkItem, since = ''): Promise<PullRequest | null> {
+  const here = new RegExp(`/${escapeRe(gh.repo)}/pull/(\\d+)$`);
+  const numbers = (await gh.links(item.number)).map((l) => Number(here.exec(l.url)?.[1])).filter(Boolean);
+  for (const n of [...new Set(numbers)].sort((a, b) => b - a)) {
+    const pr = await gh.pull(n);
+    if (mergesProject(pr) && inBranch(item, pr.head.ref) && pr.merged_at && pr.merged_at >= since) return pr;
+  }
+  return null;
+}
+
+/**
+ * Move on a Code Complete item whose project's branch has nothing to ship (projects.ts, keepProjects), as the merge of the
+ * project's PR that shipped it did: Linear's own GitHub link, or a person, put it back since. To Review where it needs the
+ * owner's QA, so it is walked if it has no verdict on that merge; else to Done. Null, and nothing is moved, where no such PR
+ * is linked to it, or where its walk with that merge in it failed: then its fix is still to come.
+ */
+export async function moveShipped(gh: SweepGh, item: WorkItem): Promise<string[] | null> {
+  const ship = await shipOf(gh, item);
+  if (!ship) return null;
+  const to = needsQA(item, await gh.openIssues()) ? 'qa' : 'completed';
+  if (uiVerdictLabels(item).includes(uiVerdictLabel('fail')) && (await verdictSince(gh, item, ship)) === 'fail') return null;
+  const lines = to === 'qa' ? await unwalk(gh, item, `PR #${ship.number} merged`, ship) : [];
+  const stage = await gh.setStage(item.number, to);
+  return [...lines, `${item.number} is ${stage === 'qa' ? 'in Review' : 'Done'}: PR #${ship.number} had merged it into ${ship.base.ref}, and its project's branch has nothing to ship.`];
 }
 
 /**
