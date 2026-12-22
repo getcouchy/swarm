@@ -101,17 +101,20 @@ export interface CodeHost {
   fileText(path: string, ref?: string): Promise<string | null>;
   /** How many pull requests merged here since `since` (ISO) carried `label`. */
   countMerged(query: { label: string; since: string }): Promise<number>;
-  /** How `head` stands to `base`. A commit the host doesn't know is a 404. */
-  compare(base: string, head: string): Promise<{ status: 'ahead' | 'behind' | 'identical' | 'diverged'; ahead_by: number; behind_by: number }>;
+  /**
+   * How `head` stands to `base`. A commit the host doesn't know is a 404. `files`: what `head` changes since the two
+   * parted, [] for nothing (commits that change nothing, or only merges of `base`), however many commits it is ahead by.
+   */
+  compare(base: string, head: string): Promise<{ status: 'ahead' | 'behind' | 'identical' | 'diverged'; ahead_by: number; behind_by: number; files?: unknown[] }>;
   contains(head: string, base: string): Promise<boolean>;
+  /** The names of the branches that start with `prefix`. */
+  branches(prefix: string): Promise<string[]>;
   /** A new branch `name` at commit `sha` (projects.ts: a project's branch, made from the base branch). */
   createBranch(name: string, sha: string): Promise<unknown>;
   /** Merge `head` into branch `base` on the host, with `message`: what happened, a conflict included. */
   mergeBranch(base: string, head: string, message: string): Promise<'merged' | 'up to date' | 'conflict'>;
   /** Open a pull request from branch `head` into `base`. */
   createPull(pull: { title: string; head: string; base: string; body: string; draft?: boolean }): Promise<PullRequest>;
-  /** A commit on top of `parent` that changes nothing (its tree), so a new branch has something to open a PR for. Its sha. */
-  createCommit(parent: string, message: string): Promise<string>;
   /** Change a pull request: its base is the branch it merges into. */
   editPull(n: number, patch: { base: string }): Promise<unknown>;
   /** A draft pull request marked ready for review. */

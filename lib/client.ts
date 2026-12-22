@@ -30,6 +30,7 @@ export interface ClientReads {
   checks(sha: string): Promise<CheckRun[]>;
   commit(sha: string): Promise<Commit>;
   compare: CodeHost['compare'];
+  branches?(prefix: string): Promise<string[]>;
   requiredChecks(branch?: string): Promise<string[]>;
   labelled(label: string): Promise<HostIssue[]>;      // the host's PRs only: the swarm's issues are work items
   contains?(ref: string, sha: string): Promise<boolean>;

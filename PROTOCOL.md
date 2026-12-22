@@ -485,11 +485,11 @@ not to Code Complete. A branch it has from before merges as it is, and nothing n
 
 - **Starting.** `next` gives the branch as the job's `base`. Start your branch
   from it and open your PR into it. The sweep makes the branch when the
-  project's first work is ready, and opens the project's PR into `main`
-  with it as a draft, so no check runs on it until the project is done. If
-  the branch isn't there yet, make it from `main`
-  (`git push origin origin/main:refs/heads/<base>`); the sweep opens the
-  draft once your first PR has merged into it.
+  project's first work is ready. If it isn't there yet, make it from `main`
+  (`git push origin origin/main:refs/heads/<base>`). The project has no PR
+  of its own until the first work has merged into the branch: the sweep then
+  opens it into `main` as a draft, so no check runs on it until the
+  project is done. Don't open it yourself.
 - **Work already open.** A PR that is open into `main` for a work item of a
   project has its base changed to the project's branch by the sweep, whether
   it was opened before the project had a branch or into `main` by
@@ -510,18 +510,24 @@ not to Code Complete. A branch it has from before merges as it is, and nothing n
   conflict, run its checks and push that merge commit to the project's branch
   itself, as the job's `how` says. Never do it in a PR into the branch: that
   is squashed, which records no merge, so the conflict comes back.
-- **The project's pull request.** The project's PR, "<identifier>: Ship <project>", is a draft until every
+- **The project's pull request.** The project's PR, "<identifier>: Ship <project>", is opened once the
+  project's branch changes something in `main` (merges of `main` into it don't count), and is a draft until every
   open item of the project in a repository is in Code Complete. The
   sweep then marks it ready and puts `swarm/pr` on it. Leave the draft alone
   until then: the sweep keeps its title and its list of items, each ticked once it is in Code Complete, as the project is now, ready or not; anything below its hidden line is left. Once ready, it is reviewed and merged like any other, and its merge moves each of those items to
   Review or Done, as a single item's merge would. An item still in
   Backlog or Todo in the project holds that PR back: finish it, or take it
-  out of the project.
+  out of the project. A branch with no changes gets no PR and has none marked ready. The sweep moves an item in Code Complete
+  whose work an earlier PR of the project shipped on to Review or Done; one it can't
+  place, an open project PR with nothing left to ship, and one with changes but no open item of the project behind it are listed on the Agent desk.
 - **Checks.** A repository may run its slowest checks only on the project's
   PR, not on each PR into its branch (its `AGENTS.md` says so). A failure
   there is fixed on a branch from the project's branch, in a PR into it, as
   the fix job's `how` says: the one thing pushed to the project's branch
-  itself is a merge of `main` that resolves a conflict.
+  itself is a merge of `main` that resolves a conflict. Leave the project's
+  identifier out of the name of a branch you make: Linear reads `P-COU-45` in one as
+  the work item `COU-45`, some other project's, and moves that item with your PR. The project's
+  own PR says `Ignore COU-45` in its body to prevent this; keep that line.
 
 ## Writing a work item
 
