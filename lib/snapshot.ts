@@ -18,6 +18,7 @@ const IS = Symbol('snapshot');
 const READS = {
   openPulls: () => '',
   closedPulls: () => '',
+  pullsFrom: (branch: string) => branch,
   openIssues: (labels: string[] = []) => labels.join('\n'),
   inQA: () => '',
   subIssues: (ref: unknown, depth?: number) => `${ref}|${depth ?? ''}`,

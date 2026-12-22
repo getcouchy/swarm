@@ -27,7 +27,7 @@ import { providerFromEnv } from '../lib/trackers/index.ts';
 import { joinClient } from '../lib/client.ts';
 import { expectsLock, rolesFrom } from '../lib/roles/index.ts';
 import { snapshot } from '../lib/snapshot.ts';
-import { age, board, codeCompleteParts, finishedParts, lastLabeled, lastLanding, lastWalk, mergedLinks, shipOfMerge, shippedBy, walkHas } from '../lib/work.ts';
+import { age, board, codeCompleteParts, finishedParts, lastLabeled, lastLanding, lastWalk, linkedElsewhere, mergedLinks, shipOfMerge, shippedBy, walkHas } from '../lib/work.ts';
 import { keepAutoMerge, toolsKeepAutoMerge } from '../lib/automerge.ts';
 import { readVerified, readWaiting, recordMerges, trackVerified, verifiedLine, verifiedMarkers } from '../lib/verified.ts';
 import { stallSection, suppressionsMarkers, trackSuppressions } from '../lib/suppressions.ts';
@@ -546,9 +546,10 @@ export async function followPulls(
       }
     }
     const closed = await gh.closedPulls();
-    // The project's own PR that merged `pr`, a PR into its branch, into the base branch: among the closed PRs, and, for one
-    // no longer there, what is linked to the item.
-    const shippedWith = async (item: WorkItem, pr: PullRequest) => shipOfMerge(pr, [...closed, ...await mergedLinks(gh, item)]);
+    const view = snapshot(gh); // for reading what shipped an item: each PR once
+    // The project's own PR that merged `pr`, a PR into its branch, into the base branch: among the closed PRs and what is
+    // linked to the item, else, for one no longer there, by the branch.
+    const shippedWith = async (item: WorkItem, pr: PullRequest) => shipOfMerge(pr, [...closed, ...await mergedLinks(gh, item)]) ?? shipOfMerge(pr, await view.pullsFrom(pr.base.ref));
     /**
      * What `ship` does for an item it merged that wasn't Code Complete then: once, and not to one it moved before or that is
      * being built again. False where an agent holds the item: a later run looks again, once it is let go.
@@ -607,6 +608,15 @@ export async function followPulls(
           lines.push(`${item.number} is ${stage === 'qa' ? 'in Review' : 'Done'}: PR #${pr.number} merged its project into ${pr.base.ref}.`);
           if (stage === 'qa') intoReview(item, pr);
           seen.add(moved);
+        }
+        // One in Review already, moved there from Code Complete by a person or the tracker's own link before this run saw the
+        // merge: as for a PR of its own, below. Only where this is the merge that shipped its last work.
+        for (const item of ((await gh.inQA?.()) ?? []).filter((i) => inBranch(i, pr.head.ref) && !seen.has(`${i.number}>${pr.number}`))) {
+          if (lastLanding(await shippedBy(view, item))?.pull !== pr.number) continue;
+          intoReview(item, pr);
+          lines.push(...await unwalk(gh, item, `PR #${pr.number} merged`, pr));
+          await link(item, pr);
+          seen.add(`${item.number}>${pr.number}`);
         }
         seen.add(followed);
         continue;
@@ -730,26 +740,33 @@ async function verdictSince(gh: Pick<SweepGh, 'comments' | 'contains'>, item: Wo
 /**
  * Put back the verdict's label on work in Review that lost it, where the item's newest ui-review walked all of its work
  * (lastLanding, as `done` asks of a verdict): it needs no second walk. Left to be walked again:
- *   - one a person took a verdict's label off, ever: that asks for a walk. The time isn't compared, since the tracker folds
- *     an account's changes over some minutes into one entry;
+ *   - one a person took a verdict's label off, ever, whatever was walked since: that asks for a walk. The times aren't
+ *     compared, since the tracker folds an account's changes over some minutes into one entry, which can carry a time from
+ *     before the walk it answers. Getting it wrong the other way costs one more walk;
+ *   - one that links another repository's pull request: that repository's sweep takes the label off for a merge there, which
+ *     this one can't see;
  *   - one whose newest walk failed: somebody put it back in Review since;
  *   - one that was split: what its parts merged isn't all linked to it;
  *   - one an agent holds, or that carries another verdict.
- * Returns the lines to log.
+ * An item that can't be read, or written, is said so and left for the next run. Returns the lines to log.
  */
 export async function restoreVerdicts(gh: SweepGh): Promise<string[]> {
   const lines: string[] = [];
   const view = snapshot(gh); // each PR read once
   for (const item of ((await gh.inQA?.()) ?? []).filter((i) => waitsForUiReview(i) && !uiVerdictLabels(i).length && !providers(i).length)) {
-    const walk = await lastWalk(gh, item);
-    if (!walk || walk.verdict === 'fail' || (await gh.subIssues(item.number)).length) continue;
-    const last = lastLanding(await shippedBy(view, item));
-    if (!last?.sha || !(await walkHas(gh, walk.at, last.sha))) continue;
-    const label = uiVerdictLabel(walk.verdict);
-    const byHand = (await gh.events(item.number)).some((e) => e.event === 'unlabeled' && uiVerdictLabels({ labels: e.label ? [e.label] : [] }).length && !('mine' in e && e.mine));
-    if (byHand) continue;
-    await gh.addLabel(item.number, label);
-    lines.push(`${item.number}: \`${label}\` put back: its ui-review walked ${walk.at.slice(0, 7)}, which has its last merge (#${last.pull}).`);
+    try {
+      const walk = await lastWalk(gh, item);
+      if (!walk || walk.verdict === 'fail' || (await gh.subIssues(item.number)).length || (await linkedElsewhere(view, item))) continue;
+      const last = lastLanding(await shippedBy(view, item));
+      if (!last?.sha || !(await walkHas(gh, walk.at, last.sha))) continue;
+      const byHand = (await gh.events(item.number)).some((e) => e.event === 'unlabeled' && uiVerdictLabels({ labels: e.label ? [e.label] : [] }).length && !('mine' in e && e.mine));
+      if (byHand) continue;
+      const label = uiVerdictLabel(walk.verdict);
+      await gh.addLabel(item.number, label);
+      lines.push(`${item.number}: \`${label}\` put back: its ui-review walked ${walk.at.slice(0, 7)}, which has its last merge (#${last.pull}).`);
+    } catch (e) {
+      lines.push(`${item.number}: couldn't tell whether its last ui-review still stands: ${(e as Error).message}`);
+    }
   }
   return lines;
 }

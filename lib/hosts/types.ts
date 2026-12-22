@@ -87,6 +87,8 @@ export interface CodeHost {
   // Pull requests
   openPulls(): Promise<PullRequest[]>;
   closedPulls(): Promise<PullRequest[]>;
+  /** The closed pull requests from this repository's `branch` into the base branch, merged or not, the newest 100: however long ago, and whether or not the branch is still there. */
+  pullsFrom(branch: string): Promise<PullRequest[]>;
   pull(n: number): Promise<PullRequest>;
   reviews(n: number): Promise<Review[]>;
   /** A verdict approves or requests changes; the host throws with `status` 422 where this account may not (its own PR). */
@@ -104,8 +106,9 @@ export interface CodeHost {
   /**
    * How `head` stands to `base`. A commit the host doesn't know is a 404. `files`: what `head` changes since the two
    * parted, [] for nothing (commits that change nothing, or only merges of `base`), however many commits it is ahead by.
+   * `merge_base_commit`: the newest commit both have.
    */
-  compare(base: string, head: string): Promise<{ status: 'ahead' | 'behind' | 'identical' | 'diverged'; ahead_by: number; behind_by: number; files?: unknown[] }>;
+  compare(base: string, head: string): Promise<{ status: 'ahead' | 'behind' | 'identical' | 'diverged'; ahead_by: number; behind_by: number; files?: unknown[]; merge_base_commit?: { sha: string } }>;
   contains(head: string, base: string): Promise<boolean>;
   /** The names of the branches that start with `prefix`. */
   branches(prefix: string): Promise<string[]>;

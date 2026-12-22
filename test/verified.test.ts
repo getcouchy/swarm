@@ -29,12 +29,12 @@ function repo({ items = {}, shipped = {}, broken = false }: Untyped = {}): Untyp
     links: async (key) => (shipped[key] ?? []).map(([n]) => ({ url: url(n) })),
     subIssues: async () => [],
     pull: async (n) => pulls[n] ?? { number: n, base: { ref: 'main' }, head: { ref: `b${n}` } },
-    closedPulls: async () => [],
+    pullsFrom: async () => [],
     commit: async (ref) => {
       if (broken) throw new Error('GET /commits: 502');
       return ref === 'main' ? { sha: 'head000aaa' } : { sha: ref, parents: [{ sha: `before-${ref}` }] };
     },
-    compare: async () => ({ ahead_by: 23 }),
+    compare: async (base, head) => ({ ahead_by: 23, merge_base_commit: { sha: `base-of-${base}-${head}` } }),
   };
 }
 const stored = (r) => verifiedMarkers(r).join('\n');
@@ -72,7 +72,7 @@ test('the oldest merge that waits holds it: unwalked, failed, or fixed and not w
   ]);
   assert.deepEqual(first.verified.unplaced, ['COU-6']);
   assert.deepEqual(first.verified.counts, { failed: 1, 'not walked': 3 });
-  assert.deepEqual(first.lines, ['`main` is verified up to `before-`, 23 merges behind its head. COU-3 holds it (#40, failed), and 3 more items wait behind it. COU-6 waits for a walk with no merge into `main` found for it, so it holds nothing.']);
+  assert.deepEqual(first.lines, ['`main` is verified up to `before-`, 23 merges behind its head. COU-3 holds it (#40, failed), and 3 more items wait behind it. COU-6 waits for a walk with no merged pull request linked, so it holds nothing.']);
 
   // The fix for COU-3 merges and it is back in Review: its first merge still holds, until the fix is walked.
   // COU-1 passes. The owner sends COU-5 back by hand, with no label: it failed all the same.
@@ -110,16 +110,31 @@ test('work that shipped in its project\'s squashed PR is placed by that merge, a
     ...repo({ items: { 'COU-1': item('COU-1', 'qa'), 'COU-2': item('COU-2', 'qa'), 'COU-3': item('COU-3', 'qa') } }),
     links: async (key) => linked[key].map((n) => ({ url: url(n) })),
     pull: async (n) => all.find((p) => p.number === n),
-    closedPulls: async () => all,
+    pullsFrom: async (b) => all.filter((p) => p.head.ref === b && p.base.ref === 'main'),
   });
-  const right = { 'COU-1': { pull: 41, sha: 'm41', at: ago(30) }, 'COU-2': { pull: 50, sha: 'm50', at: ago(35) } };
+  const right = { 'COU-1': { pull: 41, sha: 'm41', at: ago(30) }, 'COU-2': { pull: 50, sha: 'm50', at: ago(35) }, 'COU-3': { pull: 60, sha: 'm60', at: ago(10) } };
   const fresh = await trackVerified(gh(), { now: NOW });
-  assert.deepEqual([fresh.waiting, fresh.verified.unplaced], [right, ['COU-3']], 'COU-3 is only in the project\'s branch: it holds nothing on main');
+  assert.deepEqual([fresh.waiting, fresh.verified.unplaced], [right, []], 'COU-3 has not shipped: its merge into the branch holds');
   // As the desk had it: the oldest records name merges into the branch, whose commits are not on main.
-  const old = { waiting: { 'COU-1': { pull: 40, sha: 'm40', at: ago(40), failed: true }, 'COU-2': right['COU-2'] }, verified: null };
+  const old = { waiting: { 'COU-1': { pull: 40, sha: 'm40', at: ago(40), failed: true }, 'COU-2': right['COU-2'], 'COU-3': right['COU-3'] }, verified: null };
   const healed = await trackVerified(gh(), { stored: stored(old), now: NOW });
   assert.deepEqual(healed.waiting, { ...right, 'COU-1': { ...right['COU-1'], failed: true } });
-  assert.deepEqual([healed.verified.commit, healed.verified.heldBy.map((h) => [h.item, h.pull, h.why])], ['before-m50', [['COU-2', 50, 'not walked'], ['COU-1', 41, 'fix not walked']]]);
+  assert.deepEqual([healed.verified.commit, healed.verified.heldBy.map((h) => [h.item, h.pull, h.why])], ['before-m50', [['COU-2', 50, 'not walked'], ['COU-1', 41, 'fix not walked'], ['COU-3', 60, 'not walked']]]);
+});
+
+test('work whose project\'s merge isn\'t found never releases the verified commit: it holds it where the project last had the base branch', async () => {
+  const branch = 'project/P-COU-7/graph-functions-abc';
+  const into = { number: 40, body: 'Closes COU-1', merged_at: ago(40), merge_commit_sha: 'm40', html_url: url(40), head: { ref: 'b40' }, base: { ref: branch } };
+  const record = { 'COU-1': { pull: 40, sha: 'm40', at: ago(40) } };
+  for (const waiting of [{}, record]) {
+    const gh = { ...repo({ items: { 'COU-1': item('COU-1', 'qa'), 'COU-2': item('COU-2', 'qa') }, shipped: { 'COU-2': [[50, 'COU-2', 35]] } }) };
+    const pull = gh.pull;
+    const links = gh.links;
+    Object.assign(gh, { links: async (key) => (key === 'COU-1' ? [{ url: url(40) }] : links(key)), pull: async (n) => (n === 40 ? into : pull(n)) });
+    const found = await trackVerified(gh, { stored: stored({ waiting, verified: null }), now: NOW });
+    assert.deepEqual([found.verified.commit, found.verified.unplaced, found.waiting['COU-1']], ['base-of-head000aaa-m40', [], record['COU-1']]);
+    assert.deepEqual(found.verified.heldBy.map((h) => [h.item, h.pull]), [['COU-1', 40], ['COU-2', 50]]);
+  }
 });
 
 test('GitHub not answering costs the commit, never the sweep, and the records are kept', async () => {

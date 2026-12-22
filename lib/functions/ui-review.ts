@@ -7,8 +7,10 @@
 // that came back from QA. It gates no merge.
 //
 // Whether an item still waits is read from its labels alone (rules.ts,
-// waitsForUiReview), so finding the work costs no request per item. The pull
-// requests that shipped an item are read only for the one a job is about.
+// waitsForUiReview). The pull requests that shipped an item are read for the
+// one a job is about, and for each that waits in a project: its work may be on
+// the project's branch alone, where there is nothing to walk yet. Each is read
+// once in a command, and so are a project's own.
 //
 // The order is by the sweep's record of each item's merge (verified.ts), the
 // oldest first: that item holds the verified commit, so walking it is what
@@ -67,10 +69,10 @@ async function waiting(view: ReadView): Promise<WorkItem[]> {
   return [...recorded, ...items.filter((i) => !since(i))];
 }
 
-/** What says an item's work can't be walked yet: it is on its project's branch alone. Null for any other. */
+/** What says an item's work can't be walked yet: it is on its project's branch, and no merge of the project has it. Null for any other. */
 function notShipped(shipped: Shipped[]): string | null {
   const pending = unlanded(shipped);
-  return pending && `#${pending.pull} merged into its project's branch, and no pull request of the project has merged into ${BASE_BRANCH} since: its work isn't there to walk`;
+  return pending && `#${pending.pull} merged into its project's branch, and no merged pull request from that branch into ${BASE_BRANCH} is found since: its work isn't known to be there to walk`;
 }
 
 /** The merge a walk must have in it, as a job and a refusal name it: the item's own, or the project's that shipped it. */
@@ -122,15 +124,17 @@ export default {
         skipped.push({ ref: item.number, why: PASSED, focus: null });
         continue;
       }
-      // Never two roles on the same work. A ui tick writes no PR, so this reads nothing for one.
-      if (ctx.wrote.size && (await shippedBy(view, item)).some((p) => ctx.wrote.has(p.pull))) {
-        skipped.push({ ref: item.number, why: 'this session wrote a pull request that closes it', focus: null });
-        continue;
+      let why: string | null = null;
+      try {
+        // Never two roles on the same work. A ui tick writes no PR, so this reads nothing for one.
+        if (ctx.wrote.size && (await shippedBy(view, item)).some((p) => ctx.wrote.has(p.pull))) why = 'this session wrote a pull request that closes it';
+        // Work on its project's branch alone, which done would refuse. Read only for an item in a project.
+        else if (item.project) why = notShipped(await shippedBy(view, item));
+      } catch (e) {
+        why = `its pull requests can't be read (${(e as Error).message})`; // that item's trouble, not the others'
       }
-      // Work on its project's branch alone, which done would refuse. Read only for an item in a project.
-      const early = item.project ? notShipped(await shippedBy(view, item)) : null;
-      if (early) {
-        skipped.push({ ref: item.number, why: early, focus: null });
+      if (why) {
+        skipped.push({ ref: item.number, why, focus: null });
         continue;
       }
       const isMine = held.includes(ctx.me);

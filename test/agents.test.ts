@@ -48,7 +48,7 @@ const pull = (number, labels, extra = {}) => ({
 });
 
 /** An in-memory GitHub: issues and pulls by number, with the calls the tools make. */
-function fake({ issues = [], pulls = [], subIssues = {}, reviews = {}, checks = {}, events = {}, comments = {}, blockers = {}, blocking = {}, qa = [], closed = [], closedPulls = [], pushed = {}, required = [], statuses = {}, links = {}, merged = {}, contains = () => true, repo = 'getcouchy/couchy', onAdd }: Untyped = {}): Untyped {
+function fake({ issues = [], pulls = [], subIssues = {}, reviews = {}, checks = {}, events = {}, comments = {}, blockers = {}, blocking = {}, qa = [], closed = [], closedPulls = [], from = [], pushed = {}, required = [], statuses = {}, links = {}, merged = {}, contains = () => true, repo = 'getcouchy/couchy', onAdd }: Untyped = {}): Untyped {
   const log = [];
   const find = (n) => [...issues, ...closed, ...qa, ...pulls, ...closedPulls].find((i) => i.number === n);
   const has = (i, names) => names.every((n) => i.labels.some((l) => l.name === n));
@@ -63,6 +63,7 @@ function fake({ issues = [], pulls = [], subIssues = {}, reviews = {}, checks = 
     subIssues: async (n) => subIssues[n] ?? [],
     openPulls: async () => pulls,
     closedPulls: async () => closedPulls,
+    pullsFrom: async (branch) => from.filter((p) => p.head.ref === branch && p.base.ref === 'main'),
     issue: async (n) => structuredClone(find(n)),
     addLabel: async (n, name) => {
       log.push(`add ${n} ${name}`);
@@ -2008,9 +2009,10 @@ test('ui-review: work that shipped in its project\'s squashed PR is walked, and 
   const before = pr(79, 40, '79cafe0', branch, 'main'); // and an earlier ship, from before the item's work
   // Which merges each commit has in it. The squash leaves #40's own in the branch alone.
   const has = { aaaaaa1: ['79cafe0'], bbbbbb2: ['40cafe0'], ccccccc3: ['79cafe0', '80cafe0'] };
-  const board = (closedPulls, extra = {}) => fake({
+  // The project's ships are found by its branch: they are neither linked to the item nor among the last closed PRs.
+  const board = (from, extra = {}) => fake({
     qa: [inReview('COU-1', ['area/app'], { project: { id: 'p1', name: 'Graph functions' }, ...extra })],
-    links: { 'COU-1': [{ url: into.html_url }] }, merged: { 40: into }, closedPulls,
+    links: { 'COU-1': [{ url: into.html_url }] }, merged: { 40: into }, from,
     contains: (at, sha) => has[at].includes(sha),
   });
   const ctx = { me: 'claude-ui-1', can: new Set(), wrote: new Set(), skip: new Set(), scope: 'all' };
@@ -2033,7 +2035,7 @@ test('ui-review: work that shipped in its project\'s squashed PR is walked, and 
     // Not shipped since it merged into the branch: nothing to walk on main, so it is not offered, and no commit will do.
     gh = board([into, before]);
     const [none] = await FUNCTIONS['ui-review'].candidates(snapshot(gh), ctx);
-    assert.match(none.why, /^#40 merged into its project's branch, and no pull request of the project has merged into main since/);
+    assert.match(none.why, /^#40 merged into its project's branch, and no merged pull request from that branch into main is found since/);
     await assert.rejects(go(gh, 'bbbbbb2'), /COU-1 can't be given a verdict yet: #40 merged into its project's branch/);
     assert.deepEqual(gh.log, []);
   });

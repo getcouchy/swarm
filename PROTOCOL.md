@@ -1079,7 +1079,8 @@ node ../swarm/agent.ts done <key> --as=ui-review --verdict=pass --at=<the commit
 `done` refuses a commit that lacks the item's last merge into `main`, so a
 stale checkout can't pass new work. For work that went through its project's
 branch that is the merge of the project's own pull request, which is squashed:
-walk `main`, never the project's branch. It posts what you checked as a comment that ends with
+walk `main`, never the project's branch. While no such merge is found, `next`
+doesn't offer the item and `done` takes no verdict on it. It posts what you checked as a comment that ends with
 your marker (`<!-- agent: <your name> ui-review: pass at <commit> -->`), puts
 the verdict's label on the item in place of any earlier one, moves a failed
 item to Todo, and takes your lock off. The four verdicts are the labels of
@@ -1117,15 +1118,18 @@ reproduce it, and what you saw. A defect inside a check that otherwise holds
 failure. Never move a work item to Done: a pass waits in
 Review for the owner. When another pull request for the item merges, the
 sweep takes the verdict's label off, and the item is walked again. A label that
-was lost with no newer merge the sweep puts back from your marker; one a person
-took off it leaves off, and the item is walked again.
+was lost with no newer merge the sweep puts back from your marker. It never does
+for an item that a person has taken a verdict's label off, even one walked since,
+that was split, or that links another repository's pull request: that one is
+walked again.
 
 Your verdicts move the **verified commit**: the newest commit on `main`
 with no merged work before it that still waits for a walk or failed one. The
 sweep works it out on every run and writes it on the Agent desk, and
 `node ../swarm/agent.ts verified` prints it, with what holds it. The item
 whose merge is oldest is the one that holds it, which is why `next` offers
-that one first.
+that one first. Work that is only on its project's branch holds it too, until the
+project merges and the item is walked.
 
 ## Validating a project
 

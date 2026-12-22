@@ -151,6 +151,7 @@ export function client({ token, repo, dryRun = false, log = console.error, fetch
     openPulls: async () => remember(await all('/pulls?state=open&sort=created&direction=asc')),
     /** The 50 most recently updated closed pull requests, merged or not. */
     closedPulls: async () => remember(await api('GET', '/pulls?state=closed&sort=updated&direction=desc&per_page=50')),
+    pullsFrom: async (branch) => remember(await api('GET', `/pulls?state=closed&base=${enc(BASE_BRANCH)}&head=${enc(`${repo.split('/')[0]}:${branch}`)}&sort=created&direction=desc&per_page=100`)),
     issue: (n) => api('GET', `/issues/${n}`),
     addLabel: (n, name) => api('POST', `/issues/${n}/labels`, { labels: [name] }),
     removeLabel: async (n, name) => {
