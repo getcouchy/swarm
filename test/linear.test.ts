@@ -10,7 +10,7 @@ import { focusOf } from '../lib/work.ts';
 import { projectBranch } from '../lib/projects.ts';
 import { queueOf } from '../lib/roles/lines.ts';
 import { next, run } from './runner.ts';
-import { findDesk, movablePulls, moveHandedOff, followPulls as followPullsOf, readLinked, writeDesk } from '../jobs/sweep.ts';
+import { deskBody, findDesk, movablePulls, moveHandedOff, followPulls as followPullsOf, otherLinked, readLinked, writeDesk } from '../jobs/sweep.ts';
 import type { Untyped } from './untyped.ts';
 // The tests hand the sweep fakes and partial results, so these are loose here.
 const followPulls = followPullsOf as (...args: Untyped[]) => Untyped;
@@ -684,6 +684,69 @@ test('a merge takes a ui-review\'s verdict off its item, whoever moved the item 
   assert.deepEqual(fake.issues[0].labelIds, ['l-app', 'l-pass']);
 });
 
+test('two repositories on one desk each keep their own pairs, so a verdict given after a merge stays through both sweeps', async () => {
+  const verdict = (id, name) => ({ id, name, parent: { id: 'g-v', name: 'qa-verdict' } });
+  const fake = fakeLinear({
+    states: [...STATES, QA_STATE],
+    labels: [{ id: 'l-app', name: 'area/app' }, verdict('l-pass', 'pass')],
+    issues: [item(1, { stateId: 's-doing', labelIds: ['l-app'] }), item(2, { stateId: 's-doing', labelIds: ['l-app'] })],
+  });
+  const now = Date.parse('2026-11-16T12:00:00Z');
+  const merged = (repo, number, body) => ({ number, title: `PR ${number}`, body, merged_at: '2026-11-16T10:00:00Z', html_url: `https://github.com/${repo}/pull/${number}` });
+  const couchy = () => t({ repo: 'getcouchy/couchy', closedPulls: async () => [merged('getcouchy/couchy', 60, 'Closes COU-1')] }, client(fake));
+  const agent = () => t({ repo: 'getcouchy/couchy-agent', closedPulls: async () => [merged('getcouchy/couchy-agent', 34, 'Closes COU-2')] },
+    client(fake, { repo: 'getcouchy/couchy-agent', defaultRepo: 'getcouchy/couchy' }));
+  // What the desk holds now: its body and the one comment with the markers.
+  const desk = fake.issues.length;
+  const stored = async (gh) => {
+    const key = `COU-${fake.issues[desk].number}`;
+    const stateComment = (await gh.comments(key)).find((c) => /agent-desk-state/.test(c.body));
+    return { desk: await gh.issue(key), stateComment, stored: stateComment.body };
+  };
+  // A sweep run: follow the merges, then write the desk.
+  const run = async (gh, first = false) => {
+    const was = first ? { desk: null, stateComment: null, stored: '' } : await stored(gh);
+    const followed = await followPulls(gh, { pulls: [], stored: was.stored, now });
+    await writeDesk(gh, { desk: was.desk, stateComment: was.stateComment, overdue: [], fixed: [], linked: followed.linked, now, comments: false });
+    return followed;
+  };
+
+  assert.deepEqual((await run(couchy(), true)).lines, ['COU-1 is in Review: PR #60 merged.']);
+  assert.deepEqual((await run(agent())).lines, ['COU-2 is in Review: PR #34 merged.']);
+  const after = (await stored(couchy())).stored;
+  assert.match(after, /<!-- swarm-linked getcouchy\/couchy: \[.*"COU-1>60".*\] -->/);
+  assert.match(after, /<!-- swarm-linked getcouchy\/couchy-agent: \[.*"COU-2>34".*\] -->/);
+  assert.ok(!readLinked(after, 'getcouchy/couchy-agent').includes('COU-1>60'), 'each list holds its own repository\'s pairs');
+
+  // The ui-review walks both after their merges; neither sweep's next run takes a verdict off.
+  for (const i of fake.issues.slice(0, 2)) i.labelIds.push('l-pass');
+  assert.deepEqual((await run(couchy())).lines, []);
+  assert.deepEqual((await run(agent())).lines, []);
+  assert.deepEqual((await run(couchy())).lines, []);
+  assert.deepEqual(fake.issues.slice(0, 2).map((i) => i.labelIds), [['l-app', 'l-pass'], ['l-app', 'l-pass']]);
+});
+
+test('swarm-linked: a repository with no list of its own reads the unkeyed one from before, which stays for the others', async () => {
+  const legacy = '<!-- swarm-linked: ["COU-1>60","COU-2>34"] -->';
+  assert.deepEqual(readLinked(legacy, 'getcouchy/couchy'), ['COU-1>60', 'COU-2>34']);
+  assert.deepEqual(readLinked(legacy), ['COU-1>60', 'COU-2>34']);
+  const own = `${legacy}\n<!-- swarm-linked getcouchy/couchy: ["COU-1>60"] -->`;
+  assert.deepEqual(readLinked(own, 'getcouchy/couchy'), ['COU-1>60'], 'once it has its own, the unkeyed one is not read');
+  assert.deepEqual(readLinked(own, 'getcouchy/couchy-agent'), ['COU-1>60', 'COU-2>34']);
+  assert.deepEqual(readLinked('<!-- swarm-linked getcouchy/couchy.x: ["COU-9>1"] -->', 'getcouchy/couchy'), [], 'a repository\'s name is matched whole');
+
+  // Writing its own list, a sweep copies the others through as they are, and the unkeyed one for a repository yet to run.
+  const agentMarker = '<!-- swarm-linked getcouchy/couchy-agent: ["COU-2>34"] -->';
+  const was = `${legacy}\n<!-- swarm-linked getcouchy/couchy: ["COU-1>59"] -->\n${agentMarker}`;
+  const others = otherLinked(was, 'getcouchy/couchy');
+  assert.deepEqual(others, [legacy, agentMarker]);
+  const body = deskBody([], Date.parse('2026-11-16T12:00:00Z'), undefined, { linked: ['COU-1>60'], repo: 'getcouchy/couchy', otherLinked: others });
+  assert.deepEqual(readLinked(body, 'getcouchy/couchy'), ['COU-1>60']);
+  assert.deepEqual(readLinked(body, 'getcouchy/couchy-agent'), ['COU-2>34']);
+  assert.ok(body.includes(legacy));
+  assert.deepEqual(otherLinked(was, undefined), [], 'a sweep that doesn\'t know its repository writes the unkeyed list, as before');
+});
+
 test('Review state: a technical design there has not merged, so it still blocks; no tick takes it', async () => {
   const fake = fakeLinear({
     states: [...STATES, QA_STATE],
@@ -709,7 +772,7 @@ test('desk: the markers live in one comment the sweep edits, so the next run rem
   const posted = () => fake.comments[desk.id].map((c) => c.body);
   assert.equal(posted().length, 2, 'the state, then what is newly overdue');
   assert.match(posted()[0], /<!-- agent-desk-state: \["human:COU-7"\] -->/);
-  assert.match(posted()[0], /<!-- swarm-linked: \["COU-1<57"\] -->/);
+  assert.match(posted()[0], /<!-- swarm-linked getcouchy\/couchy: \["COU-1<57"\] -->/);
 
   const provider = client(fake);
   const again = t({ repo: 'getcouchy/couchy' }, provider);
