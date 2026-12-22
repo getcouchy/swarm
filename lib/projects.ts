@@ -213,13 +213,14 @@ async function headOf(gh: ProjectGh, branch: string): Promise<string | null> {
  * the label every agents' PR carries; `moving`: the open PRs whose base may be
  * changed, each with the open work items it is for; `moveOn`: moves a Code
  * Complete item whose work is on the base branch already to Review or Done and
- * returns the lines to log, or null where nothing shows that it is. Returns the lines to log
- * and the desk's flags.
+ * returns the lines to log, or null where nothing shows that it is; itself null
+ * where this run can't tell, and then such items are left as they are. Returns
+ * the lines to log and the desk's flags.
  */
 export async function keepProjects(
   gh: ProjectGh,
   { issues, pulls, label, moving = [], moveOn = async () => null }: {
-    issues: WorkItem[]; pulls: PullRequest[]; label: string; moving?: { pull: PullRequest; items: InProject[] }[]; moveOn?: (item: WorkItem) => Promise<string[] | null>;
+    issues: WorkItem[]; pulls: PullRequest[]; label: string; moving?: { pull: PullRequest; items: InProject[] }[]; moveOn?: ((item: WorkItem) => Promise<string[] | null>) | null;
   },
 ): Promise<{ lines: string[]; flags: ProjectFlag[] }> {
   const lines: string[] = [];
@@ -291,7 +292,7 @@ export async function keepProjects(
     const empty = files?.length === 0;
     // Code Complete with nothing on the branch, and nothing coming into it: that work is not waiting for this branch to merge.
     const shipped = new Set<WorkItem>();
-    if (empty && !coming) {
+    if (empty && !coming && moveOn) {
       for (const item of done) {
         const moved = await moveOn(item);
         if (!moved) continue;
@@ -300,7 +301,7 @@ export async function keepProjects(
       }
       const lost = done.filter((i) => !shipped.has(i)).map((i) => i.number);
       if (lost.length) {
-        flags.push({ key: `projects:unplaced:${branch}`, line: `${lost.join(', ')} (${name}): Code Complete, but \`${branch}\` has no changes to ship, and no merged PR of the project shows that ${lost.length > 1 ? 'they' : 'it'} shipped. Find the work, then move ${lost.length > 1 ? 'each' : 'it'} on, or back to Todo.` });
+        flags.push({ key: `projects:unplaced:${branch}`, line: `${lost.join(', ')} (${name}): Code Complete, but \`${branch}\` has no changes to ship, and no merged PR of the project shows that ${lost.length > 1 ? 'they' : 'it'} shipped. Find the work: move an item whose work is on \`${BASE}\`, or shipped from another repository, to Review (Done if there is nothing to check), and one whose work never merged back to Todo.` });
       }
     }
     const left = items.filter((i) => !shipped.has(i));
@@ -343,7 +344,15 @@ export async function keepProjects(
   }
   // A project's PR with no open work here behind it: nothing above looked at it.
   for (const pr of pulls.filter((p) => mergesProject(p) && !kept.has(p.head.ref))) {
-    if ((await gh.compare(BASE, pr.head.ref)).files?.length === 0) spent(pr, pr.head.ref);
+    let files: unknown[] | undefined;
+    try {
+      ({ files } = await gh.compare(BASE, pr.head.ref));
+    } catch (e) {
+      if ((e as { status?: number }).status === 404) continue; // it merged or closed since the PRs were read, and its branch is gone
+      throw e;
+    }
+    if (files?.length === 0) spent(pr, pr.head.ref);
+    else if (files) flags.push({ key: `projects:orphan:${pr.head.ref}`, line: `#${pr.number} (${pr.title}) has changes for \`${BASE}\`, but its project has no open work here, so the sweep does nothing more with it: merge it if they should ship, or close it.` });
   }
   return { lines, flags };
 }

@@ -519,7 +519,7 @@ not to Code Complete. A branch it has from before merges as it is, and nothing n
   Backlog or Todo in the project holds that PR back: finish it, or take it
   out of the project. A branch with no changes gets no PR and has none marked ready. The sweep moves an item in Code Complete
   whose work an earlier PR of the project shipped on to Review or Done; one it can't
-  place, and an open project PR with nothing left to ship, are listed on the Agent desk.
+  place, an open project PR with nothing left to ship, and one with changes but no open item of the project behind it are listed on the Agent desk.
 - **Checks.** A repository may run its slowest checks only on the project's
   PR, not on each PR into its branch (its `AGENTS.md` says so). A failure
   there is fixed on a branch from the project's branch, in a PR into it, as

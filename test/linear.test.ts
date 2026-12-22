@@ -746,6 +746,36 @@ test('an item put back in Code Complete after it shipped moves on again, to be w
   assert.equal(p.stage(), 's-code');
 });
 
+test('an item an agent held while its merge and its ship were followed moves on once it is let go', async () => {
+  const p = shippedProject({ stateId: 's-doing' });
+  await p.gh().addLabel('COU-1', 'swarm/agent/claude');
+  const held = await followPulls(p.gh(), { pulls: [], now: p.now });
+  assert.deepEqual([held.lines, p.stage()], [[], 's-doing'], 'left alone while it is held');
+  assert.ok(!held.linked.includes('COU-1>70'), 'and not recorded as followed');
+  await p.gh().removeLabel('COU-1', 'swarm/agent/claude');
+  const next = await followPulls(p.gh(), { pulls: [], stored: `<!-- swarm-linked: ${JSON.stringify(held.linked)} -->`, now: p.now });
+  assert.deepEqual([next.lines, p.stage()], [['COU-1 is in Review: PR #80 merged its project into main.'], 's-qa']);
+  assert.deepEqual(next.merged.map((m) => [m.key, m.pull]), [['COU-1', 80]], 'and holds the verified commit');
+  const after = await followPulls(p.gh(), { pulls: [], stored: `<!-- swarm-linked: ${JSON.stringify(next.linked)} -->`, now: p.now });
+  assert.deepEqual([after.lines, after.merged], [[], []], 'once');
+});
+
+test('an item whose fix merged after its ship is not credited to that ship: only to one that had the fix', async () => {
+  const p = shippedProject({ stateId: 's-code' });
+  await followPulls(p.gh(), { pulls: [], now: p.now });
+  Object.assign(p.fake.issues[0], { stateId: 's-code', labelIds: ['l-app', 'l-pass'] }); // sent back with its verdict still on, and fixed
+  const fix = p.pr(90, '2026-11-16T11:00:00Z', 'issue/COU-1/fix', p.branch, 'Closes COU-1');
+  const second = p.pr(95, '2026-11-16T11:30:00Z', p.branch, 'main');
+  p.all.push(fix, second);
+  const gh = p.gh([]);
+  await gh.addLink('COU-1', fix.html_url, 'PR 90');
+  assert.equal(await moveShipped(gh, await gh.issue('COU-1')), null, 'the second ship isn\'t linked to it yet');
+  assert.deepEqual([p.stage(), p.labels()], ['s-code', ['l-app', 'l-pass']]);
+  await gh.addLink('COU-1', second.html_url, 'PR 95');
+  assert.match((await moveShipped(gh, await gh.issue('COU-1')))!.at(-1)!, /^COU-1 is in Review: PR #95 had merged it into main/);
+  assert.equal(p.stage(), 's-qa');
+});
+
 test('a merge takes a ui-review\'s verdict off its item, whoever moved the item to Review', async () => {
   const verdict = (id, name) => ({ id, name, parent: { id: 'g-v', name: 'qa-verdict' } });
   const fake = fakeLinear({
@@ -877,6 +907,42 @@ test('a run killed after following the merges has recorded them, so the next doe
   await d.killed();
   await d.killed();
   assert.deepEqual(d.labels(), ['l-app', 'l-pass']);
+});
+
+test('a project\'s second ship that a run did not follow is followed by the next, which takes the first walk\'s verdict off', async () => {
+  const branch = 'project/P-COU-7/graph-functions-abc';
+  const pr = (number, merged_at, sha, head, base, body = '') => ({ number, title: `PR ${number}`, body, labels: [], merged_at, merge_commit_sha: sha, html_url: `https://github.com/getcouchy/couchy/pull/${number}`, head: { ref: head }, base: { ref: base } });
+  const first = pr(80, '2026-11-15T09:00:00Z', 'aaa6060', branch, 'main'); // in what was walked
+  const fix = pr(90, '2026-11-16T11:00:00Z', 'm90', 'issue/COU-1/fix', branch, 'Closes COU-1');
+  const second = pr(95, '2026-11-16T11:55:00Z', 'm95', branch, 'main');
+  for (const how of ['following fails', 'following fails, the fix not linked', 'it merged after the closed PRs were read']) {
+    const d = failing({ stage: 's-code', project: { projectId: 'p1', projectSlug: 'abc', projectIdentifier: 'P-COU-7', projectName: 'Graph functions' } });
+    d.walk('pass', 'bbb1234');
+    const unlinked = how.endsWith('not linked');
+    d.fake.comments.i90[0].body += `\n<!-- swarm-linked getcouchy/couchy: ${JSON.stringify(['COU-1<80', 'COU-1>80', ...(unlinked ? [] : ['COU-1<90', 'COU-1>90'])])} -->`;
+    d.state.pulls = [second, fix, first];
+    const seed = t({ repo: 'getcouchy/couchy' }, client(d.fake)) as Untyped;
+    for (const p of unlinked ? [first] : [first, fix]) await seed.addLink('COU-1', p.html_url, p.title);
+    let missed = true;
+    d.state.over = {
+      branches: async () => [], // the project's was deleted as its PR merged
+      branchHead: async (b = 'main') => (b === 'main' ? 'main-sha' : Promise.reject(Object.assign(new Error('not found'), { status: 404 }))),
+      closedPulls: async () => {
+        // Only followPulls' own read, not the others of the run.
+        if (!missed || !new Error().stack!.includes('followPulls')) return d.state.pulls;
+        if (how.startsWith('following')) throw new Error('GET /pulls: 502');
+        return [fix, first];
+      },
+    };
+    if (how.startsWith('following')) await assert.rejects(d.run(), /following pull requests: GET \/pulls: 502/, how);
+    else await d.run();
+    assert.deepEqual([d.stage(), d.labels()], ['s-code', ['l-app', 'l-pass']], `${how}: left for the run that follows #95`);
+    if (how.startsWith('following')) assert.doesNotMatch(d.stored(), /projects:unplaced/, `${how}: and not reported lost`);
+    missed = false;
+    await d.run();
+    assert.deepEqual([d.stage(), d.labels()], ['s-qa', ['l-app']], `${how}: to be walked again`);
+    assert.equal(readWaiting(d.stored())['COU-1']?.pull, 95, `${how}: and it holds the verified commit`);
+  }
 });
 
 test('a step that fails after the merges are followed is on the desk and fails the run, and the desk is saved', async () => {

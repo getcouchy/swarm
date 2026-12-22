@@ -215,11 +215,36 @@ test('a project\'s open PR with nothing left to ship is on the desk, not closed;
     assert.deepEqual(flags.map((f) => [f.key, f.line]), [[`projects:spent:${BRANCH}`, '#90 (P-COU-7: Ship Graph functions) changes nothing in `main`, and its project has no open work here left to ship: close it.']]);
     assert.ok(!gh.calls.some((c: string) => /^(edit|ready|pull)/.test(c)), 'and it is left as it is');
   }
-  const withWork = fakeHost({ branches: { [BRANCH]: { ahead: 5, behind: 0 } } });
-  assert.deepEqual((await keepProjects(withWork, { issues: [], pulls: [pull], label: 'swarm/pr' })).flags, [], 'one that changes something is somebody\'s to merge');
   const closed = fakeHost({ branches });
   await keepProjects(closed, { issues: [item(2, 'started')], pulls: [], label: 'swarm/pr' });
   assert.ok(!closed.calls.some((c: string) => c.startsWith('pull')), 'a person closed it, and nothing new has merged into the branch');
+});
+
+test('a project\'s open PR that has changes but no open work behind it is on the desk, for a person to merge or close', async () => {
+  for (const draft of [true, false]) {
+    const gh = fakeHost({ branches: { [BRANCH]: { ahead: 5, behind: 0, files: 4 } } });
+    const { flags } = await keepProjects(gh, { issues: [], pulls: [projectPull([item(1, 'code-complete')], { draft, title: 'P-COU-7: Ship Graph functions' })], label: 'swarm/pr' });
+    assert.deepEqual(flags.map((f) => [f.key, f.line]), [[`projects:orphan:${BRANCH}`, '#90 (P-COU-7: Ship Graph functions) has changes for `main`, but its project has no open work here, so the sweep does nothing more with it: merge it if they should ship, or close it.']]);
+    assert.ok(!gh.calls.some((c: string) => /^(edit|ready|pull)/.test(c)), 'and it is left as it is');
+  }
+});
+
+test('a project\'s PR whose branch went while the sweep ran is skipped, and what the sweep found for the others stays', async () => {
+  const other = 'project/P-COU-8/other-def';
+  const refusing = (status: number) => {
+    const gh = fakeHost({ branches: { [BRANCH]: { ahead: 5, behind: 0, files: 0 } } });
+    const { compare } = gh;
+    gh.compare = async (base: string, head: string) => (head === other ? Promise.reject(Object.assign(new Error(`GET /compare: ${status}`), { status })) : compare(base, head));
+    return keepProjects(gh, { issues: [], pulls: [projectPull([item(1, 'code-complete')], { number: 91, head: { ref: other } }), projectPull([item(1, 'code-complete')])], label: 'swarm/pr' });
+  };
+  assert.deepEqual((await refusing(404)).flags.map((f) => f.key), [`projects:spent:${BRANCH}`]);
+  await assert.rejects(refusing(502), /502/, 'any other failure is still one');
+});
+
+test('where a run can\'t tell what shipped, Code Complete work is neither moved nor reported lost; a lost item\'s line says what to do', async () => {
+  const run = (moveOn: null | (() => Promise<null>)) => keepProjects(fakeHost({}), { issues: [item(1, 'code-complete')], pulls: [], label: 'swarm/pr', moveOn });
+  assert.deepEqual(await run(null), { lines: [], flags: [] });
+  assert.match((await run(async () => null)).flags[0]!.line, /Find the work: move an item whose work is on `main`, or shipped from another repository, to Review \(Done if there is nothing to check\), and one whose work never merged back to Todo\.$/);
 });
 
 test('work in Backlog holding a project back is on the desk with no PR open yet, once the project has a branch', async () => {
