@@ -1992,10 +1992,50 @@ test('done --as=ui-review: the verdict goes on the work item, a fail goes back t
     await refused(['COU-1', '--verdict=pass', '--at=1a2b3c4'], /needs what you checked/);
     await refused(['COU-9', '--as=ui-review', '--verdict=pass', '--at=1a2b3c4', 'Fine.'], /COU-9 is not merged work in Review \(it is in unstarted\)/);
     await refused(['COU-6', '--as=ui-review', '--verdict=pass', '--at=1a2b3c4', 'Fine.'], /COU-6 is held by claude-ui-2/);
-    await refused(['COU-1', '--verdict=pass', '--at=1a2b3c4', 'Fine.'], /--at=1a2b3c4 doesn't contain #40, the last pull request merged for COU-1 \(abc1234\)/);
+    await refused(['COU-1', '--verdict=pass', '--at=1a2b3c4', 'Fine.'], /--at=1a2b3c4 doesn't contain abc1234 \(#40, its last merge\), so it lacks work of COU-1/);
     assert.deepEqual(gh.log, ['contains 1a2b3c4 abc1234def']);
     gh = board({ contains: () => { throw Object.assign(new Error('Not Found'), { status: 404 }); } });
     await assert.rejects(go(gh, ['COU-1', '--verdict=pass', '--at=1a2b3c4', 'Fine.']), /getcouchy\/couchy has no such commit/);
+  });
+});
+
+test('ui-review: work that shipped in its project\'s squashed PR is walked, and its verdict taken, at that PR\'s merge or after it', async () => {
+  const branch = 'project/P-COU-7/graph-functions-abc';
+  const pr = (number, h, sha, head, base, body = '') => ({ number, title: `PR ${number}`, labels: [], body, merged_at: ago(h), merge_commit_sha: sha, html_url: `https://github.com/getcouchy/couchy/pull/${number}`, head: { ref: head }, base: { ref: base } });
+  const into = pr(40, 30, '40cafe0', 'b40', branch, 'Closes COU-1');
+  const ship = pr(80, 20, '80cafe0', branch, 'main');
+  const empty = pr(81, 5, '81cafe0', branch, 'main'); // the same branch again, with nothing new in it
+  const before = pr(79, 40, '79cafe0', branch, 'main'); // and an earlier ship, from before the item's work
+  // Which merges each commit has in it. The squash leaves #40's own in the branch alone.
+  const has = { aaaaaa1: ['79cafe0'], bbbbbb2: ['40cafe0'], ccccccc3: ['79cafe0', '80cafe0'] };
+  const board = (closedPulls, extra = {}) => fake({
+    qa: [inReview('COU-1', ['area/app'], { project: { id: 'p1', name: 'Graph functions' }, ...extra })],
+    links: { 'COU-1': [{ url: into.html_url }] }, merged: { 40: into }, closedPulls,
+    contains: (at, sha) => has[at].includes(sha),
+  });
+  const ctx = { me: 'claude-ui-1', can: new Set(), wrote: new Set(), skip: new Set(), scope: 'all' };
+  await withUiRole(async () => {
+    const go = (gh, at) => run('done', ['COU-1', '--as=ui-review', '--verdict=pass', `--at=${at}`, 'Every check holds.'], { clients: [gh], ...UI_TICK });
+    const shipped = [empty, ship, into, before];
+    const { out } = await run('next', [], { clients: [board(shipped)], ...UI_TICK });
+    assert.equal(out.contains, '80cafe0');
+    assert.match(out.how, /on main at or after 80cafe0 \(#80, its project's, which shipped its last merge, #40\)/);
+    // Main with the ship in it, though not the item PR's own merge commit nor the empty ship.
+    let gh = board(shipped);
+    assert.deepEqual((await go(gh, 'ccccccc3')).out.verdict, 'pass');
+    assert.ok(gh.log.includes('add COU-1 qa-verdict/pass'));
+    // Main from before the ship, and the project's branch: neither is main with the work in it.
+    for (const at of ['aaaaaa1', 'bbbbbb2']) {
+      gh = board(shipped);
+      await assert.rejects(go(gh, at), (e) => e instanceof UsageError && /doesn't contain 80cafe0 \(#80, its project's, which shipped its last merge, #40\), so it lacks work of COU-1/.test(e.message), at);
+      assert.deepEqual(gh.log, [`contains ${at} 80cafe0`], 'nothing written');
+    }
+    // Not shipped since it merged into the branch: nothing to walk on main, so it is not offered, and no commit will do.
+    gh = board([into, before]);
+    const [none] = await FUNCTIONS['ui-review'].candidates(snapshot(gh), ctx);
+    assert.match(none.why, /^#40 merged into its project's branch, and no pull request of the project has merged into main since/);
+    await assert.rejects(go(gh, 'bbbbbb2'), /COU-1 can't be given a verdict yet: #40 merged into its project's branch/);
+    assert.deepEqual(gh.log, []);
   });
 });
 

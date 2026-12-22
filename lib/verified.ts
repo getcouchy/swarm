@@ -10,7 +10,8 @@
 // item on. `agent.ts verified` reads what the last run wrote.
 
 import { BASE_BRANCH, DESK, isReady, labelNames, refText, refsOf, requestKind, uiVerdict, uiVerdictLabel } from './rules.ts';
-import { shippedBy } from './work.ts';
+import { landings, shippedBy } from './work.ts';
+import { intoProject } from './projects.ts';
 import type { ClientReads, Issue } from './client.ts';
 import type { Key } from './refs.ts';
 import type { Item } from './rules.ts';
@@ -83,7 +84,9 @@ const unwalked = (item: WorkItem) => item.stage === 'qa' && !requestKind(item) &
  * kept while the item is in Review without one, or back in Todo, In Progress
  * or Needs Human. It goes when a verdict stands, or the owner moves the item
  * to Done, Canceled or Backlog. Work in Review from before the records began
- * is given one from its links, once.
+ * is given one from its links, once. A record is of a merge into the base
+ * branch: for work that merged into its project's branch, the project's
+ * (work.ts, Landing).
  */
 export async function trackVerified(
   gh: ClientReads,
@@ -100,28 +103,40 @@ export async function trackVerified(
     ...((await gh.labelledItems?.(uiVerdictLabel('fail'))) ?? []).filter((i) => BACK.includes(i.stage)),
   ];
   for (const item of older.filter((i) => !waiting[i.number])) {
-    const first = (await shippedBy(gh, item))[0];
-    if (first) waiting[item.number] = { pull: first.pull, sha: first.sha, at: first.merged_at, ...(item.stage === 'qa' ? {} : { failed: true }) };
+    const first = landings(await shippedBy(gh, item))[0];
+    if (first) waiting[item.number] = { ...first, ...(item.stage === 'qa' ? {} : { failed: true }) };
     else if (!unplaced.includes(item.number)) unplaced.push(item.number);
   }
 
-  const holders: (Holder & Waiting)[] = [];
+  const whys = new Map<Key, Holder['why']>();
   for (const [key, rec] of Object.entries(waiting)) {
     const item = await gh.findIssue!(key);
     if (item && BACK.includes(item.stage)) {
       rec.failed = true;
-      holders.push({ item: key, ...rec, why: 'failed' });
+      whys.set(key, 'failed');
     } else if (item && unwalked(item)) {
-      holders.push({ item: key, ...rec, why: rec.failed ? 'fix not walked' : 'not walked' });
+      whys.set(key, rec.failed ? 'fix not walked' : 'not walked');
     } else {
       // A verdict stands, or the owner moved it on (Done, Canceled, Backlog), or it is gone.
       delete waiting[key];
     }
   }
-  holders.sort((a, b) => a.at.localeCompare(b.at));
-
   let verified: Verified | null = null;
   try {
+    const oldest = () => Object.keys(waiting).sort((a, b) => waiting[a]!.at.localeCompare(waiting[b]!.at))[0];
+    // Records made before this looked for the project's merge can name one into its branch, whose commit is not on the
+    // base branch. The one that would hold is put right, and so on until one is.
+    for (let key = oldest(); key && intoProject(await gh.pull(waiting[key]!.pull)); key = oldest()) {
+      const item = (await gh.findIssue!(key))!;
+      const first = landings(await shippedBy(gh, item))[0];
+      if (first) {
+        waiting[key] = { ...waiting[key]!, ...first };
+      } else {
+        delete waiting[key];
+        unplaced.push(key);
+      }
+    }
+    const holders: (Holder & Waiting)[] = Object.entries(waiting).map(([key, rec]) => ({ item: key, ...rec, why: whys.get(key)! })).sort((a, b) => a.at.localeCompare(b.at));
     const head = (await gh.commit(BASE_BRANCH)).sha;
     // How many items hold it, by why: every one, where `heldBy` names only the first of them.
     const counts: Verified['counts'] = {};
@@ -199,7 +214,7 @@ export async function waitingSince(view: DeskReads): Promise<(item: Pick<Item, '
 /** The desk's sentence on the verified commit. */
 export function verifiedLine(v: Verified): string {
   const short = (sha: string) => `\`${sha.slice(0, 7)}\``;
-  const lost = v.unplaced?.length ? ` ${v.unplaced.map(refText).join(', ')} wait${v.unplaced.length === 1 ? 's' : ''} for a walk with no merged pull request linked, so ${v.unplaced.length === 1 ? 'it holds' : 'they hold'} nothing.` : '';
+  const lost = v.unplaced?.length ? ` ${v.unplaced.map(refText).join(', ')} wait${v.unplaced.length === 1 ? 's' : ''} for a walk with no merge into \`${BASE_BRANCH}\` found for ${v.unplaced.length === 1 ? 'it' : 'them'}, so ${v.unplaced.length === 1 ? 'it holds' : 'they hold'} nothing.` : '';
   if (!v.heldBy.length) return `\`${BASE_BRANCH}\` is verified up to its head, ${short(v.commit)}: no merged work waits for a ui-review or failed one.${lost}`;
   const first = v.heldBy[0]!;
   const rest = v.heldBy.length + (v.more ?? 0) - 1;

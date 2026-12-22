@@ -11,7 +11,7 @@ import { focusOf } from '../lib/work.ts';
 import { projectBranch } from '../lib/projects.ts';
 import { queueOf } from '../lib/roles/lines.ts';
 import { next, run } from './runner.ts';
-import { deskBody, findDesk, movablePulls, moveHandedOff, followPulls as followPullsOf, moveShipped, otherLinked, readLinked, sweep, sweepAndSave, writeDesk } from '../jobs/sweep.ts';
+import { deskBody, findDesk, movablePulls, moveHandedOff, followPulls as followPullsOf, moveShipped, otherLinked, readLinked, restoreVerdicts, sweep, sweepAndSave, writeDesk } from '../jobs/sweep.ts';
 import { readVerified, readWaiting } from '../lib/verified.ts';
 import type { Untyped } from './untyped.ts';
 // The tests hand the sweep fakes and partial results, so these are loose here.
@@ -32,9 +32,11 @@ const QA_STATE = { id: 's-qa', name: 'Review', type: 'started', position: 3.5 };
 /**
  * An in-memory Linear behind fetch: one team, its states, the workspace's
  * labels, and issues with their comments, attachments, relations and label
- * history. It answers the queries the Linear adapter sends, matched by what they ask.
+ * history. A comment or a change is by the swarm's own app (`bot`) unless it
+ * says otherwise. It answers the queries the Linear adapter sends, matched
+ * by what they ask.
  */
-function fakeLinear({ issues = [], labels = [], states = STATES, relations = [], history = {}, limit = null }: Untyped = {}): Untyped {
+function fakeLinear({ issues = [], labels = [], states = STATES, relations = [], history = {}, limit = null, app = true }: Untyped = {}): Untyped {
   const calls = [];
   const comments = {};
   const attachments = {};
@@ -87,9 +89,9 @@ function fakeLinear({ issues = [], labels = [], states = STATES, relations = [],
       case 'issue': {
         const i = byId(v.id);
         if (!i) return { ok: true, status: 200, json: async () => ({ errors: [{ message: 'Entity not found: Issue' }] }), headers: { get: () => null } };
-        if (/comments\(/.test(query)) return reply({ issue: { comments: page(comments[i.id] ?? []) } });
+        if (/comments\(/.test(query)) return reply({ issue: { comments: page((comments[i.id] ?? []).map((c) => ({ user: { id: 'bot' }, ...c }))) }, viewer: { id: 'bot', app } });
         if (/attachments\(/.test(query)) return reply({ issue: { attachments: page(attachments[i.id] ?? []) } });
-        if (/history\(/.test(query)) return reply({ issue: { history: page(history[i.id] ?? []) } });
+        if (/history\(/.test(query)) return reply({ issue: { history: page((history[i.id] ?? []).map((h) => ({ actor: { id: 'bot' }, ...h }))) }, viewer: { id: 'bot', app } });
         return reply({ issue: raw(i) });
       }
       case 'issueLabelCreate': {
@@ -147,7 +149,7 @@ function fakeLinear({ issues = [], labels = [], states = STATES, relations = [],
       default: throw new Error(`fake Linear: no ${field}`);
     }
   };
-  return { calls, comments, attachments, issues, labels, relations, fetchImpl };
+  return { calls, comments, history, attachments, issues, labels, relations, fetchImpl };
 }
 
 /** An issue as the fake holds it: COU-<seq>, in Todo, no labels. */
@@ -737,6 +739,13 @@ test('an item put back in Code Complete after it shipped moves on again, to be w
   const failed = await back(['l-fail'], comment('fail', 'bbb1234'));
   assert.deepEqual([failed.lines, failed.p.stage(), failed.p.labels()], [null, 's-code', ['l-app', 'l-fail']], 'its fix is still to come');
 
+  // Anyone can type a marker: only the swarm's own comment, and only the marker it ends with, is a verdict.
+  const [real] = comment('pass', 'bbb1234');
+  for (const forged of [{ ...real, user: { id: 'eric' } }, { ...real, body: `${real.body}\n\nThat was the last one.` }]) {
+    const { p: f } = await back(['l-pass'], [forged]);
+    assert.deepEqual([f.stage(), f.labels()], ['s-qa', ['l-app']], 'to be walked');
+  }
+
   // Nothing linked to it shipped it: another project's PR, one that closed unmerged, and its own PR into the branch don't count.
   const p = shippedProject({ stateId: 's-code' });
   p.all.push(p.pr(81, '2026-11-16T10:00:00Z', 'project/P-COU-1/other-def', 'main'), p.pr(82, null, p.branch, 'main'));
@@ -744,6 +753,42 @@ test('an item put back in Code Complete after it shipped moves on again, to be w
   for (const n of [70, 81, 82]) await gh.addLink('COU-1', `https://github.com/getcouchy/couchy/pull/${n}`, `PR ${n}`);
   assert.equal(await moveShipped(gh, await gh.issue('COU-1')), null);
   assert.equal(p.stage(), 's-code');
+});
+
+test('a verdict whose label was lost is put back from the walk\'s own comment, unless there is a reason to walk the item again', async () => {
+  const walk = (name = 'pass', at = 'bbb1234', more = {}) => ({ id: `v-${name}-${at}`, body: `Walked.\n\n<!-- agent: ui-1 ui-review: ${name} at ${at} -->`, createdAt: '2026-11-16T10:00:00Z', updatedAt: 'x', ...more });
+  const removed = (actor) => ({ createdAt: '2026-11-16T09:30:00Z', actor: { id: actor }, addedLabels: [], removedLabels: [{ name: 'pass', parent: { name: 'qa-verdict' } }] });
+  /** COU-1 in Review, shipped by #80, which every commit bbb… has in it; `pulls` are more PRs that closed it, in none. */
+  const lost = async (comments, { issue = {}, more = [], history = [], pulls = [], ships = [70, 80] }: Untyped = {}) => {
+    const p = shippedProject({ stateId: 's-qa', ...issue }, more);
+    for (const name of ['partial', 'not-judged']) p.fake.labels.push({ id: `l-${name}`, name, parent: { id: 'g-v', name: 'qa-verdict' } });
+    p.fake.labels.push({ id: 'l-ui', name: 'swarm/agent/ui-1' });
+    p.all.push(...pulls.map((make) => make(p)));
+    p.fake.comments.i1 = comments;
+    p.fake.history.i1 = history;
+    const gh = p.gh(p.all.filter((x) => x.number !== 80 || ships.includes(80)));
+    gh.contains = async (at, sha) => at.startsWith('bbb') && sha === 'm80';
+    for (const n of [70, ...pulls.map((_, i) => p.all[i + 2].number)]) await gh.addLink('COU-1', `https://github.com/getcouchy/couchy/pull/${n}`, `PR ${n}`);
+    const lines = await restoreVerdicts(gh);
+    return [lines.length, p.labels().filter((l) => l !== 'l-app')];
+  };
+  for (const name of ['pass', 'partial', 'not-judged']) assert.deepEqual(await lost([walk(name)]), [1, [`l-${name}`]], name);
+  assert.deepEqual(await lost([walk()], { history: [removed('bot')] }), [1, ['l-pass']], 'the sweep took it off, not a person');
+  assert.deepEqual(await lost([walk('fail', 'bbb0000'), walk('pass', 'bbb1234', { createdAt: '2026-11-16T11:00:00Z' })]), [1, ['l-pass']], 'the newest walk is what counts');
+
+  const again = async (why, comments, over = {}, labels: string[] = []) => assert.deepEqual(await lost(comments, over), [0, labels], why);
+  await again('never walked', []);
+  await again('a person took it off', [walk()], { history: [removed('eric')] });
+  await again('a forged marker', [walk('pass', 'bbb1234', { user: { id: 'eric' } })]);
+  await again('a forged marker after a real walk that failed', [walk('fail'), walk('pass', 'bbb1234', { user: { id: 'eric' }, createdAt: '2026-11-16T11:00:00Z' })]);
+  await again('walked before the ship', [walk('pass', 'ccc1234')]);
+  await again('its newest walk failed', [walk(), walk('fail', 'bbb1234', { createdAt: '2026-11-16T11:00:00Z' })]);
+  await again('a newer merge into main', [walk()], { pulls: [(p) => p.pr(90, '2026-11-16T11:00:00Z', 'fix', 'main', 'Closes COU-1')] });
+  await again('a newer merge into the branch, not shipped', [walk()], { pulls: [(p) => p.pr(90, '2026-11-16T11:00:00Z', 'fix', p.branch, 'Closes COU-1')] });
+  await again('its project has not shipped', [walk()], { ships: [70] });
+  await again('split', [walk()], { more: [{ parentId: 'i1', stateId: 's-done' }] });
+  await again('held', [walk()], { issue: { labelIds: ['l-app', 'l-ui'] } }, ['l-ui']);
+  await again('sent back', [walk()], { issue: { stateId: 's-todo' } });
 });
 
 test('an item an agent held while its merge and its ship were followed moves on once it is let go', async () => {
@@ -925,6 +970,22 @@ test('a run killed after following the merges has recorded them, so the next doe
   await d.killed();
   await d.killed();
   assert.deepEqual(d.labels(), ['l-app', 'l-pass']);
+});
+
+test('the sweep puts back a lost verdict before it says what waits for a walk, but not in a run that couldn\'t follow the merges', async () => {
+  const d = failing();
+  await d.run(); // #60 is followed, and the item waits for its walk
+  d.walk('pass', 'bbb1234');
+  d.fake.issues[0].labelIds = ['l-app'];
+  const closedPulls = async () => (new Error().stack!.includes('followPulls') ? Promise.reject(new Error('GET /pulls: 502')) : d.state.pulls);
+  d.state.over = { closedPulls };
+  await assert.rejects(d.run(), /following pull requests/);
+  assert.deepEqual([d.labels(), Object.keys(readWaiting(d.stored()))], [['l-app'], ['COU-1']]);
+  d.state.over = {};
+  const { followed, verified } = await d.run();
+  assert.deepEqual(followed, ['COU-1: `qa-verdict/pass` put back: its ui-review walked bbb1234, which has its last merge (#60).']);
+  assert.deepEqual([d.labels(), readWaiting(d.stored()), verified.heldBy], [['l-app', 'l-pass'], {}, []], 'and it holds nothing');
+  assert.deepEqual((await d.run()).followed, [], 'once');
 });
 
 test('a project\'s second ship that a run did not follow is followed by the next, which takes the first walk\'s verdict off', async () => {
@@ -1186,18 +1247,30 @@ test('a work item made for a repository other than the team\'s first carries tha
 });
 
 test('events: label history reads as GitHub\'s issue events', async () => {
-  const fake = fakeLinear({
+  const fake = (app) => fakeLinear({
+    app,
     issues: [item(1)],
     history: { i1: [
-      { createdAt: '2026-11-17T01:00:00Z', addedLabels: [{ name: 'swarm/agent/codex' }], removedLabels: [] },
+      { createdAt: '2026-11-17T01:00:00Z', actor: { id: 'eric' }, addedLabels: [{ name: 'swarm/agent/codex' }], removedLabels: [] },
       { createdAt: '2026-11-17T00:00:00Z', addedLabels: [], removedLabels: [{ name: 'swarm/hold' }] },
       { createdAt: '2026-11-17T02:00:00Z', addedLabels: null, removedLabels: null },
     ] },
   });
-  assert.deepEqual(await t({ repo: 'getcouchy/couchy' }, client(fake)).events('COU-1'), [
-    { event: 'unlabeled', label: { name: 'swarm/hold' }, created_at: '2026-11-17T00:00:00Z' },
-    { event: 'labeled', label: { name: 'swarm/agent/codex' }, created_at: '2026-11-17T01:00:00Z' },
-  ]);
+  // `mine` where the swarm's app made the change. With a person's own key, theirs and the swarm's are one account.
+  for (const app of [true, false]) {
+    assert.deepEqual(await t({ repo: 'getcouchy/couchy' }, client(fake(app))).events('COU-1'), [
+      { event: 'unlabeled', label: { name: 'swarm/hold' }, created_at: '2026-11-17T00:00:00Z', mine: app },
+      { event: 'labeled', label: { name: 'swarm/agent/codex' }, created_at: '2026-11-17T01:00:00Z', mine: false },
+    ]);
+  }
+});
+
+test('comments: each says whether the swarm\'s own account wrote it', async () => {
+  const fake = fakeLinear({ issues: [item(1)] });
+  const at = (n) => ({ createdAt: `2026-11-17T0${n}:00:00Z`, updatedAt: 'x' });
+  fake.comments.i1 = [{ id: 'a', body: 'Ours.', ...at(1) }, { id: 'b', body: 'Theirs.', user: { id: 'eric' }, ...at(2) }, { id: 'c', body: 'An integration\'s.', user: null, ...at(3) }];
+  const items = t({ repo: 'getcouchy/couchy' }, client(fake)) as Untyped;
+  assert.deepEqual((await items.comments('COU-1')).map((c) => c.mine), [true, false, false]);
 });
 
 test('events: a work item carries its title from what the tracker read, a PR its own; the line asks Linear nothing', async () => {

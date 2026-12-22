@@ -37,8 +37,10 @@ node ../swarm/agent.ts done <key> --as=ui-review --verdict=pass --at=<the commit
 | `not-judged` | a browser can't show it at all (an iOS-only sheet) | stays in {{state.qa}} |
 | `fail` | a check seen failing, or broken at either size | goes back to {{state.unstarted}} |
 
-`done` refuses a commit that lacks the item's last merge, so a stale checkout
-can't pass new work. It posts what you checked as a comment that ends with
+`done` refuses a commit that lacks the item's last merge into `{{base}}`, so a
+stale checkout can't pass new work. For work that went through its project's
+branch that is the merge of the project's own pull request, which is squashed:
+walk `{{base}}`, never the project's branch. It posts what you checked as a comment that ends with
 your marker (`<!-- agent: <your name> ui-review: pass at <commit> -->`), puts
 the verdict's label on the item in place of any earlier one, moves a failed
 item to {{state.unstarted}}, and takes your lock off. The four verdicts are the labels of
@@ -75,7 +77,9 @@ reproduce it, and what you saw. A defect inside a check that otherwise holds
 (a sentence printed twice, a toast worded differently) is a follow-up, not a
 failure. Never move a work item to {{state.completed}}: a pass waits in
 {{state.qa}} for the owner. When another pull request for the item merges, the
-sweep takes the verdict's label off, and the item is walked again.
+sweep takes the verdict's label off, and the item is walked again. A label that
+was lost with no newer merge the sweep puts back from your marker; one a person
+took off it leaves off, and the item is walked again.
 
 Your verdicts move the **verified commit**: the newest commit on `{{base}}`
 with no merged work before it that still waits for a walk or failed one. The

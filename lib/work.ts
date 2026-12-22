@@ -5,7 +5,7 @@
 
 import { isKey } from './trackers/index.ts';
 import { snapshot } from './snapshot.ts';
-import { inBranch, mergesProject } from './projects.ts';
+import { inBranch, intoProject, mergesProject } from './projects.ts';
 import {
   BASE_BRANCH, FOCUS, REVIEWED, blockGraph, canonical, closingIssues, downstream, handsOff, isReviewable, linkedPulls,
   partOfIssues, priorityRank, providers, refsOf, splitFrom, uiVerdictIn, workItemOf,
@@ -255,27 +255,82 @@ export const partOf = (item: WorkItem | null | undefined, open: WorkItem[]) => {
 const PR_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/;
 const AGENT_MARKER = /<!-- agent(?:-heartbeat)?: /;
 
-/**
- * The merged pull requests that shipped a work item, the oldest merge first:
- * [{ pull, url, merged_at, sha: its merge commit }]. They are found among the
- * item's links: the sweep links each PR it follows. An item that was split was
- * shipped by the PRs that closed its parts. [] for an item none shipped, or
- * where the client can't say.
- */
-/** A merged pull request that shipped a work item. */
-export interface Shipped { pull: number; url: string; merged_at: string; sha: string | null }
-
-export async function shippedBy(gh: Pick<ClientReads, 'repo' | 'links' | 'subIssues' | 'pull'>, item: Pick<Item, 'number' | 'aliases'>): Promise<Shipped[]> {
-  if (!gh.links || !isKey(item.number)) return [];
-  const numbers = [...new Set((await gh.links(item.number))
-    .map((l) => PR_URL.exec(l.url ?? '')).filter((m) => m != null && m[1] === gh.repo).map((m) => Number(m![2])))];
-  const refs = [...refsOf(item), ...await gh.subIssues(item.number)];
-  const merged: Shipped[] = [];
+/** This repository's merged pull requests among an item's links, the oldest merge first. */
+export async function mergedLinks(gh: Pick<ClientReads, 'repo' | 'links' | 'pull'>, item: Pick<Item, 'number'>): Promise<PullRequest[]> {
+  const numbers = new Set((await gh.links(item.number))
+    .map((l) => PR_URL.exec(l.url ?? '')).filter((m) => m != null && m[1] === gh.repo).map((m) => Number(m![2])));
+  const merged: PullRequest[] = [];
   for (const n of numbers) {
     const pr = await gh.pull(n);
-    if (pr?.merged_at && closingIssues(pr.body).some((r) => refs.includes(r))) merged.push({ pull: n, url: pr.html_url, merged_at: pr.merged_at, sha: pr.merge_commit_sha ?? null });
+    if (pr?.merged_at) merged.push(pr);
   }
-  return merged.sort((a, b) => a.merged_at.localeCompare(b.merged_at));
+  return merged.sort((a, b) => a.merged_at!.localeCompare(b.merged_at!));
+}
+
+/**
+ * The project's own PR that took `pr`, merged into its project's branch, to the base branch: of `pulls`, the first of that
+ * branch to merge no earlier than `pr` did. Null while none has. The project's PR is squashed, so `pr`'s own merge commit
+ * is in no commit of the base branch: this one's is what says a commit has the work.
+ */
+export const shipOfMerge = (pr: PullRequest, pulls: PullRequest[]): PullRequest | null => pulls
+  .filter((p) => mergesProject(p) && p.head.ref === pr.base.ref && p.merged_at && p.merged_at >= pr.merged_at!)
+  .sort((a, b) => a.merged_at!.localeCompare(b.merged_at!))[0] ?? null;
+
+/** The merge that put work on the base branch: a commit has the work when it has `sha` in it. */
+export interface Landing { pull: number; sha: string | null; at: string }
+/**
+ * A merged pull request that shipped a work item. `landed`: its own merge, or, for one into its project's branch, that of
+ * the project's PR (shipOfMerge); null while the project has none since, and the work is not on the base branch.
+ */
+export interface Shipped { pull: number; url: string; merged_at: string; landed: Landing | null }
+
+/**
+ * The merged pull requests that shipped a work item, the oldest merge first.
+ * They are found among the item's links: the sweep links each PR it follows,
+ * the project's own included. An item that was split was shipped by the PRs
+ * that closed its parts. [] for an item none shipped, or where the client
+ * can't say.
+ */
+export async function shippedBy(gh: Pick<ClientReads, 'repo' | 'links' | 'subIssues' | 'pull' | 'closedPulls'>, item: Pick<Item, 'number' | 'aliases'>): Promise<Shipped[]> {
+  if (!gh.links || !isKey(item.number)) return [];
+  const linked = await mergedLinks(gh, item);
+  const refs = [...refsOf(item), ...await gh.subIssues(item.number)];
+  const closing = linked.filter((pr) => closingIssues(pr.body).some((r) => refs.includes(r)));
+  // Not every ship is linked to the item: Linear's own GitHub link can have moved it before the sweep did.
+  const ships = closing.some(intoProject) ? [...linked, ...await gh.closedPulls()] : [];
+  return closing.map((pr) => {
+    const on = intoProject(pr) ? shipOfMerge(pr, ships) : pr;
+    return { pull: pr.number, url: pr.html_url, merged_at: pr.merged_at!, landed: on && { pull: on.number, sha: on.merge_commit_sha ?? null, at: on.merged_at! } };
+  });
+}
+
+/** Where `shipped` reached the base branch, the first to do so first. What a verdict must have walked is the last of them (lastLanding). */
+export const landings = (shipped: Shipped[]): Landing[] => shipped.flatMap((s) => s.landed ?? []).sort((a, b) => a.at.localeCompare(b.at));
+/** The work of an item that merged into its project's branch and has not reached the base branch, so nobody can walk it there. */
+export const unlanded = (shipped: Shipped[]): Shipped | null => shipped.findLast((s) => !s.landed) ?? null;
+/**
+ * The merge a commit must have in it to have all of an item's work: `done --as=ui-review`, the job a ui tick is given, and
+ * the sweep's restoring of a verdict all go by it. Null with no merge known, or with work still only on a project's branch.
+ */
+export const lastLanding = (shipped: Shipped[]): Landing | null => (unlanded(shipped) ? null : landings(shipped).at(-1) ?? null);
+
+/**
+ * An item's newest ui-review, by the marker its comment ends with: { verdict, at (the commit walked) }, or null. Only in
+ * the swarm's own comments: anyone can type a marker.
+ */
+export async function lastWalk(gh: Pick<ClientReads, 'comments'>, item: Pick<Item, 'number'>): Promise<{ verdict: string; at: string } | null> {
+  return [...await gh.comments(item.number)].filter((c) => 'mine' in c && c.mine).sort((a, b) => a.created_at.localeCompare(b.created_at))
+    .map((c) => uiVerdictIn(c.body)).findLast((v) => v != null) ?? null;
+}
+
+/** Whether what a ui-review walked, commit `at`, has the merge `sha` in it. False for a commit the host no longer knows. */
+export async function walkHas(gh: Pick<ClientReads, 'contains'>, at: string, sha: string): Promise<boolean> {
+  try {
+    return await gh.contains!(at, sha);
+  } catch (e) {
+    if ((e as { status?: number }).status === 404) return false;
+    throw e;
+  }
 }
 
 /**
@@ -288,9 +343,9 @@ export async function shippedBy(gh: Pick<ClientReads, 'repo' | 'links' | 'subIss
  * item again. {} for any other item.
  */
 /** What a job carries for a work item that came back from QA. */
-export interface Returned { pulls: Omit<Shipped, 'sha'>[]; feedback: { at: string; text: string }[]; how: string }
+export interface Returned { pulls: Omit<Shipped, 'landed'>[]; feedback: { at: string; text: string }[]; how: string }
 
-export async function returnedFrom(gh: Pick<ClientReads, 'repo' | 'links' | 'subIssues' | 'pull' | 'comments'>, item: Pick<Item, 'number' | 'aliases'>): Promise<{ returned?: Returned }> {
+export async function returnedFrom(gh: Pick<ClientReads, 'repo' | 'links' | 'subIssues' | 'pull' | 'closedPulls' | 'comments'>, item: Pick<Item, 'number' | 'aliases'>): Promise<{ returned?: Returned }> {
   const merged = (await shippedBy(gh, item)).map(({ pull, url, merged_at }) => ({ pull, url, merged_at }));
   if (!merged.length) return {};
   const since = merged.at(-1)!.merged_at;

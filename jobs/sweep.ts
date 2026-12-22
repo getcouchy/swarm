@@ -27,14 +27,14 @@ import { providerFromEnv } from '../lib/trackers/index.ts';
 import { joinClient } from '../lib/client.ts';
 import { expectsLock, rolesFrom } from '../lib/roles/index.ts';
 import { snapshot } from '../lib/snapshot.ts';
-import { age, board, codeCompleteParts, finishedParts, lastLabeled } from '../lib/work.ts';
+import { age, board, codeCompleteParts, finishedParts, lastLabeled, lastLanding, lastWalk, mergedLinks, shipOfMerge, shippedBy, walkHas } from '../lib/work.ts';
 import { keepAutoMerge, toolsKeepAutoMerge } from '../lib/automerge.ts';
 import { readVerified, readWaiting, recordMerges, trackVerified, verifiedLine, verifiedMarkers } from '../lib/verified.ts';
 import { stallSection, suppressionsMarkers, trackSuppressions } from '../lib/suppressions.ts';
 import {
   AGENT_PREFIX, BLOCKED, DESK, HANDS_OFF, HOLD, REVIEW_ONLY, SWARM_PR, NEEDS_HUMAN, agentOf, canonical, claimWinner, closingIssues, handsOff,
   heartbeatId, isReady, isReviewOnly, isReviewable, isSwarmPull, pullState, lockLapsed, hoursSince, labelNames, linkedPulls, blockGraph, downstream,
-  linkedTo, needsQA, openParents, partOfIssues, providers, refText, uiVerdict, uiVerdictIn, uiVerdictLabel, uiVerdictLabels, whyNotClaimable, lastVerdict,
+  linkedTo, needsQA, openParents, partOfIssues, providers, refText, uiVerdict, uiVerdictLabel, uiVerdictLabels, waitsForUiReview, whyNotClaimable, lastVerdict,
 } from '../lib/rules.ts';
 import type { LabelLike } from '../lib/rules.ts';
 import { isKey } from '../lib/refs.ts';
@@ -394,6 +394,8 @@ export async function sweep(
     },
   }), () => ({ lines: [], ...recorded }));
   const caughtUp = !failed.length;
+  // Verdicts whose label was lost. Not where following failed: a merge it didn't get to can be newer than the walk.
+  const restored = walked && caughtUp ? await step('restoring verdicts', () => restoreVerdicts(gh), () => []) : [];
   // Project branches (projects.ts): made, kept current with the base branch, and merged once their work is in.
   // After followPulls, which moves what merged into a project's branch to Code Complete. Where that failed, a ship it didn't
   // get to can be missing from its items, so none is judged by the ships that are linked to it.
@@ -411,7 +413,7 @@ export async function sweep(
     : { waiting: {} as Record<Key, Waiting>, verified: null as Verified | null, lines: [] as string[] };
   // The lint suppressions per rule, and the rules that stall (suppressions.ts).
   const suppressions = await trackSuppressions(gh, { stored, now }); // never throws
-  return { fixed, overdue, desk, stateComment, pulls: pullStates, issues: issueStates, locks, heartbeats, fixedCounts, labelled, followed: [...followed, ...projects.lines, ...issuePulls, ...validation.lines], linked: linkedPairs, merges, waiting, verified, verifiedLines, suppressions, failed };
+  return { fixed, overdue, desk, stateComment, pulls: pullStates, issues: issueStates, locks, heartbeats, fixedCounts, labelled, followed: [...followed, ...restored, ...projects.lines, ...issuePulls, ...validation.lines], linked: linkedPairs, merges, waiting, verified, verifiedLines, suppressions, failed };
 }
 
 // Each repository's sweep keeps its own pairs, `<!-- swarm-linked owner/name: […] -->`. Each has a desk of its own too
@@ -544,11 +546,9 @@ export async function followPulls(
       }
     }
     const closed = await gh.closedPulls();
-    // The project's own PR that merged `pr`, a PR into its branch, into the base branch: the first merged after it. From the
-    // closed PRs, else, for one no longer among them, from what is linked to the item.
-    const shippedWith = async (item: WorkItem, pr: PullRequest) => closed
-      .filter((p) => mergesProject(p) && p.head.ref === pr.base.ref && p.merged_at && p.merged_at >= pr.merged_at!)
-      .sort((a, b) => a.merged_at!.localeCompare(b.merged_at!))[0] ?? shipOf(gh, item, pr.merged_at!);
+    // The project's own PR that merged `pr`, a PR into its branch, into the base branch: among the closed PRs, and, for one
+    // no longer there, what is linked to the item.
+    const shippedWith = async (item: WorkItem, pr: PullRequest) => shipOfMerge(pr, [...closed, ...await mergedLinks(gh, item)]);
     /**
      * What `ship` does for an item it merged that wasn't Code Complete then: once, and not to one it moved before or that is
      * being built again. False where an agent holds the item: a later run looks again, once it is let go.
@@ -690,21 +690,14 @@ export async function saveFollowed(gh: Pick<SweepGh, 'editComment' | 'repo'>, st
 }
 
 /**
- * The last of an item's project's own PRs that is linked to it and has merged, no earlier than `since`: the sweep puts that
- * link on as the PR's merge moves the item on, so it shows, whatever the desk remembers, that the item shipped. Without
- * `since`, no earlier than the last PR linked to the item that merged into the branch: an older ship didn't have that code.
+ * The project's own PR that shipped what an item last merged into the project's branch, among the PRs linked to it: the sweep
+ * puts that link on as the PR's merge moves the item on, so it shows, whatever the desk remembers, that the item shipped.
+ * Null where none has merged since: an older ship didn't have that code. With no merge into the branch linked, the newest.
  */
-async function shipOf(gh: Pick<SweepGh, 'links' | 'pull' | 'repo'>, item: WorkItem, since?: string): Promise<PullRequest | null> {
-  const here = new RegExp(`/${escapeRe(gh.repo)}/pull/(\\d+)$`);
-  const numbers = (await gh.links(item.number)).map((l) => Number(here.exec(l.url)?.[1])).filter(Boolean);
-  const merged: PullRequest[] = [];
-  for (const n of new Set(numbers)) {
-    const pr = await gh.pull(n);
-    if (pr.merged_at) merged.push(pr);
-  }
-  merged.sort((a, b) => b.merged_at!.localeCompare(a.merged_at!)); // the newest first
-  const from = since ?? merged.find((p) => intoProject(p) && inBranch(item, p.base.ref))?.merged_at ?? '';
-  return merged.find((p) => mergesProject(p) && inBranch(item, p.head.ref) && p.merged_at! >= from) ?? null;
+async function shipOf(gh: Pick<SweepGh, 'links' | 'pull' | 'repo'>, item: WorkItem): Promise<PullRequest | null> {
+  const merged = await mergedLinks(gh, item);
+  const last = merged.findLast((p) => intoProject(p) && inBranch(item, p.base.ref));
+  return last ? shipOfMerge(last, merged) : merged.findLast((p) => mergesProject(p) && inBranch(item, p.head.ref)) ?? null;
 }
 
 /**
@@ -725,19 +718,40 @@ export async function moveShipped(gh: SweepGh, item: WorkItem): Promise<string[]
 }
 
 /**
- * The verdict a ui-review gave on a commit that has `pr`'s merge in it, by the marker its last comment on the item ends with,
- * or null: none, one on an older commit, or no way to tell (a commit GitHub no longer knows).
+ * The verdict of an item's newest ui-review (lastWalk) where the commit it walked has `pr`'s merge into the base branch in
+ * it, or null: none, one on an older commit, or no way to tell (a commit GitHub no longer knows).
  */
 async function verdictSince(gh: Pick<SweepGh, 'comments' | 'contains'>, item: WorkItem, pr: PullRequest): Promise<string | null> {
   if (!pr.merge_commit_sha) return null;
-  const last = [...await gh.comments(item.number)].sort((a, b) => a.created_at.localeCompare(b.created_at)).map((c) => uiVerdictIn(c.body)).filter((v) => v != null).at(-1);
-  if (!last) return null;
-  try {
-    return (await gh.contains(last.at, pr.merge_commit_sha)) ? last.verdict : null;
-  } catch (e) {
-    if ((e as { status?: number }).status === 404) return null;
-    throw e;
+  const walk = await lastWalk(gh, item);
+  return walk && (await walkHas(gh, walk.at, pr.merge_commit_sha)) ? walk.verdict : null;
+}
+
+/**
+ * Put back the verdict's label on work in Review that lost it, where the item's newest ui-review walked all of its work
+ * (lastLanding, as `done` asks of a verdict): it needs no second walk. Left to be walked again:
+ *   - one a person took a verdict's label off, ever: that asks for a walk. The time isn't compared, since the tracker folds
+ *     an account's changes over some minutes into one entry;
+ *   - one whose newest walk failed: somebody put it back in Review since;
+ *   - one that was split: what its parts merged isn't all linked to it;
+ *   - one an agent holds, or that carries another verdict.
+ * Returns the lines to log.
+ */
+export async function restoreVerdicts(gh: SweepGh): Promise<string[]> {
+  const lines: string[] = [];
+  const view = snapshot(gh); // each PR read once
+  for (const item of ((await gh.inQA?.()) ?? []).filter((i) => waitsForUiReview(i) && !uiVerdictLabels(i).length && !providers(i).length)) {
+    const walk = await lastWalk(gh, item);
+    if (!walk || walk.verdict === 'fail' || (await gh.subIssues(item.number)).length) continue;
+    const last = lastLanding(await shippedBy(view, item));
+    if (!last?.sha || !(await walkHas(gh, walk.at, last.sha))) continue;
+    const label = uiVerdictLabel(walk.verdict);
+    const byHand = (await gh.events(item.number)).some((e) => e.event === 'unlabeled' && uiVerdictLabels({ labels: e.label ? [e.label] : [] }).length && !('mine' in e && e.mine));
+    if (byHand) continue;
+    await gh.addLabel(item.number, label);
+    lines.push(`${item.number}: \`${label}\` put back: its ui-review walked ${walk.at.slice(0, 7)}, which has its last merge (#${last.pull}).`);
   }
+  return lines;
 }
 
 /**
