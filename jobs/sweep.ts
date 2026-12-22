@@ -560,6 +560,12 @@ export async function followPulls(
       if (!['unstarted', 'started', 'qa', 'completed'].includes(item.stage)) return true;
       if (providers(item).length) return false;
       if (linkedTo(linked, item).length) return true;
+      // Walked with this ship in it and failed, as by the ui-review that held it when the ship was first seen: its fix is still to come.
+      if (uiVerdictLabels(item).includes(uiVerdictLabel('fail')) && (await verdictSince(gh, item, ship)) === 'fail') {
+        await link(item, ship);
+        seen.add(moved);
+        return true;
+      }
       const to = item.stage === 'qa' || needsQA(item, await gh.openIssues()) ? 'qa' : 'completed';
       if (to === 'qa') lines.push(...await unwalk(gh, item, `PR #${ship.number} merged`, ship));
       let stage = item.stage;

@@ -760,6 +760,24 @@ test('an item an agent held while its merge and its ship were followed moves on 
   assert.deepEqual([after.lines, after.merged], [[], []], 'once');
 });
 
+test('an item a ui-review held while its merge and its ship were followed, and then failed, stays in Todo for its fix', async () => {
+  // At bbb1234 the walk had the ship in it; at ccc1234 it did not, so that verdict says nothing about what shipped.
+  for (const [at, stage, labels] of [['bbb1234', 's-todo', ['l-app', 'l-fail']], ['ccc1234', 's-qa', ['l-app']]] as const) {
+    const p = shippedProject({ stateId: 's-qa' });
+    await p.gh().addLabel('COU-1', 'swarm/agent/claude');
+    const held = await followPulls(p.gh(), { pulls: [], now: p.now });
+    assert.deepEqual([held.lines, p.stage()], [[], 's-qa'], 'left alone while it is held');
+    await p.gh().removeLabel('COU-1', 'swarm/agent/claude');
+    Object.assign(p.fake.issues[0], { stateId: 's-todo', labelIds: ['l-app', 'l-fail'] });
+    p.fake.comments.i1 = [{ id: 'v1', body: `Walked.\n\n<!-- agent: ui-1 ui-review: fail at ${at} -->`, createdAt: '2026-11-16T11:00:00Z', updatedAt: 'x' }];
+    const next = await followPulls(p.gh(), { pulls: [], stored: `<!-- swarm-linked: ${JSON.stringify(held.linked)} -->`, now: p.now });
+    assert.deepEqual([p.stage(), p.labels()], [stage, labels], at);
+    assert.ok(next.linked.includes('COU-1>80'), `${at}: and the ship is recorded as followed`);
+    assert.deepEqual((await followPulls(p.gh(), { pulls: [], now: p.now })).lines, [], `${at}: once, whatever the desk remembers`);
+    assert.equal(p.stage(), stage);
+  }
+});
+
 test('an item whose fix merged after its ship is not credited to that ship: only to one that had the fix', async () => {
   const p = shippedProject({ stateId: 's-code' });
   await followPulls(p.gh(), { pulls: [], now: p.now });
