@@ -28,6 +28,12 @@ const lastEvent = (events: EventLike[], type: string, test: (name: string) => bo
 /** When a label `test` accepts was last put on, from an item's events; null when never. */
 export const lastLabeled = (events: EventLike[], test: (name: string) => boolean) => lastEvent(events, 'labeled', test);
 
+/**
+ * Whether a request failed because its service's budget is spent. The client has waited for it by then, and the next
+ * request would wait as long, so a loop that passes over an item it can't read must stop at this one.
+ */
+export const budgetSpent = (e: unknown): boolean => (e as { status?: number } | null)?.status === 429;
+
 /** What a skipped item says when the agent passed over it this tick. */
 export const PASSED = 'you passed over it';
 

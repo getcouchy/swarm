@@ -137,6 +137,73 @@ test('work whose project\'s merge isn\'t found never releases the verified commi
   }
 });
 
+/** A repository whose items shipped by way of their project's branch: `pulls` are [number, hours ago, 'into' the branch | 'ship' it | 'main', the item it closes]. */
+function onBranch(items: Untyped, pulls: Untyped[]): Untyped {
+  const branch = 'project/P-COU-7/graph-functions-abc';
+  const all = () => pulls.map(([number, h, kind, key]) => ({ number, body: key ? `Closes ${key}` : '', merged_at: ago(h), merge_commit_sha: `m${number}`, html_url: url(number), head: { ref: kind === 'ship' ? branch : `b${number}` }, base: { ref: kind === 'into' ? branch : 'main' } }));
+  return {
+    ...repo({ items }),
+    links: async (key) => all().filter((p) => p.body === `Closes ${key}`).map((p) => ({ url: p.html_url })),
+    pull: async (n) => all().find((p) => p.number === n),
+    pullsFrom: async (b) => all().filter((p) => p.head.ref === b),
+  };
+}
+const held = ({ verified }: Untyped) => [verified.commit, verified.heldBy.map((h) => [h.item, h.pull, h.why])];
+
+test('failed work holds the verified commit while its fix is only on its project\'s branch, until that ships and is walked', async () => {
+  const at41 = ['before-m41', [['COU-1', 41, 'failed']]];
+  // As the desk has it: recorded as failed; not walked yet, where the failure and the fix both came since; or no record left.
+  const rec = { pull: 41, sha: 'm41', at: ago(30) };
+  for (const [name, waiting, labels] of [
+    ['failed', { 'COU-1': { ...rec, failed: true } }, []],
+    ['failed since', { 'COU-1': rec }, ['qa-verdict/fail']],
+    ['no record', {}, ['qa-verdict/fail']],
+  ] as Untyped[]) {
+    const pulls: Untyped[] = [[40, 40, 'into', 'COU-1'], [41, 30, 'ship'], [50, 10, 'into', 'COU-1']];
+    const gh = onBranch({ 'COU-1': item('COU-1', 'code-complete', labels) }, pulls);
+    const fixed = await trackVerified(gh, { stored: stored({ waiting, verified: null }), now: NOW });
+    assert.deepEqual([held(fixed), fixed.waiting], [at41, { 'COU-1': { ...rec, failed: true } }], name);
+    // The project ships the fix, and the sweep moves the item to Review: it still waits for its walk.
+    pulls.push([51, 2, 'ship']);
+    Object.assign(gh.items['COU-1'], { stage: 'qa', labels: [] });
+    const shipped = await trackVerified(gh, { stored: stored(fixed), merges: [merge('COU-1', 51, 2)], now: NOW });
+    assert.deepEqual(held(shipped), ['before-m41', [['COU-1', 41, 'fix not walked']]], name);
+    assert.ok(!('unshipped' in shipped.verified!.heldBy[0]!), 'it can be walked now');
+    gh.items['COU-1'].labels = L('qa-verdict/pass');
+    assert.deepEqual(held(await trackVerified(gh, { stored: stored(shipped), now: NOW })), ['head000aaa', []], name);
+  }
+});
+
+test('work in Code Complete that never failed holds the verified commit only where some of it shipped and wasn\'t walked', async () => {
+  const pulls = [[40, 40, 'into', 'COU-1'], [41, 30, 'ship'], [50, 10, 'into', 'COU-1']];
+  const track = (pull: number, labels: string[] = [], from = pulls) => trackVerified(onBranch({ 'COU-1': item('COU-1', 'code-complete', labels) }, from), { stored: stored({ waiting: { 'COU-1': { pull, sha: `m${pull}`, at: ago(30) } }, verified: null }), now: NOW });
+  assert.deepEqual(held(await track(41)), ['before-m41', [['COU-1', 41, 'not walked']]], 'more of it merged before anyone walked what shipped');
+  const free = ['head000aaa', []];
+  assert.deepEqual(held(await track(41, ['qa-verdict/pass'])), free, 'what shipped was walked');
+  assert.deepEqual(held(await track(40, [], [pulls[0]!])), free, 'none of it is on main');
+  assert.deepEqual(held(await trackVerified(onBranch({ 'COU-1': item('COU-1', 'code-complete') }, pulls), { now: NOW })), free, 'no record: it was walked before');
+});
+
+test('the desk says why work in Review that has not shipped holds the verified commit, and that the owner must move it', async () => {
+  const why = ' #50 merged into its project\'s branch, and no merged pull request from that branch into `main` is found since, so COU-1 can\'t be walked. It holds until that pull request merges; if the project doesn\'t merge that way, the owner must move COU-1 on to Done, Canceled or Backlog.';
+  const never = [[50, 10, 'into', 'COU-1']];
+  const again = [[40, 40, 'into', 'COU-1'], [41, 30, 'ship'], ...never]; // some of it shipped, its last merge didn't
+  for (const pulls of [never, again]) {
+    const found = await trackVerified(onBranch({ 'COU-1': item('COU-1', 'qa') }, pulls), { now: NOW });
+    assert.equal(found.verified!.heldBy[0]!.unshipped, 50);
+    assert.ok(deskBody([], NOW, null, found).includes(`not walked).${why}\n`), verifiedLine(found.verified!));
+  }
+  for (const [stage, pulls] of [['qa', [...never, [51, 2, 'ship']]], ['unstarted', again]] as Untyped[]) {
+    const { verified } = await trackVerified(onBranch({ 'COU-1': item('COU-1', stage, stage === 'qa' ? [] : ['qa-verdict/fail']) }, pulls), { now: NOW });
+    assert.ok(verified!.heldBy.length && !/must move/.test(verifiedLine(verified!)), stage);
+  }
+  // A link that can't be read costs the reason, not the commit.
+  const gh = { ...onBranch({ 'COU-1': item('COU-1', 'qa') }, [[60, 5, 'main', 'COU-1']]), links: async () => { throw new Error('502'); } };
+  const found = await trackVerified(gh, { merges: [merge('COU-1', 60, 5)], now: NOW });
+  assert.equal(found.verified!.commit, 'before-m60');
+  assert.equal(found.lines[0], 'couldn\'t tell whether COU-1 has shipped: 502');
+});
+
 test('GitHub not answering costs the commit, never the sweep, and the records are kept', async () => {
   const gh = repo({ items: { 'COU-1': item('COU-1', 'qa') }, broken: true });
   const { waiting, verified, lines } = await trackVerified(gh, { merges: [merge('COU-1', 60, 10)], now: NOW });

@@ -1129,7 +1129,10 @@ sweep works it out on every run and writes it on the Agent desk, and
 `node ../swarm/agent.ts verified` prints it, with what holds it. The item
 whose merge is oldest is the one that holds it, which is why `next` offers
 that one first. Work that is only on its project's branch holds it too, until the
-project merges and the item is walked.
+project merges and the item is walked; the desk says so, and that the owner must
+move the item on where the project doesn't merge through its branch's pull
+request. Failed work whose fix has merged into its project's branch, and so is in
+Code Complete, holds it until the fix has shipped to `main` and is walked.
 
 ## Validating a project
 

@@ -27,7 +27,7 @@ import { providerFromEnv } from '../lib/trackers/index.ts';
 import { joinClient } from '../lib/client.ts';
 import { expectsLock, rolesFrom } from '../lib/roles/index.ts';
 import { snapshot } from '../lib/snapshot.ts';
-import { age, board, codeCompleteParts, finishedParts, lastLabeled, lastLanding, lastWalk, linkedElsewhere, mergedLinks, shipOfMerge, shippedBy, walkHas } from '../lib/work.ts';
+import { age, board, budgetSpent, codeCompleteParts, finishedParts, lastLabeled, lastLanding, lastWalk, linkedElsewhere, mergedLinks, shipOfMerge, shippedBy, walkHas } from '../lib/work.ts';
 import { keepAutoMerge, toolsKeepAutoMerge } from '../lib/automerge.ts';
 import { readVerified, readWaiting, recordMerges, trackVerified, verifiedLine, verifiedMarkers } from '../lib/verified.ts';
 import { stallSection, suppressionsMarkers, trackSuppressions } from '../lib/suppressions.ts';
@@ -748,7 +748,8 @@ async function verdictSince(gh: Pick<SweepGh, 'comments' | 'contains'>, item: Wo
  *   - one whose newest walk failed: somebody put it back in Review since;
  *   - one that was split: what its parts merged isn't all linked to it;
  *   - one an agent holds, or that carries another verdict.
- * An item that can't be read, or written, is said so and left for the next run. Returns the lines to log.
+ * An item that can't be read, or written, is said so and left for the next run. A request budget that is spent ends the
+ * step instead. Returns the lines to log.
  */
 export async function restoreVerdicts(gh: SweepGh): Promise<string[]> {
   const lines: string[] = [];
@@ -765,6 +766,7 @@ export async function restoreVerdicts(gh: SweepGh): Promise<string[]> {
       await gh.addLabel(item.number, label);
       lines.push(`${item.number}: \`${label}\` put back: its ui-review walked ${walk.at.slice(0, 7)}, which has its last merge (#${last.pull}).`);
     } catch (e) {
+      if (budgetSpent(e)) throw e; // everyone's: each item after it would wait for the budget again
       lines.push(`${item.number}: couldn't tell whether its last ui-review still stands: ${(e as Error).message}`);
     }
   }
