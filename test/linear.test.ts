@@ -867,6 +867,17 @@ test('a link that can\'t be read costs its own item at most: the rest are offere
   }
 });
 
+test('a spent request budget ends the ui queue and the restoring of verdicts at the first item, rather than be waited for at each', async () => {
+  const p = shippedProject({ stateId: 's-qa' }, [{ stateId: 's-qa' }, { stateId: 's-qa' }]);
+  const asked: string[] = [];
+  const spent = (what: string) => async () => { asked.push(what); throw Object.assign(new Error('Linear\'s budget is spent'), { status: 429 }); };
+  const gh = Object.assign(p.gh(), { links: spent('links'), comments: spent('comments') });
+  await assert.rejects(async () => FUNCTIONS['ui-review'].candidates(snapshot(gh), UI), /budget is spent/);
+  assert.deepEqual(asked.splice(0), ['links']);
+  await assert.rejects(restoreVerdicts(gh), /budget is spent/);
+  assert.deepEqual(asked, ['comments']);
+});
+
 test('an item an agent held while its merge and its ship were followed moves on once it is let go', async () => {
   const p = shippedProject({ stateId: 's-doing' });
   await p.gh().addLabel('COU-1', 'swarm/agent/claude');

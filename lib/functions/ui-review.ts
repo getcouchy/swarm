@@ -22,7 +22,7 @@ import {
   BASE_BRANCH, UI_VERDICTS, hoursSince, labelNames, providers, refText, requestKind, uiVerdictLabel, uiVerdictLabels, uiVerdictMarker,
   waitsForUiReview,
 } from '../rules.ts';
-import { PASSED, age, lastLanding, passedOver, shippedBy, unlanded, url } from '../work.ts';
+import { PASSED, age, budgetSpent, lastLanding, passedOver, shippedBy, unlanded, url } from '../work.ts';
 import { waitingSince } from '../verified.ts';
 import { isKey } from '../trackers/index.ts';
 import { FunctionUsage } from './usage.ts';
@@ -131,6 +131,7 @@ export default {
         // Work on its project's branch alone, which done would refuse. Read only for an item in a project.
         else if (item.project) why = notShipped(await shippedBy(view, item));
       } catch (e) {
+        if (budgetSpent(e)) throw e; // everyone's: each item after it would wait for the budget again
         why = `its pull requests can't be read (${(e as Error).message})`; // that item's trouble, not the others'
       }
       if (why) {
