@@ -300,10 +300,11 @@ whether it is installed.
 node scripts/bots.ts export codex
 ```
 
-prints five `COUCHY_BOT_*` lines (the key base64'd onto one line). Put them in
-the agent's secret store: its sandbox's environment variables, a CI secret, the
-host's env file. Treat them like a password: whoever has the key can act as the
-bot until you revoke it.
+looks up the current installation on GitHub and prints six `COUCHY_BOT_*` lines,
+including `COUCHY_BOT_APP_ID` and `COUCHY_BOT_INSTALLATION_ID`. The prefix
+comes from `bots.env`. Run the command again if you reinstall the app.
+Store the output in the agent's secret store. The base64-encoded key lets
+anyone act as the bot until you revoke it.
 
 Inside the sandbox, with those variables set:
 

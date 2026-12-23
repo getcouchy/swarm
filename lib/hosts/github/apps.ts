@@ -126,6 +126,17 @@ export async function orgInstallation(
   }
 }
 
+/** Look up the current installation without minting a token or trusting a cached ID. */
+export async function installationId(
+  id: Pick<Identity, 'appId' | 'pem' | 'slug'>,
+  { org, fetchImpl = fetch, now = Date.now() }: { org: string; fetchImpl?: Fetch; now?: number },
+): Promise<number> {
+  const inst = await orgInstallation(id, { org, fetchImpl, now });
+  if (!inst) throw new Error(`${id.slug} is not installed on ${org}: https://github.com/apps/${id.slug}/installations/new`);
+  if (!Number.isSafeInteger(inst.id) || inst.id <= 0) throw new Error(`invalid installation ID for ${id.slug} on ${org}`);
+  return inst.id;
+}
+
 /**
  * A one-hour installation token for the org, reused from `cache` while it has
  * five minutes left.
@@ -136,9 +147,8 @@ export async function installationToken(
 ): Promise<Token> {
   const cached = cache?.read();
   if (cached?.token && Date.parse(cached.expires_at) - now > 5 * 60_000) return cached;
-  const inst = await orgInstallation(id, { org, fetchImpl, now });
-  if (!inst) throw new Error(`${id.slug} is not installed on ${org}: https://github.com/apps/${id.slug}/installations/new`);
-  const tok = await gh(fetchImpl, 'POST', `/app/installations/${inst.id}/access_tokens`, { jwt: appJwt({ ...id, now }) });
+  const installId = await installationId(id, { org, fetchImpl, now });
+  const tok = await gh(fetchImpl, 'POST', `/app/installations/${installId}/access_tokens`, { jwt: appJwt({ ...id, now }) });
   const out: Token = { token: tok.token, expires_at: tok.expires_at };
   cache?.write(out);
   return out;
@@ -172,10 +182,11 @@ export function loadIdentity(dir: string, agent: string): Identity {
 }
 
 /** The <ENV>_BOT_* lines a sandbox needs, the key base64'd onto one line. */
-export function exportBlock(id: Identity): string {
+export function exportBlock(id: Identity, installId: number): string {
   return [
     `${botVar('AGENT')}=${id.agent}`,
     `${botVar('APP_ID')}=${id.appId}`,
+    `${botVar('INSTALLATION_ID')}=${installId}`,
     `${botVar('SLUG')}=${id.slug}`,
     `${botVar('USER_ID')}=${id.userId ?? ''}`,
     `${botVar('KEY')}=${Buffer.from(id.pem).toString('base64')}`,
@@ -187,7 +198,7 @@ export function identityFromEnv(env = process.env): Identity | null {
   const get = (name: string) => env[botVar(name)];
   if (!get('APP_ID') || !get('KEY')) return null;
   const agent = get('AGENT');
-  if (!isValidProvider(agent)) throw new Error(`${botVar('AGENT')} is missing or not an agent name; set all five lines \`scripts/bots.ts export\` prints`);
+  if (!isValidProvider(agent)) throw new Error(`${botVar('AGENT')} is missing or not an agent name; set all the lines \`scripts/bots.ts export\` prints`);
   const key = get('KEY')!.trim(); // set, or it returned above
   return {
     agent,

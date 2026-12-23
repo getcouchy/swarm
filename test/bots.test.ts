@@ -8,7 +8,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  appJwt, botEmail, credentialAnswer, envExports, exportBlock, identityFromEnv, installationToken, loadIdentity,
+  appJwt, botEmail, credentialAnswer, envExports, exportBlock, identityFromEnv, installationId, installationToken, loadIdentity,
   manifest, saveIdentity, tokenCache,
 } from '../lib/hosts/github/apps.ts';
 import type { Untyped } from './untyped.ts';
@@ -20,7 +20,7 @@ const pem = privateKey.export({ type: 'pkcs1', format: 'pem' }) as string; // a 
 const NOW = Date.parse('2026-11-10T12:00:00Z');
 const id = { agent: 'codex', appId: 42, slug: 'couchy-codex', userId: 9001, pem };
 /** The environment a sandbox has once `scripts/bots.ts export` is given to it. */
-const botEnv = () => ({ ...process.env, ...Object.fromEntries(exportBlock(id).split('\n').map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)])) });
+const botEnv = () => ({ ...process.env, ...Object.fromEntries(exportBlock(id, 7).split('\n').map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)])) });
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'bots-'));
 
 test('the manifest asks for a private app with repo permissions and no webhook', () => {
@@ -75,9 +75,21 @@ test('commits carry the bot noreply address', () => {
   assert.match(out, /^export GIT_COMMITTER_EMAIL='9001\+couchy-codex\[bot\]@users\.noreply\.github\.com'$/m);
 });
 
+test('export includes the org installation ID alongside the app ID without minting a token', async () => {
+  const fetchImpl: Untyped = async (url, init) => {
+    assert.equal(init.method, 'GET');
+    assert.equal(url, 'https://api.github.com/orgs/getcouchy/installation');
+    return Response.json({ id: 7, app_id: 42 });
+  };
+  const block = exportBlock(id, await installationId(id, { org: 'getcouchy', fetchImpl }));
+  assert.match(block, /^COUCHY_BOT_APP_ID=42$/m);
+  assert.match(block, /^COUCHY_BOT_INSTALLATION_ID=7$/m);
+  await assert.rejects(installationId(id, { org: 'getcouchy', fetchImpl: async () => Response.json({}) }), /invalid installation ID/);
+});
+
 test('an identity survives the trip through export and the environment', () => {
-  const env = Object.fromEntries(exportBlock(id).split('\n').map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
-  assert.ok(!exportBlock(id).includes('BEGIN'), 'the key is one base64 line');
+  const env = Object.fromEntries(exportBlock(id, 7).split('\n').map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+  assert.ok(!exportBlock(id, 7).includes('BEGIN'), 'the key is one base64 line');
   assert.deepEqual(identityFromEnv(env), id);
   assert.equal(identityFromEnv({}), null);
   const { COUCHY_BOT_AGENT, ...noAgent } = env;
