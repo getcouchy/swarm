@@ -26,7 +26,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isValidProvider } from '../lib/rules.ts';
 import {
-  appName, botUserId, botsDir, convertManifest, exportBlock, gh, gitIdentity, installationToken, loadIdentity, manifest, orgInstallation,
+  appName, botUserId, botsDir, convertManifest, exportBlock, gh, gitIdentity, installationId, installationToken, loadIdentity, manifest, orgInstallation,
   orgOf, resolveIdentity, saveIdentity, tokenCache, usageOf, writePrivate,
 } from '../lib/hosts/github/apps.ts';
 import type { Identity } from '../lib/hosts/github/apps.ts';
@@ -121,7 +121,7 @@ async function run(argv: string[], env = process.env) {
       if (!agent) throw new Error('usage: scripts/bots.ts export <agent>');
       const id = loadIdentity(dir, agent);
       if (!id.userId) throw new Error(`run check ${agent} first, so the export carries the bot's user id`);
-      console.log(exportBlock(id));
+      console.log(exportBlock(id, await installationId(id, { org: needOrg() })));
       return;
     }
     case 'check': {
