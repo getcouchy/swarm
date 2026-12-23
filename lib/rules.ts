@@ -256,10 +256,10 @@ export const uiVerdict = (item: Labelled) => UI_VERDICTS.find((v) => v !== 'fail
 export const waitsForUiReview = (item: Item) => item.stage === 'qa' && !requestKind(item) && !handsOff(item) && !uiVerdict(item);
 
 // `<!-- agent: claude-ui-1 ui-review: pass at 1a2b3c4 -->`: the verdict, and the commit that was walked.
-const UI_MARKER = /<!--\s*agent:\s*([a-z0-9-]+)\s+ui-review:\s*(pass|partial|fail|not-judged)\s+at\s+([0-9a-f]{7,40})\s*-->/;
+const UI_MARKER = /<!--\s*agent:\s*([a-z0-9-]+)\s+ui-review:\s*(pass|partial|fail|not-judged)\s+at\s+([0-9a-f]{7,40})\s*-->\s*$/;
 /** The marker a ui-review's comment on a work item ends with. */
 export const uiVerdictMarker = (me: string, verdict: string, at: string) => `<!-- agent: ${me} ui-review: ${verdict} at ${at} -->`;
-/** What a ui-review's marker in `body` says: { agent, verdict, at }, or null with none. */
+/** What the marker `body` ends with says: { agent, verdict, at }, or null with none. One quoted further up is no verdict. */
 export function uiVerdictIn(body: string | null | undefined) {
   const m = UI_MARKER.exec(body ?? '');
   return m ? { agent: m[1]!, verdict: m[2]!, at: m[3]! } : null;

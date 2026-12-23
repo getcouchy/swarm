@@ -47,11 +47,15 @@ export interface WorkItem {
   html_url: string;
 }
 
-/** `body` is Markdown; the protocol's `<!-- … -->` markers survive in it. */
-export interface Comment { id: string; body: string; created_at: string; updated_at: string }
+/**
+ * `body` is Markdown; the protocol's `<!-- … -->` markers survive in it. `mine`: written by the account this client
+ * acts as. Anyone who can comment can type a marker, so one that decides anything counts only where this is true.
+ */
+export interface Comment { id: string; body: string; created_at: string; updated_at: string; mine?: boolean }
 /** An item on the other end of a relation. */
 export interface Related { key: string; open: boolean; stage?: Stage }   // stage: where the item is, when the tracker has read it
-export interface LabelEvent { event: 'labeled' | 'unlabeled'; label: { name: string }; created_at: string }
+/** `mine`: made by the account this client acts as, where that is an app: with a person's key, the swarm's changes and theirs look the same. */
+export interface LabelEvent { event: 'labeled' | 'unlabeled'; label: { name: string }; created_at: string; mine?: boolean }
 
 export interface NewItem {
   title: string;

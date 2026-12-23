@@ -10,7 +10,9 @@
 // item on. `agent.ts verified` reads what the last run wrote.
 
 import { BASE_BRANCH, DESK, isReady, labelNames, refText, refsOf, requestKind, uiVerdict, uiVerdictLabel } from './rules.ts';
-import { shippedBy } from './work.ts';
+import { landings, shippedBy } from './work.ts';
+import { intoProject } from './projects.ts';
+import { snapshot } from './snapshot.ts';
 import type { ClientReads, Issue } from './client.ts';
 import type { Key } from './refs.ts';
 import type { Item } from './rules.ts';
@@ -83,7 +85,11 @@ const unwalked = (item: WorkItem) => item.stage === 'qa' && !requestKind(item) &
  * kept while the item is in Review without one, or back in Todo, In Progress
  * or Needs Human. It goes when a verdict stands, or the owner moves the item
  * to Done, Canceled or Backlog. Work in Review from before the records began
- * is given one from its links, once.
+ * is given one from its links, once. A record is of a merge into the base
+ * branch: for work that merged into its project's branch, the project's
+ * (work.ts, Landing). Where none of the project's is found, it is of the merge
+ * into the branch, and holds all the same: at the newest commit of the base
+ * branch that the project's had by then.
  */
 export async function trackVerified(
   gh: ClientReads,
@@ -95,33 +101,45 @@ export async function trackVerified(
 
   // Work that waits with no record: it reached Review, or failed, before the records began.
   const unplaced: Key[] = [];
+  const view = snapshot(gh); // each pull request read once
   const older = [
     ...((await gh.inQA?.()) ?? []).filter(unwalked),
     ...((await gh.labelledItems?.(uiVerdictLabel('fail'))) ?? []).filter((i) => BACK.includes(i.stage)),
   ];
   for (const item of older.filter((i) => !waiting[i.number])) {
-    const first = (await shippedBy(gh, item))[0];
-    if (first) waiting[item.number] = { pull: first.pull, sha: first.sha, at: first.merged_at, ...(item.stage === 'qa' ? {} : { failed: true }) };
+    const shipped = await shippedBy(view, item);
+    const first = landings(shipped)[0] ?? shipped.map(({ pull, sha, merged_at }) => ({ pull, sha, at: merged_at }))[0];
+    if (first) waiting[item.number] = { ...first, ...(item.stage === 'qa' ? {} : { failed: true }) };
     else if (!unplaced.includes(item.number)) unplaced.push(item.number);
   }
 
-  const holders: (Holder & Waiting)[] = [];
+  const whys = new Map<Key, Holder['why']>();
   for (const [key, rec] of Object.entries(waiting)) {
     const item = await gh.findIssue!(key);
     if (item && BACK.includes(item.stage)) {
       rec.failed = true;
-      holders.push({ item: key, ...rec, why: 'failed' });
+      whys.set(key, 'failed');
     } else if (item && unwalked(item)) {
-      holders.push({ item: key, ...rec, why: rec.failed ? 'fix not walked' : 'not walked' });
+      whys.set(key, rec.failed ? 'fix not walked' : 'not walked');
     } else {
       // A verdict stands, or the owner moved it on (Done, Canceled, Backlog), or it is gone.
       delete waiting[key];
     }
   }
-  holders.sort((a, b) => a.at.localeCompare(b.at));
-
   let verified: Verified | null = null;
   try {
+    const oldest = () => Object.keys(waiting).sort((a, b) => waiting[a]!.at.localeCompare(waiting[b]!.at))[0];
+    // A record of a merge into a project's branch, whose commit is not on the base branch: the project's PR had not merged
+    // when it was made, or it is from before this looked for one. The one that would hold is put right, and so on until
+    // one is, or has no merge of the project yet.
+    let onBranch = false;
+    for (let key = oldest(); key; key = oldest()) {
+      onBranch = intoProject(await view.pull(waiting[key]!.pull));
+      const first = onBranch ? landings(await shippedBy(view, (await gh.findIssue!(key))!))[0] : null;
+      if (!first) break;
+      waiting[key] = { ...waiting[key]!, ...first };
+    }
+    const holders: (Holder & Waiting)[] = Object.entries(waiting).map(([key, rec]) => ({ item: key, ...rec, why: whys.get(key)! })).sort((a, b) => a.at.localeCompare(b.at));
     const head = (await gh.commit(BASE_BRANCH)).sha;
     // How many items hold it, by why: every one, where `heldBy` names only the first of them.
     const counts: Verified['counts'] = {};
@@ -132,7 +150,7 @@ export async function trackVerified(
     } else {
       const first = holders[0]!;
       const sha = first.sha ?? (await gh.pull(first.pull)).merge_commit_sha;
-      const commit = (await gh.commit(sha!)).parents[0]!.sha;
+      const commit = onBranch ? (await gh.compare(head, sha!)).merge_base_commit!.sha : (await gh.commit(sha!)).parents[0]!.sha;
       verified = { commit, behind: (await gh.compare(commit, head)).ahead_by, ...base };
     }
   } catch (e) {

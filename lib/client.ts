@@ -25,6 +25,7 @@ export interface ClientReads {
   // Pull requests, from the host
   openPulls(): Promise<PullRequest[]>;
   closedPulls(): Promise<PullRequest[]>;
+  pullsFrom: CodeHost['pullsFrom'];
   pull(n: number): Promise<PullRequest>;
   reviews(n: number): Promise<Review[]>;
   checks(sha: string): Promise<CheckRun[]>;

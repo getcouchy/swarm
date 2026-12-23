@@ -24,6 +24,7 @@ const pr = (number, extra = {}) => ({
 /** GitHub's answers, by method and path (the query's page and per_page aside): what each list holds on its first page. */
 const ANSWERS: Record<string, Untyped> = {
   'GET /repos/o/r/pulls?state=open&sort=created&direction=asc': [pr(40), pr(41, { draft: true })],
+  'GET /repos/o/r/pulls?state=closed&base=main&head=o%3Aproject%2FP-1%2Fa&sort=created&direction=desc': [pr(38, { state: 'closed', merged_at: '2026-11-01T12:00:00Z', merge_commit_sha: 'm38' })],
   'GET /repos/o/r/pulls?state=closed&sort=updated&direction=desc': [pr(39, { state: 'closed', merged_at: '2026-11-29T12:00:00Z', merge_commit_sha: 'm39' })],
   'GET /repos/o/r/pulls/40': pr(40),
   'GET /repos/o/r/pulls/40/reviews': [{ id: 1, user: user('grok-bot[bot]', 'Bot'), body: 'Looks right.', state: 'COMMENTED', submitted_at: '2026-11-29T11:00:00Z', commit_id: 'sha40' }],
@@ -102,6 +103,7 @@ async function hostContract(make: (opts: { fetchImpl: typeof fetch; dryRun?: boo
   assert.deepEqual(open.map((p) => [p.number, p.head.sha, p.base.ref, p.draft, p.labels.map((l) => l.name)]), [[40, 'sha40', 'main', false, ['swarm/pr']], [41, 'sha41', 'main', true, ['swarm/pr']]]);
   assert.equal(host.rateLimitRemaining(), 4990, 'what the last response said');
   assert.deepEqual((await host.closedPulls()).map((p) => [p.number, p.merged_at, p.merge_commit_sha]), [[39, '2026-11-29T12:00:00Z', 'm39']]);
+  assert.deepEqual((await host.pullsFrom('project/P-1/a')).map((p) => [p.number, p.merge_commit_sha]), [[38, 'm38']], 'asked by its branch, so however old');
   assert.equal((await host.pull(40)).title, 'PR 40');
   const reviews = await host.reviews(40);
   assert.deepEqual(reviews.map((r) => [r.state, r.user?.login, r.submitted_at]), [['COMMENTED', 'grok-bot[bot]', '2026-11-29T11:00:00Z']]);

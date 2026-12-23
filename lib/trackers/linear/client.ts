@@ -86,7 +86,7 @@ const groupTaken = (e: LinearError) => e.errors?.find((x) => /not exclusive/i.te
 
 const ITEM = `id identifier title description priority url createdAt updatedAt
   state { id name type } labels(first: 20) { nodes { id name retiredAt parent { name } } } parent { id } cycle { id isActive } project { id name slugId identifier url }`;
-const COMMENT = 'id body createdAt updatedAt';
+const COMMENT = 'id body createdAt updatedAt user { id }';
 const PROJECT = `id slugId identifier name url status { name }
   documents(first: 1, filter: { title: { eq: $title } }) { nodes { id url content updatedAt } }`;
 
@@ -106,6 +106,11 @@ interface IssueNode {
   cycle: { id: string; isActive: boolean } | null;
   project: { id: string; name?: string; slugId?: string; identifier?: string; url?: string } | null;
 }
+
+/** What `COMMENT` asks for: `user` is null where an integration or a deleted account wrote it. */
+interface CommentNode { id: string; body?: string | null; createdAt: string; updatedAt: string; user?: { id: string } | null }
+/** The account this client acts as: `app` for an OAuth app, false for a person's own key. */
+interface Viewer { id: string; app?: boolean }
 
 /** What `PROJECT` asks for. */
 interface ProjectNode {
@@ -492,9 +497,9 @@ export function linearClient({
   };
 
   const commentIds = new Set<string>();
-  const shapeComment = (raw: { id: string; body?: string | null; createdAt: string; updatedAt: string }) => {
+  const shapeComment = (raw: CommentNode, viewer?: Viewer) => {
     commentIds.add(raw.id);
-    return { id: raw.id, body: raw.body ?? '', created_at: raw.createdAt, updated_at: raw.updatedAt };
+    return { id: raw.id, body: raw.body ?? '', created_at: raw.createdAt, updated_at: raw.updatedAt, mine: Boolean(viewer?.id) && raw.user?.id === viewer?.id };
   };
 
   // Every blocking relation there is, read once: `next` and the sweep ask about every
@@ -589,14 +594,15 @@ export function linearClient({
     },
     comments: async (key) => {
       const item = await need(key);
-      return (await pages<{ id: string; body?: string | null; createdAt: string; updatedAt: string }>(`query($id: String!, $after: String) { issue(id: $id) { comments(first: 100, after: $after) { nodes { ${COMMENT} } pageInfo { hasNextPage endCursor } } } }`,
-        { id: item.id }, (d) => d.issue.comments)).map(shapeComment).sort((a, b) => a.created_at.localeCompare(b.created_at));
+      let viewer: Viewer | undefined; // who this client acts as, asked in the same request
+      return (await pages<CommentNode>(`query($id: String!, $after: String) { issue(id: $id) { comments(first: 100, after: $after) { nodes { ${COMMENT} } pageInfo { hasNextPage endCursor } } } viewer { id app } }`,
+        { id: item.id }, (d) => { viewer = d.viewer; return d.issue.comments; })).map((c) => shapeComment(c, viewer)).sort((a, b) => a.created_at.localeCompare(b.created_at));
     },
     comment: async (key, md) => {
       const item = await need(key);
       const raw = (await gql(`mutation($input: CommentCreateInput!) { commentCreate(input: $input) { comment { ${COMMENT} } } }`,
         { input: { issueId: item.id, body: md } }, { write: true }))?.commentCreate.comment;
-      return raw ? shapeComment(raw) : null;
+      return raw ? { ...shapeComment(raw), mine: true } : null;
     },
     ownsComment: (id) => commentIds.has(id),
     editComment: async (id, md) => {
@@ -605,11 +611,13 @@ export function linearClient({
     },
     labelEvents: async (key) => {
       const item = await need(key);
-      const history = await pages<{ createdAt: string; addedLabels?: LabelNode[] | null; removedLabels?: LabelNode[] | null }>(`query($id: String!, $after: String) { issue(id: $id) { history(first: 100, after: $after) {
-        nodes { createdAt addedLabels { name parent { name } } removedLabels { name parent { name } } } pageInfo { hasNextPage endCursor } } } }`, { id: item.id }, (d) => d.issue.history);
+      let viewer: Viewer | undefined;
+      const history = await pages<{ createdAt: string; actor?: { id: string } | null; addedLabels?: LabelNode[] | null; removedLabels?: LabelNode[] | null }>(`query($id: String!, $after: String) { issue(id: $id) { history(first: 100, after: $after) {
+        nodes { createdAt actor { id } addedLabels { name parent { name } } removedLabels { name parent { name } } } pageInfo { hasNextPage endCursor } } } viewer { id app } }`, { id: item.id }, (d) => { viewer = d.viewer; return d.issue.history; });
+      const mine = (h: { actor?: { id: string } | null }) => Boolean(viewer?.app) && h.actor?.id === viewer?.id;
       return history.flatMap((h) => [
-        ...(h.addedLabels ?? []).map((l) => ({ event: 'labeled' as const, label: { name: protocolName(l) }, created_at: h.createdAt })),
-        ...(h.removedLabels ?? []).map((l) => ({ event: 'unlabeled' as const, label: { name: protocolName(l) }, created_at: h.createdAt })),
+        ...(h.addedLabels ?? []).map((l) => ({ event: 'labeled' as const, label: { name: protocolName(l) }, created_at: h.createdAt, mine: mine(h) })),
+        ...(h.removedLabels ?? []).map((l) => ({ event: 'unlabeled' as const, label: { name: protocolName(l) }, created_at: h.createdAt, mine: mine(h) })),
       ]).sort((a, b) => a.created_at.localeCompare(b.created_at));
     },
     relations,

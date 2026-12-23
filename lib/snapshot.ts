@@ -17,6 +17,8 @@ const IS = Symbol('snapshot');
 // The reads a snapshot remembers, each with the key that tells its calls apart.
 const READS = {
   openPulls: () => '',
+  closedPulls: () => '',
+  pullsFrom: (branch: string) => branch,
   openIssues: (labels: string[] = []) => labels.join('\n'),
   inQA: () => '',
   subIssues: (ref: unknown, depth?: number) => `${ref}|${depth ?? ''}`,

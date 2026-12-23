@@ -7,8 +7,10 @@
 // that came back from QA. It gates no merge.
 //
 // Whether an item still waits is read from its labels alone (rules.ts,
-// waitsForUiReview), so finding the work costs no request per item. The pull
-// requests that shipped an item are read only for the one a job is about.
+// waitsForUiReview). The pull requests that shipped an item are read for the
+// one a job is about, and for each that waits in a project: its work may be on
+// the project's branch alone, where there is nothing to walk yet. Each is read
+// once in a command, and so are a project's own.
 //
 // The order is by the sweep's record of each item's merge (verified.ts), the
 // oldest first: that item holds the verified commit, so walking it is what
@@ -20,7 +22,7 @@ import {
   BASE_BRANCH, UI_VERDICTS, hoursSince, labelNames, providers, refText, requestKind, uiVerdictLabel, uiVerdictLabels, uiVerdictMarker,
   waitsForUiReview,
 } from '../rules.ts';
-import { PASSED, age, passedOver, shippedBy, url } from '../work.ts';
+import { PASSED, age, lastLanding, passedOver, shippedBy, unlanded, url } from '../work.ts';
 import { waitingSince } from '../verified.ts';
 import { isKey } from '../trackers/index.ts';
 import { FunctionUsage } from './usage.ts';
@@ -29,6 +31,7 @@ import { completion, inputs } from '../args.ts';
 import type { UiReviewOffer } from './jobs.ts';
 import type { ReadView } from '../client.ts';
 import type { WorkItem } from '../trackers/types.ts';
+import type { Landing, Shipped } from '../work.ts';
 import type { Candidate, Skipped, Takeable, SwarmFunction } from './types.ts';
 
 const NAME = 'ui-review';
@@ -66,11 +69,23 @@ async function waiting(view: ReadView): Promise<WorkItem[]> {
   return [...recorded, ...items.filter((i) => !since(i))];
 }
 
+/** What says an item's work can't be walked yet: it is on its project's branch, and no merge of the project has it. Null for any other. */
+function notShipped(shipped: Shipped[]): string | null {
+  const pending = unlanded(shipped);
+  return pending && `#${pending.pull} merged into its project's branch, and no merged pull request from that branch into ${BASE_BRANCH} is found since: its work isn't known to be there to walk`;
+}
+
+/** The merge a walk must have in it, as a job and a refusal name it: the item's own, or the project's that shipped it. */
+const merge = ({ pull }: Landing, shipped: Shipped[]) => {
+  const own = shipped.findLast((s) => s.landed?.pull === pull)!.pull;
+  return own === pull ? `#${pull}, its last merge` : `#${pull}, its project's, which shipped its last merge, #${own}`;
+};
+
 /** The job for one item that waits: what shipped it, and how to walk it. */
 async function offerFor(view: ReadView, item: WorkItem): Promise<UiReviewOffer> {
   const shipped = await shippedBy(view, item);
-  const last = shipped.at(-1);
-  const on = last?.sha ? `${BASE_BRANCH} at or after ${last.sha.slice(0, 7)} (#${last.pull}, its last merge)` : BASE_BRANCH;
+  const last = lastLanding(shipped);
+  const on = last?.sha ? `${BASE_BRANCH} at or after ${last.sha.slice(0, 7)} (${merge(last, shipped)})` : BASE_BRANCH;
   return {
     job: NAME, issue: item.number, title: item.title, ...url(item), labels: labelNames(item),
     shipped: shipped.map(({ pull, url: at, merged_at }) => ({ pull, url: at, merged_at })),
@@ -109,9 +124,17 @@ export default {
         skipped.push({ ref: item.number, why: PASSED, focus: null });
         continue;
       }
-      // Never two roles on the same work. A ui tick writes no PR, so this reads nothing for one.
-      if (ctx.wrote.size && (await shippedBy(view, item)).some((p) => ctx.wrote.has(p.pull))) {
-        skipped.push({ ref: item.number, why: 'this session wrote a pull request that closes it', focus: null });
+      let why: string | null = null;
+      try {
+        // Never two roles on the same work. A ui tick writes no PR, so this reads nothing for one.
+        if (ctx.wrote.size && (await shippedBy(view, item)).some((p) => ctx.wrote.has(p.pull))) why = 'this session wrote a pull request that closes it';
+        // Work on its project's branch alone, which done would refuse. Read only for an item in a project.
+        else if (item.project) why = notShipped(await shippedBy(view, item));
+      } catch (e) {
+        why = `its pull requests can't be read (${(e as Error).message})`; // that item's trouble, not the others'
+      }
+      if (why) {
+        skipped.push({ ref: item.number, why, focus: null });
         continue;
       }
       const isMine = held.includes(ctx.me);
@@ -127,8 +150,9 @@ export default {
    * `done <key> --as=ui-review --verdict=… --at=<commit> --body=<file>`: the
    * verdict as a comment that ends with the agent's marker, its label in place
    * of any earlier one, a failed item back to Todo, and the lock off. Refused
-   * for a commit that lacks the item's last merge: a stale checkout can't pass
-   * new work.
+   * for a commit that lacks the item's last merge into the base branch, its
+   * project's where it shipped with that (work.ts, lastLanding): a stale
+   * checkout can't pass new work.
    */
   complete: completion(DONE, async (ref, { verdict, at, body }, { client, me, readFile = readFileSync }) => {
     if (!isKey(ref)) throw new FunctionUsage(`done --as=${NAME} is for a merged work item (ABC-12), not pull request ${ref}: a ui-review walks what merged.`);
@@ -139,7 +163,10 @@ export default {
     if (item.stage !== 'qa' || requestKind(item)) throw new FunctionUsage(`${ref} is not merged work in Review (it is in ${item.stage}${requestKind(item) ? `, and waits for ${requestKind(item)}` : ''}): there is nothing to give a verdict on.`);
     const others = providers(item).filter((p) => p !== me);
     if (others.length) throw new FunctionUsage(`${ref} is held by ${others.join(', ')}: its walk is theirs.`);
-    const last = (await shippedBy(client, item)).at(-1);
+    const shipped = await shippedBy(client, item);
+    const early = notShipped(shipped);
+    if (early) throw new FunctionUsage(`${ref} can't be given a verdict yet: ${early}.`);
+    const last = lastLanding(shipped);
     if (last?.sha && client.contains) {
       let has: boolean;
       try {
@@ -148,7 +175,7 @@ export default {
         if ((e as { status?: number }).status !== 404) throw e;
         throw new FunctionUsage(`--at=${at}: ${client.repo} has no such commit.`);
       }
-      if (!has) throw new FunctionUsage(`--at=${at} doesn't contain #${last.pull}, the last pull request merged for ${ref} (${last.sha.slice(0, 7)}): walk it on ${BASE_BRANCH} at or after that commit.`);
+      if (!has) throw new FunctionUsage(`--at=${at} doesn't contain ${last.sha.slice(0, 7)} (${merge(last, shipped)}), so it lacks work of ${ref}: walk it on ${BASE_BRANCH} at or after that commit.`);
     }
     await client.comment(ref, `${text}\n\n${uiVerdictMarker(me, verdict, at)}`);
     // The group takes one label, so the earlier verdict comes off first.
