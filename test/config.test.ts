@@ -38,6 +38,7 @@ test('config: with no file, the protocol\'s defaults and no repository', () => {
   assert.deepEqual(cfg.linear.groups, { agent: 'swarm-agent', protocol: 'swarm', repo: 'repo' });
   assert.deepEqual(cfg.repos, []);
   assert.equal(cfg.bots.prefix, null, 'no bot counts as an agent until a prefix is set');
+  assert.deepEqual(cfg.bots.allow, [], 'no extra bots are allowed by default');
   assert.deepEqual(cfg.tick, { minutes: 20, ceiling: 45 });
   assert.equal(DEFAULTS.linear.groups.agent, null, 'resolving never changes the defaults');
 });
@@ -95,6 +96,12 @@ test('config: a mistake is named, not ignored', () => {
   bad({ repos: ['app'] }, /repos\[0\] must be owner\/name/);
   bad({ tick: { minutes: 50, ceiling: 45 } }, /tick\.ceiling/);
   bad({ bots: { prefix: 'Acme' } }, /bots\.prefix/);
+  bad({ bots: { allow: 'orca-couchy-*' } }, /bots\.allow/);
+  bad({ bots: { allow: ['*'] } }, /bots\.allow/);
+  bad({ bots: { allow: ['Orca-*'] } }, /bots\.allow/);
+  bad({ bots: { allow: ['agent-calcifer-1[bot]'] } }, /bots\.allow/);
+  bad({ bots: { allow: [''] } }, /bots\.allow/);
+  assert.deepEqual(resolveConfig({ bots: { allow: ['orca-couchy-*', 'agent-calcifer-1'] } }).bots.allow, ['orca-couchy-*', 'agent-calcifer-1']);
   bad({ merge: { method: 'yolo' } }, /merge\.method/);
 });
 
@@ -137,7 +144,7 @@ test('config: the tools read another deployment\'s settings', () => {
       hold: r.HOLD, lock: r.AGENT_PREFIX, base: r.BASE_BRANCH,
       holders: r.providers(pr(['bots/agent/codex', 'bot/claude', 'swarm/agent/grok'])),
       old: r.canonical('on-hold'),
-      bot: [r.agentFromLogin('acme-codex[bot]'), r.agentFromLogin('couchy-codex[bot]')],
+      bot: [r.agentFromLogin('acme-codex[bot]'), r.agentFromLogin('couchy-codex[bot]'), r.agentFromLogin('orca-couchy-reviewer[bot]')],
       qa: [r.needsQA(pr(['ui'])), r.needsQA(pr([]))],
       place: l.linearPlace('bots/agent/codex'), name: l.protocolName({ name: 'needs-sim', parent: { name: 'bots' } }),
       teams: l.DEFAULT_TEAMS,
@@ -149,7 +156,7 @@ test('config: the tools read another deployment\'s settings', () => {
     hold: 'bots/wait', lock: 'bots/agent/', base: 'trunk',
     holders: ['claude', 'codex'], // the old prefix is read; another deployment's label is not a lock
     old: 'bots/wait',
-    bot: ['codex', null],
+    bot: ['codex', null, null],
     qa: [true, true], // no label skips QA here, so everything is walked
     place: { group: 'bots-agent', child: 'codex' }, name: 'bots/needs/sim',
     teams: 'acme/app=APP,acme/api=API',
@@ -161,6 +168,23 @@ test('config: the tools read another deployment\'s settings', () => {
       [false, ['never to trunk', 'clean trunk', 'origin/trunk']],
     ],
   });
+});
+
+test('config: bots.allow works on its own when bots.prefix is unset', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'swarm-config-bots-'));
+  const file = join(dir, 'orca.json');
+  writeFileSync(file, JSON.stringify({ bots: { prefix: null, allow: ['orca-couchy-*', 'agent-calcifer-1'] } }));
+  const script = `
+    const r = await import(${JSON.stringify(join(root, 'lib/rules.ts'))});
+    console.log(JSON.stringify([
+      r.agentFromLogin('orca-couchy-reviewer[bot]'),
+      r.agentFromLogin('agent-calcifer-1[bot]'),
+      r.agentFromLogin('couchy-codex[bot]'),
+      r.agentFromLogin('cubic-dev-ai[bot]'),
+    ]));`;
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], { env: { PATH: process.env.PATH, SWARM_CONFIG: file }, encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(JSON.parse(run.stdout), ['orca-couchy-reviewer', 'agent-calcifer-1', null, null]);
 });
 
 test('config: roles are the settings\', checked, and a file\'s replace the defaults whole', () => {

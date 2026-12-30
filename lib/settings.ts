@@ -115,7 +115,7 @@ export interface Settings {
   tick: TickTimes;
   sweep: SweepSettings;
   suppressions: SuppressionsSettings;
-  bots: { prefix: string | null; org: string | null; env: string };
+  bots: { prefix: string | null; allow: string[]; org: string | null; env: string };
   host: string;
   tracker: string;
   linear: {

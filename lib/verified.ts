@@ -9,7 +9,7 @@
 // next), and lets go of it when a verdict stands again or the owner moves the
 // item on. `agent.ts verified` reads what the last run wrote.
 
-import { BASE_BRANCH, DESK, isReady, labelNames, refText, refsOf, requestKind, uiVerdict, uiVerdictLabel } from './rules.ts';
+import { BASE_BRANCH, DESK, isReady, labelNames, refText, refsOf, uiVerdict, uiVerdictLabel, waitsForUiReview } from './rules.ts';
 import { landings, shippedBy, unlanded } from './work.ts';
 import { intoProject } from './projects.ts';
 import { snapshot } from './snapshot.ts';
@@ -76,8 +76,8 @@ export function recordMerges(stored: string, merges: Merge[]): string {
   return [...stored.split('\n').filter((l) => !/^<!-- swarm-waiting: /.test(l.trim())), ...verifiedMarkers({ waiting })].join('\n');
 }
 
-/** Whether merged work in Review has no verdict standing on it: it holds the verified commit, the owner's own included. */
-const unwalked = (item: WorkItem) => item.stage === 'qa' && !requestKind(item) && !uiVerdict(item);
+/** Whether merged work in Review waits for a ui-review without a verdict standing (excludes `swarm/hands-off`, matching waitsForUiReview). */
+const unwalked = (item: WorkItem) => waitsForUiReview(item);
 
 /**
  * What a run makes of the merges. `stored`: the desk's state from the last
