@@ -54,7 +54,7 @@ test('the oldest merge that waits holds it: unwalked, failed, or fixed and not w
       'COU-3': item('COU-3', 'unstarted', ['qa-verdict/fail']), // failed before the records began
       'COU-5': item('COU-5', 'qa'), // in Review since before the records began
       'COU-6': item('COU-6', 'qa'), // nothing merged is linked to it
-      'COU-7': item('COU-7', 'qa', ['swarm/hands-off']), // the owner's own walk still holds what is built
+      'COU-7': item('COU-7', 'qa', ['swarm/hands-off']), // hands-off is excluded from unwalked, matching waitsForUiReview
     },
     shipped: { 'COU-3': [[40, 'COU-3', 50]], 'COU-5': [[58, 'COU-5', 30], [59, 'COU-5', 20]], 'COU-7': [[61, 'COU-7', 5]] },
   });
@@ -62,17 +62,16 @@ test('the oldest merge that waits holds it: unwalked, failed, or fixed and not w
   assert.deepEqual(first.waiting, {
     'COU-1': { pull: 60, sha: 'm60', at: ago(10) },
     'COU-5': { pull: 58, sha: 'm58', at: ago(30) },
-    'COU-7': { pull: 61, sha: 'm61', at: ago(5) },
     'COU-3': { pull: 40, sha: 'm40', at: ago(50), failed: true },
   });
   assert.deepEqual([first.verified.commit, first.verified.behind], ['before-m40', 23], 'the commit before the oldest waiting merge');
   assert.deepEqual(first.verified.heldBy, [
     { item: 'COU-3', pull: 40, why: 'failed' }, { item: 'COU-5', pull: 58, why: 'not walked' },
-    { item: 'COU-1', pull: 60, why: 'not walked' }, { item: 'COU-7', pull: 61, why: 'not walked' },
+    { item: 'COU-1', pull: 60, why: 'not walked' },
   ]);
   assert.deepEqual(first.verified.unplaced, ['COU-6']);
-  assert.deepEqual(first.verified.counts, { failed: 1, 'not walked': 3 });
-  assert.deepEqual(first.lines, ['`main` is verified up to `before-`, 23 merges behind its head. COU-3 holds it (#40, failed), and 3 more items wait behind it. COU-6 waits for a walk with no merged pull request linked, so it holds nothing.']);
+  assert.deepEqual(first.verified.counts, { failed: 1, 'not walked': 2 });
+  assert.deepEqual(first.lines, ['`main` is verified up to `before-`, 23 merges behind its head. COU-3 holds it (#40, failed), and 2 more items wait behind it. COU-6 waits for a walk with no merged pull request linked, so it holds nothing.']);
 
   // The fix for COU-3 merges and it is back in Review: its first merge still holds, until the fix is walked.
   // COU-1 passes. The owner sends COU-5 back by hand, with no label: it failed all the same.
@@ -81,17 +80,35 @@ test('the oldest merge that waits holds it: unwalked, failed, or fixed and not w
   gh.items['COU-5'].stage = 'started';
   const second = await trackVerified(gh, { stored: stored(first), merges: [merge('COU-3', 70, 1)], now: NOW });
   assert.deepEqual(second.verified.heldBy, [
-    { item: 'COU-3', pull: 40, why: 'fix not walked' }, { item: 'COU-5', pull: 58, why: 'failed' }, { item: 'COU-7', pull: 61, why: 'not walked' },
+    { item: 'COU-3', pull: 40, why: 'fix not walked' }, { item: 'COU-5', pull: 58, why: 'failed' },
   ]);
   assert.deepEqual(second.lines, [], 'the commit hasn\'t moved, so nothing new to log');
 
-  // COU-3's fix passes; the owner moves COU-5 to Backlog and COU-7 to Done: each lets go.
+  // COU-3's fix passes; the owner moves COU-5 to Backlog: each lets go.
   gh.items['COU-3'].labels = L('qa-verdict/partial');
   gh.items['COU-5'].stage = 'backlog';
-  gh.items['COU-7'].stage = 'completed';
   gh.items['COU-6'].labels = L('qa-verdict/not-judged');
   const third = await trackVerified(gh, { stored: stored(second), now: NOW });
   assert.deepEqual([third.waiting, third.verified.commit, third.verified.heldBy, third.verified.unplaced], [{}, 'head000aaa', [], []]);
+});
+
+test('swarm/hands-off items in Review do not pin the verified commit, and adding it releases an existing holder', async () => {
+  const gh = repo({
+    items: {
+      'COU-1': item('COU-1', 'qa'),
+      'COU-2': item('COU-2', 'qa', ['swarm/hands-off']),
+      'COU-3': item('COU-3', 'qa', ['swarm/hands-off']), // no linked merge either
+    },
+    shipped: { 'COU-1': [[60, 'COU-1', 10]], 'COU-2': [[50, 'COU-2', 40]] },
+  });
+  const first = await trackVerified(gh, { now: NOW });
+  assert.deepEqual(first.waiting, { 'COU-1': { pull: 60, sha: 'm60', at: ago(10) } });
+  assert.deepEqual([first.verified.commit, first.verified.heldBy, first.verified.unplaced], ['before-m60', [{ item: 'COU-1', pull: 60, why: 'not walked' }], []]);
+
+  // Adding swarm/hands-off to COU-1 releases its existing waiting record and unpins verified.
+  gh.items['COU-1'].labels = L('swarm/hands-off');
+  const second = await trackVerified(gh, { stored: stored(first), now: NOW });
+  assert.deepEqual([second.waiting, second.verified.commit, second.verified.heldBy, second.verified.unplaced], [{}, 'head000aaa', [], []]);
 });
 
 test('a second merge for an item that waits doesn\'t move its record forward', async () => {

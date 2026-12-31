@@ -174,8 +174,16 @@ export const isReviewOnly = (pr: Labelled) => !handsOff(pr) && labelNames(pr).in
  */
 export const isSwarmPull = (pr: Labelled) => !handsOff(pr) && !isReviewOnly(pr) && (labelNames(pr).includes(SWARM_PR) || providers(pr).length > 0);
 
-/** Whether agents review a PR: the swarm's own, or a person's marked review-only. */
-export const isReviewable = (pr: Labelled) => isSwarmPull(pr) || isReviewOnly(pr);
+/** Whether a PR was opened by one of the deployment's known agent/build bots. */
+export const isBotPull = (pr: Pick<Pull, 'user'>) => Boolean(agentFromLogin(pr.user?.login));
+
+/**
+ * Whether agents review a PR (and the `reviewed` gate holds it): the swarm's
+ * own, a person's marked `swarm/review-only`, or a non-draft PR opened by one
+ * of the deployment's known bots (unless `swarm/hands-off`).
+ */
+export const isReviewable = (pr: Labelled & Pick<Pull, 'user' | 'draft'>) =>
+  isSwarmPull(pr) || isReviewOnly(pr) || (!handsOff(pr) && !pr.draft && isBotPull(pr));
 
 /** Whether `me` may start work on an item: nobody else is on it now. */
 export const freeFor = (item: Labelled, me: string) => providers(item).every((p) => p === me);
@@ -415,14 +423,34 @@ export function whyNotBreakdown(item: Item): string | null {
   return null;
 }
 
-// An agent's own GitHub App is named `<bots.prefix><agent>` (scripts/bots.ts). With
-// no prefix set, no bot is an agent's.
-// The prefix is letters, digits and hyphens (config.ts checks), so it needs no escaping.
-const BOT_LOGIN = config.bots.prefix ? new RegExp(String.raw`^${config.bots.prefix}([a-z0-9-]+)\[bot\]$`) : null;
+// An agent's own GitHub App is named `<bots.prefix><agent>` (scripts/bots.ts),
+// or matches an entry in `bots.allow` (exact slug or `<prefix>*`). With neither
+// set, no bot is an agent's.
+const BOT_SUFFIX = /^([a-z0-9-]+)\[bot\]$/i;
+const BOT_ALLOW = config.bots.allow.map((pattern) =>
+  pattern.endsWith('*')
+    ? { prefix: pattern.slice(0, -1), exact: null }
+    : { prefix: null, exact: pattern },
+);
 
-/** An agent's own bot login, `acme-codex[bot]` (see scripts/bots.ts), → `codex`; null for any other login. */
+/**
+ * An agent's own bot login (`acme-codex[bot]` → `codex`, or a `bots.allow`
+ * match like `orca-couchy-reviewer[bot]` → `orca-couchy-reviewer`,
+ * `agent-calcifer-1[bot]` → `agent-calcifer-1`); null for any other login.
+ */
 export function agentFromLogin(login: string | null | undefined): string | null {
-  return BOT_LOGIN?.exec(login ?? '')?.[1] ?? null;
+  const m = BOT_SUFFIX.exec(login ?? '');
+  if (!m) return null;
+  const slug = m[1]!.toLowerCase();
+  if (config.bots.prefix && slug.startsWith(config.bots.prefix)) {
+    const rest = slug.slice(config.bots.prefix.length);
+    if (rest) return rest;
+  }
+  for (const rule of BOT_ALLOW) {
+    if (rule.exact !== null && slug === rule.exact) return slug;
+    if (rule.prefix !== null && slug.startsWith(rule.prefix) && slug.length > rule.prefix.length) return slug;
+  }
+  return null;
 }
 
 // `<!-- agent: codex -->`; with the review's verdict, `<!-- agent: codex verdict: ok -->`;
@@ -636,7 +664,7 @@ export function independentReviews<R extends ReviewLike>(pr: Pull, reviews: R[])
     if (r.state === 'PENDING' || r.state === 'DISMISSED' || isApproval(r)) return false;
     if (!trustedAuthor(r)) return false;
     if (r.user?.type === 'Bot' && !agentFromLogin(r.user.login)) return false;
-    return reviewProvider(r) ? true : r.user?.login !== pr.user?.login;
+    return reviewProvider(r) ? true : r.user?.login?.toLowerCase() !== pr.user?.login?.toLowerCase();
   });
 }
 

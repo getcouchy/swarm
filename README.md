@@ -137,7 +137,7 @@ two can't disagree.
 | `tick` | a tick's limit and ceiling, in minutes |
 | `sweep` | when the sweep frees a lock and reports what is overdue |
 | `suppressions` | the home repository's lint suppressions `file`, which the sweep reports per rule (`swarm_eslint_suppressions`, [docs/metrics.md](docs/metrics.md)); the `escapeLabel` a pull request carries to keep a suppressed file's count; and `stallDays`, how long a rule's total stays flat, while such pull requests merge, before the desk says it stalls. With no file, nothing is read |
-| `bots` | the prefix of each agent's GitHub App, its org, and the first word of its sandbox's variables |
+| `bots` | the prefix of each agent's GitHub App (`prefix`), additional trusted bot app names or `<prefix>*` patterns (`allow`), its org (`org`), and the first word of its sandbox's variables (`env`) |
 | `host` | where the pull requests are: `github`, the one code host there is |
 | `tracker`, `linear` | where the work items are; for Linear, each repository's team, the label groups, and `linear.states`: which of the team's states each of the swarm's stages is. `qa`, `needsHuman` and `codeComplete` name a state each; `backlog`, `unstarted`, `started`, `completed` and `cancelled` follow Linear's types of state whatever the team calls them, and take a name only where the first state of the type is the wrong one. `PROTOCOL.md`, `TICK.md` and `ARCHITECT.md` call each stage by the name given here, and one of those five left out by the name Linear gives a new team's (Backlog, Todo, In Progress, Done, Canceled) |
 | `moved`, `notes` | a file of what moved work items used to be called, and a directory of this deployment's own paragraphs for the documents |

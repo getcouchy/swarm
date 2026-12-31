@@ -23,7 +23,7 @@
 
 import { hostFromEnv } from '../lib/hosts/index.ts';
 import { pushRun } from '../lib/metrics.ts';
-import { APPROVAL, REVIEWED, checkToWaitFor, handsOff, isApproval, isReviewable, isSwarmPull, lastVerdict, markerIn, reviewedStatus } from '../lib/rules.ts';
+import { APPROVAL, REVIEWED, agentFromLogin, checkToWaitFor, handsOff, isApproval, isReviewable, isSwarmPull, lastVerdict, markerIn, reviewedStatus } from '../lib/rules.ts';
 import { autoMergeWanted, keepAutoMerge, toolsKeepAutoMerge } from '../lib/automerge.ts';
 import { rolesFrom } from '../lib/roles/index.ts';
 import type { Roles } from '../lib/roles/index.ts';
@@ -77,17 +77,18 @@ export async function status(
 async function approvalLine(gh: CodeHost, pr: PullRequest, reviews: Review[], gate: string): Promise<string> {
   if (!isReviewable(pr) || handsOff(pr)) return '';
   try {
+    const isAgentReview = (r: Review) => Boolean(markerIn(r.body)?.verdict || agentFromLogin(r.user?.login));
     const last = lastVerdict(pr, reviews);
     if (last?.verdict === 'changes') {
-      // The swarm's approvals: this job's and the agents' own. A person's stays theirs.
-      const ours = reviews.filter((r) => isApproval(r) || (r.state === 'APPROVED' && markerIn(r.body)?.verdict));
+      // The swarm's approvals: this job's and the agents' own (marked or from a trusted bot). A person's stays theirs.
+      const ours = reviews.filter((r) => isApproval(r) || (r.state === 'APPROVED' && isAgentReview(r)));
       for (const r of ours) await gh.dismissReview(pr.number, r.id, 'The latest review asks for changes.');
       return ours.length ? `; ${ours.length} approval(s) dismissed` : '';
     }
     if (gate !== 'success' || !last) return '';
     // An agent's older change request: GitHub's review rule counts each account's latest review, so a
     // CHANGES_REQUESTED stands, and blocks the merge, until it is dismissed. A person's stays theirs.
-    const stale = reviews.filter((r) => r.state === 'CHANGES_REQUESTED' && markerIn(r.body)?.verdict && r.submitted_at < last.at);
+    const stale = reviews.filter((r) => r.state === 'CHANGES_REQUESTED' && isAgentReview(r) && r.submitted_at < last.at);
     for (const r of stale) await gh.dismissReview(pr.number, r.id, 'A later review verdict is `ok`.');
     const dismissed = stale.length ? `; ${stale.length} change request(s) dismissed` : '';
     if (reviews.some((r) => r.state === 'APPROVED' && r.submitted_at >= last.at)) return dismissed;

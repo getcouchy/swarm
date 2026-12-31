@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
-  agentFromLogin, agentOf, refText, markerIn, verdictMarker, lastVerdict, needsReview, whyNotMerge, verdictGate, labelNames, checkToWaitFor, bodyBlockers, claimWinner, closingIssues, fixReasons, independentReviews, canonical, lockLapsed, openParents, pullState, isReviewOnly, isSwarmPull, oldName, providers, linkedPulls, reviewedStatus, requestKind, whyNotClaimable, whyNotBreakdown,
+  agentFromLogin, agentOf, refText, markerIn, verdictMarker, lastVerdict, needsReview, whyNotMerge, verdictGate, labelNames, checkToWaitFor, bodyBlockers, claimWinner, closingIssues, fixReasons, independentReviews, canonical, lockLapsed, openParents, pullState, isBotPull, isReviewOnly, isReviewable, isSwarmPull, oldName, providers, linkedPulls, reviewedStatus, requestKind, whyNotClaimable, whyNotBreakdown,
 } from '../lib/rules.ts';
 import { client as githubClient } from '../lib/hosts/github/client.ts';
 import { LABELS, countLabelled as countLabelledOf, deskBody, migrateLabels as migrateLabelsOf, readCounters, sweep, sweepMetrics as sweepMetricsOf, writeDesk } from '../jobs/sweep.ts';
@@ -238,8 +238,20 @@ test('a review counts when an agent marked it or another account wrote it, never
 
 test('a bot login names its agent', () => {
   assert.equal(agentFromLogin('couchy-claude-2[bot]'), 'claude-2');
+  assert.equal(agentFromLogin('couchy-reviewbot[bot]'), 'reviewbot');
   assert.equal(agentFromLogin('couchy-claude-2'), null);
+  assert.equal(agentFromLogin('couchy-[bot]'), null);
+  assert.equal(agentFromLogin('orca-couchy-reviewer[bot]'), 'orca-couchy-reviewer');
+  assert.equal(agentFromLogin('orca-couchy-builder[bot]'), 'orca-couchy-builder');
+  assert.equal(agentFromLogin('orca-couchy-designer[bot]'), 'orca-couchy-designer');
+  assert.equal(agentFromLogin('Orca-Couchy-Reviewer[bot]'), 'orca-couchy-reviewer');
+  assert.equal(agentFromLogin('orca-couchy-reviewer'), null);
+  assert.equal(agentFromLogin('orca-couchy-[bot]'), null);
+  assert.equal(agentFromLogin('agent-calcifer-1[bot]'), 'agent-calcifer-1');
+  assert.equal(agentFromLogin('agent-calcifer-1'), null);
+  assert.equal(agentFromLogin('agent-calcifer-10[bot]'), null);
   assert.equal(agentFromLogin('cubic-dev-ai[bot]'), null);
+  assert.equal(agentFromLogin('dependabot[bot]'), null);
 });
 
 test('changes requested stop counting once the author pushes', () => {
@@ -889,6 +901,84 @@ test('jobs/reviewed.ts approves what its verdict passes, which an agent may not,
     await status(quiet, p);
     assert.ok(!quiet.log.some((l) => l.startsWith('review')), JSON.stringify(p.labels));
   }
+});
+
+test('Orca bots: unlabelled non-draft bot PRs are gated, human PRs pass, and trusted bot reviews count with or without markers', async () => {
+  const orcaPr = (labels: string[] = [], extra: Untyped = {}): Untyped =>
+    pull(90, labels, { user: { login: 'orca-couchy-builder[bot]', type: 'Bot' }, base: { ref: 'main' }, ...extra });
+  const botReview = (login: string, state: string, body: string, h: number, id = 1) =>
+    ({ id, body, state, user: { login, type: 'Bot' }, submitted_at: ago(h) });
+
+  // Non-draft PRs authored by known bots are reviewable even without swarm/pr or swarm/review-only.
+  for (const login of ['orca-couchy-builder[bot]', 'orca-couchy-designer[bot]', 'agent-calcifer-1[bot]', 'couchy-codex[bot]']) {
+    const pr = pull(90, [], { user: { login, type: 'Bot' } });
+    assert.equal(isBotPull(pr), true, login);
+    assert.equal(isSwarmPull(pr), false, `${login}: unlabelled bot PR is not claimed as a legacy swarm PR`);
+    assert.equal(isReviewable(pr), true, `${login}: gated by reviewed`);
+    assert.equal(reviewedStatus(pr, []).state, 'pending', `${login}: never passes reviewed without a review`);
+  }
+
+  // Draft bot PRs without swarm/pr and swarm/hands-off bot PRs are not gated.
+  assert.equal(isReviewable(orcaPr([], { draft: true })), false, 'unlabelled draft bot PR is not gated');
+  assert.equal(isReviewable(orcaPr(['swarm/hands-off'])), false, 'hands-off wins over bot author');
+  assert.equal(reviewedStatus(orcaPr(['swarm/hands-off']), []).state, 'success');
+
+  // Human-authored PRs and unknown bots without swarm labels still pass reviewed: SUCCESS.
+  const humanPr = pull(91, [], { user: { login: 'erstaples', type: 'User' } });
+  const dependabotPr = pull(92, [], { user: { login: 'dependabot[bot]', type: 'Bot' } });
+  assert.deepEqual([isBotPull(humanPr), isReviewable(humanPr), reviewedStatus(humanPr, []).state], [false, false, 'success']);
+  assert.deepEqual([isBotPull(dependabotPr), isReviewable(dependabotPr), reviewedStatus(dependabotPr, []).state], [false, false, 'success']);
+
+  // Trusted reviewer bots count on swarm/pr AND unlabelled bot PRs with Swarm markers OR native GitHub states.
+  const swarmPr = pull(93, ['swarm/pr'], { user: { login: 'couchy-codex[bot]', type: 'Bot' } });
+  const orcaNativeChanges = botReview('orca-couchy-reviewer[bot]', 'CHANGES_REQUESTED', 'Please fix the null check.', 3, 101);
+  const orcaNativeOk = botReview('orca-couchy-reviewer[bot]', 'APPROVED', 'Looks good now!', 1, 102);
+  const orcaMarkedOk = botReview('orca-couchy-reviewer[bot]', 'COMMENTED', 'Ship it.\n<!-- agent: orca-couchy-reviewer verdict: ok -->', 1, 103);
+  const orcaCommentOnly = botReview('orca-couchy-reviewer[bot]', 'COMMENTED', 'Left a question.', 0.5, 104);
+  const reviewbotNativeOk = botReview('couchy-reviewbot[bot]', 'APPROVED', 'LGTM', 1, 105);
+  const cubicOk = botReview('cubic-dev-ai[bot]', 'APPROVED', 'LGTM <!-- agent: cubic verdict: ok -->', 0.5, 106);
+  const selfUnmarked = botReview('orca-couchy-builder[bot]', 'COMMENTED', 'Addressed comments.', 2, 107);
+
+  assert.equal(reviewedStatus(swarmPr, [orcaMarkedOk]).state, 'success', 'orca reviewer marker counts on swarm/pr');
+  assert.equal(reviewedStatus(swarmPr, [orcaNativeOk]).state, 'success', 'orca reviewer native APPROVED counts on swarm/pr');
+  assert.equal(reviewedStatus(swarmPr, [orcaNativeChanges]).state, 'failure', 'orca reviewer native CHANGES_REQUESTED counts on swarm/pr');
+  assert.equal(reviewedStatus(orcaPr(), [orcaNativeChanges]).state, 'failure', 'unlabelled orca builder PR fails on CHANGES_REQUESTED');
+  assert.equal(reviewedStatus(orcaPr(), [orcaNativeChanges, orcaNativeOk]).state, 'success', 'later native APPROVED passes');
+  assert.equal(reviewedStatus(orcaPr(), [orcaNativeOk, orcaCommentOnly]).state, 'success', 'later plain comment does not clear APPROVED');
+  assert.equal(reviewedStatus(orcaPr(), [orcaCommentOnly]).state, 'pending', 'plain comment alone is not a verdict');
+  assert.equal(reviewedStatus(orcaPr(), [reviewbotNativeOk]).state, 'success', 'couchy-reviewbot native APPROVED counts');
+  assert.equal(reviewedStatus(orcaPr(), [cubicOk]).state, 'pending', 'untrusted bot review is still ignored');
+  assert.equal(independentReviews(orcaPr(), [selfUnmarked]).length, 0, 'author bot unmarked comment is not independent');
+
+  // Latest commit / push ordering works consistently with native bot reviews.
+  assert.deepEqual(fixReasons(orcaPr(), { reviews: [orcaNativeChanges], pushedAt: ago(4) }), ['changes requested']);
+  assert.equal(needsReview(orcaPr(), [orcaNativeChanges], ago(4)), false, 'author has not pushed since changes requested');
+  assert.deepEqual(fixReasons(orcaPr(), { reviews: [orcaNativeChanges], pushedAt: ago(2) }), [], 'push after changes requested clears fix reason');
+  assert.equal(needsReview(orcaPr(), [orcaNativeChanges], ago(2)), true, 'push after changes requested needs re-review');
+  assert.equal(reviewedStatus(orcaPr(), [orcaNativeChanges]).state, 'failure', 'gate stays failure until re-reviewed');
+  assert.equal(needsReview(orcaPr(), [orcaNativeChanges, orcaNativeOk], ago(2)), false, 're-review APPROVED after push clears needsReview');
+
+  // jobs/reviewed.ts end-to-end: gates unlabelled bot PRs, waits for required checks, and dismisses stale bot reviews without markers.
+  const waitingChecks = { sha90: [{ id: 1, name: 'check', status: 'in_progress', conclusion: null, started_at: ago(0.5) }] };
+  const ghWait = fake({ pulls: [orcaPr()], reviews: { 90: [orcaNativeOk] }, required: ['check', 'reviewed'], checks: waitingChecks });
+  assert.equal((await status(ghWait, orcaPr())).state, 'pending', 'unlabelled bot PR waits for required checks too');
+
+  // Later native APPROVED from couchy-reviewbot dismisses orca-couchy-reviewer's stale native CHANGES_REQUESTED (leaving a human's alone).
+  const humanChanges = by({ id: 108, body: 'Hold on', state: 'CHANGES_REQUESTED', user: { login: 'writer', type: 'User' }, submitted_at: ago(3) });
+  const ghOk = fake({ pulls: [orcaPr()], reviews: { 90: [orcaNativeChanges, humanChanges, reviewbotNativeOk] } });
+  const resOk = await status(ghOk, orcaPr());
+  assert.equal(resOk.state, 'success');
+  assert.match(resOk.line, /; 1 change request\(s\) dismissed$/);
+  assert.deepEqual((await ghOk.reviews(90)).map((r) => [r.id, r.state]), [[101, 'DISMISSED'], [108, 'CHANGES_REQUESTED'], [105, 'APPROVED']]);
+
+  // Later native CHANGES_REQUESTED dismisses an earlier native bot APPROVED (leaving a human's alone).
+  const humanOk = by({ id: 109, body: 'LGTM', state: 'APPROVED', user: { login: 'writer', type: 'User' }, submitted_at: ago(4) });
+  const laterChanges = botReview('orca-couchy-reviewer[bot]', 'CHANGES_REQUESTED', 'Found a regression.', 0.2, 110);
+  const ghChanges = fake({ pulls: [orcaPr()], reviews: { 90: [humanOk, reviewbotNativeOk, laterChanges] } });
+  const resChanges = await status(ghChanges, orcaPr());
+  assert.equal(resChanges.state, 'failure');
+  assert.match(resChanges.line, /; 1 approval\(s\) dismissed$/);
+  assert.deepEqual((await ghChanges.reviews(90)).map((r) => [r.id, r.state]), [[109, 'APPROVED'], [105, 'DISMISSED'], [110, 'CHANGES_REQUESTED']]);
 });
 
 test('with reviewed required, auto-merge goes on when the PR opens and stays on', async () => {
