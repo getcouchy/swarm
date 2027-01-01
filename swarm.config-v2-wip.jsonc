@@ -1,0 +1,203 @@
+{
+  // WIP: the purpose of this redesign is to create a more structured and flexible configuration format for the swarm system, 
+  // and provide a clear structure and boundaries between the different components of the swarm system, such as issue tracking, code hosting, and the swarm itself.
+  // reduce: redundancy/copypasta, coupling, and error potential, allowing for better isolation, hierarchy, and integration with issue tracking and code hosting platforms.
+  // This config is not in use currently; the structure presented is a very rough draft, and I am not committing to it as a final shape. In fact, I'm hoping 
+  // to use this as a starting point for further iterations and refinements.
+  //
+  // todo: add schema definition
+  // "$schema": "https://getcouchy.github.io/swarm/schema.json",
+  // todo: determine if the version should be specified here
+  // "version": "2",
+  "owner": "Eric", // what does this do?
+  // todo: determine if "groups" is the correct top-level structure for this configuration
+  // alternatively, we could require one group per swarm config file? advantages/disadvantages?
+  "groups": { // groups are an isolation guarantee (or sorts); the "swarm" group cannot access the "couchy" codebase or issue tracking directly.
+    "-": { // "-" represents the default configurations unless overridden 
+      "issueTracking": {
+        "provider": "linear",
+        "workspace": "couchy",
+        "labels": {
+          "namespace": "swarm/",
+          "aliases": {
+            "needs-human": "needsHuman",
+            "merge/hold": "hold",
+            "focus": "focus",
+            "agent-desk": "desk",
+            "swarm/groom": "taskBreakdown",
+            "agent/": "agent",
+            "needs/": "needs"
+          }
+        }
+      },
+      "codeHosting": {
+        "provider": "github",
+        "org": "getcouchy"
+      },
+      // "toolsRepo": "getcouchy/swarm", # is this needed? what's its purpose? If swarm agents are reading this config, then they already know how to get to this repository.
+      "hierarchy": {
+        "projects": {
+          "parent": null,
+          "branching": {
+            "strategy": "project_branches",
+            "pattern": "project/%{project.id}/%{project.slug}",
+            "pulls": {
+              "labels": [
+                "scope/project"
+              ],
+              "body": "Closes [%{project.id}](%{project.url})"
+            }
+          }
+        },
+        "issues": {
+          "parent": "projects",
+          "branching": {
+            "pattern": "issue/%{issue.id}/%{issue.slug}",
+            "pulls": {
+              "labels": [
+                "scope/issue"
+              ],
+              "title": "%{issue.name} (part of %{project.id})"
+            }
+          }
+        }
+      },
+      "couchy": {
+        "issues": {
+          "namespace": "COU", // "namespace" is a decent provider-agnostic way to refer to the team within the issue tracker.
+          "states": {
+            "qa": "Review",
+            "needsHuman": "Needs Human",
+            "codeComplete": "Code Complete"
+          }
+        },
+        "code": {
+          "repos": {
+            "getcouchy/couchy-design": {
+              "type": "design" // what does "design" (or its original location "designRepo") signify for this repository?  What does it control?
+            },
+            "getcouchy/docs": {},
+            "getcouchy/couchy": {},
+            "getcouchy/couchy-agent": {}
+          }
+        }
+      },
+      "swarm": { // Treat the swarm repository itself as its own project, since its constantly evolving.
+        "issues": {
+          "namespace": "HOME",
+          "states": {
+            "qa": "Review",
+            "needsHuman": "Needs Human"
+          }
+        },
+        "code": {
+          "repos": {
+            "getcouchy/swarm": {},
+            "getcouchy/agent-runner": {}
+          }
+        }
+      }
+    },
+    "qa": { // need better location and description for this
+      "labels": [
+        "platform/web",
+        "platform/ios",
+        "area/app"
+      ],
+      "skipLabels": [
+        "area/api",
+        "area/tooling",
+        "area/ci"
+      ]
+    },
+    "uiReview": { // need better location and description for this
+      "verdicts": "qa-verdict"
+    },
+    "merge": { // need better location and description for this
+      "method": "squash",
+      "keptBy": "tools"
+    }, // specific to the code/repo configuration
+    "tick": {
+      "minutes": 30,
+      "ceiling": 60
+    },
+    "sweep": {
+      "claimMinutes": 90,
+      "readyHours": 4,
+      "reviewHours": 4,
+      "uiReviewHours": 12,
+      "fixHours": 2,
+      "holdHours": 24,
+      "heartbeatHours": 8
+    },
+    "suppressions": { // does this belong in the swarm config?
+      "file": "app/eslint-suppressions.json",
+      "escapeLabel": "suppressions/keep",
+      "stallDays": 21
+    },
+    "bots": {
+      "prefix": "couchy-",
+      "org": "getcouchy",
+      "env": "COUCHY"
+    },
+    "host": "github", // not in love with the word "host", too generic.
+    "moved": "moved.json", // no longer needed
+    "notes": "notes", // what is this and how is it used? how is it different from PROTOCOL.md or the top-level documentation?
+    "roles": {
+      "general": {
+        "functions": [
+          "fix",
+          "resolve",
+          "resume",
+          "start"
+        ],
+        "aliases": [
+          "all",
+          "regular"
+        ]
+      },
+      "builder": {
+        "functions": [
+          "fix",
+          "resolve",
+          "resume",
+          "start"
+        ],
+        "scope": "focus-first",
+        "aliases": [
+          "focus"
+        ]
+      },
+      "reviewer": {
+        "functions": [
+          "resolve",
+          "review"
+        ]
+      },
+      "pm": {
+        "functions": [
+          "breakdown"
+        ],
+        "aliases": [
+          "task-breakdown",
+          "shape",
+          "shaping"
+        ]
+      },
+      "architect": {
+        "functions": [
+          "tech-design"
+        ]
+      },
+      "ui": {
+        "functions": [
+          "ui-review"
+        ],
+        "tick": {
+          "minutes": 60,
+          "ceiling": 90
+        }
+      }
+    }
+  }
+}
