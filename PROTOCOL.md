@@ -71,8 +71,8 @@ work out of Review but the owner, who moves it to Done when it passes, or back t
 Todo with a comment saying which criterion failed, and a ui-review that fails
 it, whose comment says the same (see "UI ticks"). Nothing takes work out of
 Needs Human but the owner either, who moves it on (to Backlog or Todo) once
-they have answered. Don't move a work item to Review or Done yourself (`submit` moves
-a technical design to Review, and a "Task breakdown" item to Done), or to
+they have answered. Don't move a work item to Review or Done yourself (`submit --filed`
+moves an item you filed work from to Done), or to
 Needs Human other than with `needs-human`.
 
 An item back in Todo from Review is not new work: what shipped stays, and you fix
@@ -172,7 +172,7 @@ Every label this protocol owns starts with `swarm/` on GitHub, and is in the
 | `swarm/focus` | a work item to take first, beside the sprint (see "Focus") | the owner only |
 | `swarm/task-breakdown` | make this work item ready to build: scope, acceptance criteria, labels, blockers, slices (see "PM ticks"); no tick builds it meanwhile | the owner only |
 | `swarm/design` | break it down, and design it in getcouchy/couchy-design: spec and wireframes (see "PM ticks"); no tick builds it meanwhile | the owner only |
-| `swarm/tech-design` | write the technical design for a merged spec, with its proposed issue sequence (see "Architect ticks"); no tick builds it, and no pm tick takes it. It stays on: the design is done when the work item is (Done, once the design's PR merges) | the owner, or couchy-design's hand-off workflow when a spec merges |
+| `swarm/tech-design` | a "Technical design" work item from before 31 December 2026, when one stood for each design (see "Architect ticks"): no tick builds it, and no pm tick takes it. A design is now a pull request in getcouchy/couchy-design, with no work item | nothing now; the owner closes those left |
 | `swarm/qa` | when its closing PR merges, the work item goes to Review, not Done (see "Where the work is") | an agent or the owner; only the owner removes it |
 | `swarm/blocked` | the work item waits on other work: an open blocker, for views to filter on (one in Code Complete in the item's own project doesn't count); ask for the blockers yourself before taking work. Not the Needs Human state, which waits on a person | the sweep only; it takes off any it finds without an open blocker |
 | `swarm/needs-human` | on a PR: a real fork or a step only a person can take; pages the owner and holds the merge. A work item goes to the Needs Human state instead | an agent, after its comment |
@@ -229,6 +229,14 @@ the tools' functions (`node agent.ts roles` prints them).
 
 A name a role had once still works, in `AGENT_ROLE` and in a prompt that says
 it ("run your <that name> tick").
+
+Two jobs are not started by such a prompt: an architect's run, and a pm run
+that files a merged technical design, are each started on a pull request in
+getcouchy/couchy-design, and the prompt names the pull request ("Architect ticks", "A
+merged technical design"). The run still has its role, `AGENT_ROLE=architect`
+or `AGENT_ROLE=pm`, and its agent's name in `AGENT_NAME`, which the tools
+need; it takes nothing from a queue. "Run your architect tick" is only for a
+"Technical design" work item left from before.
 
 A run that is handed one work item (a bug report, say) is not a role of its
 own. It follows a builder's rules for that item alone: it takes no other job,
@@ -885,8 +893,7 @@ or `swarm/design` that is in Backlog or Todo, nobody holds, and is not
 `swarm/hands-off`. Labelled work in focus comes
 first; then priority; then the item more open work waits on. It reviews,
 fixes and merges nothing, and never moves a work item's state, except to close
-one it split or filed work from, and to send a merged technical design back
-to its architect (both below): the owner moves the finished work to Todo, and
+one it split or filed work from (below): the owner moves the finished work to Todo, and
 that is the approval. While an item carries
 either label no tick builds it, even in Todo. When none of that is left, it
 writes the acceptance checklist of a finished project, a job with rules of its own ("Validating a project").
@@ -943,51 +950,115 @@ The item doesn't stay behind to hold its slices. It ends one of two ways:
 
 Don't create work outside the item you hold.
 
-**A merged technical design.** The work item is "Task breakdown: <slug>", which
-couchy-design's hand-off workflow files when the owner merges a design, and its
-`swarm/task-breakdown` asks you to file the design's work items. Clone
-getcouchy/couchy-design beside your checkout and open
-`features/<slug>/tech-design.md` on `main` (the description names it). The
-"Technical design" work item is done: leave it as it is, unless you send it
-back (below). Its "Proposed issue sequence" is already cut and written by the
-architect: you copy it, you don't redesign it.
+**A merged technical design.** This job is never handed out by `next`, and
+no work item asks for it: the run is started on the pull request that merged
+the design in getcouchy/couchy-design, whose title starts `[technical-design]`, and
+its prompt names it. The pull request is the job. Run no `next`, `more` or
+`finish` for it: nothing is claimed, and it writes no heartbeat. The design's
+"Proposed issue sequence" is already cut and written by the architect: you
+copy it into work items, you don't redesign it. You make and change the work
+items yourself, in the tracker. A pull request that merged two designs is
+this job twice, once for each.
 
-First read each entry for what a program can't check: an acceptance check
-that isn't the spec's, a term or another entry's number left unexplained.
-Then file them all at once:
+What to do is worked out from what is filed already, never from what one pull
+request changed. So the job is safe to do again, after a run that stopped,
+after a merge nobody ran it for, and in any order.
 
-```bash
-node ../swarm/agent.ts file-design <key> --design=../couchy-design/features/<slug>/tech-design.md
-```
+1. **Read the design on `main` and check it.** Clone getcouchy/couchy-design beside
+   your checkout and open `features/<slug>/tech-design.md` on `main`: the
+   file as it stands there, not as one pull request left it. Run
+   `node ../swarm/design.ts check` on it, then read each entry for what a
+   program can't check: an acceptance check that isn't the spec's, a term or
+   another entry's number left unexplained. If either finds a fault, see "An
+   entry you can't file as written" below, and file nothing.
+2. **Find the spec's project, or make it.** Use the project the design's work
+   is in already; else the one named after the spec's title (its first `# `
+   heading); else make a project of that name. Never use a project that is
+   completed or canceled. If two open projects have the name, say so on the
+   pull request and file nothing.
+3. **Match each entry to its work item by title.** Look among the items whose
+   description names this design
+   ("Technical design: `features/<slug>/tech-design.md`"), in any state,
+   closed and archived ones too. An entry's item is the one with its title.
+   Don't match by the entry's number: it moves when an entry is put in before
+   it.
+4. **Report a match that is unclear, and write nothing for it.** That is: two
+   items with one entry's title; an entry with a title no item has, while an
+   open item filed from this design has a title no entry has (the entry may be
+   that item under a new title); an item whose entry was taken out of the
+   design. Say which entries and items in the comment of step 10. Don't guess,
+   and don't cancel or close anything: that is the owner's.
+5. **File what is missing.** An entry with no item gets one in
+   Backlog, in the project, in the current cycle: the entry's title;
+   its goal paragraph; a line "Technical design:
+   `features/<slug>/tech-design.md` in getcouchy/couchy-design, entry <n>, as merged by
+   pull request <m>. Spec: `features/<slug>/spec.md`."; its body with each
+   `####` heading made `###`; and under `### Design`, every contract its
+   "Contracts" line names, in full, since a builder's sandbox may not reach
+   couchy-design. The Labels, "Waits on", "Contracts" and "Runs" lines are
+   for filing and stay out of the description. Give it the labels of its
+   Labels line. File the title as written, whatever the title check says. An
+   entry with `Runs: after the project merges` is filed outside the project,
+   so it doesn't hold the project's pull request.
+6. **Leave what is unchanged.** An item whose entry reads as it did when the
+   item was filed is left alone, whatever state it is in. That holds when
+   somebody has edited the item by hand: compare the entry with what was
+   filed, not with what the item says now, and never overwrite a hand edit
+   for an entry that did not change. What was filed is the design as the pull
+   request named in the item's line merged it
+   (`git log -p -- features/<slug>/tech-design.md`).
+7. **Update a changed entry in place when nobody has started its item.** Not
+   started means in Backlog or Todo, with no agent's
+   lock, nobody assigned and no open pull request that names it. First put
+   the item's title and description, as they were, in a comment on it. Then
+   rewrite the description from the entry, with this pull request in its
+   line, and set its labels. If the item had also been edited by hand, say so
+   in the comment of step 10.
+8. **File a follow-up when the item is started or done.** Leave the item as
+   it is. Make a new item, "Apply the design's change to "<title>"", that
+   starts "Follow-up to <key>", shows only what changed in the entry, part by
+   part, and then gives the entry whole as it reads now. Relate it to the
+   first item, and make it wait on that one only while that one is open. A
+   follow-up nobody has started is itself updated in place when the entry
+   changes again, so an entry never has two waiting. File none with nothing
+   in it.
+9. **Set the blockers as "Waits on" says.** Each item is blocked by the open
+   items of the entries its "Waits on" names, and by any keys it gives; a
+   follow-up stands for its entry with the item it follows. Add what is
+   missing to an item nobody has started. Take away only a blocker that the
+   design no longer has between two items filed from this design, and touch
+   no other relation. On a started item change nothing, and report it.
+10. **Compare, then comment.** Read every item you made or changed against
+    the design, line by line, and correct what differs: a tracker may store a
+    list or a table its own way, but no line may be missing or changed. Then
+    comment on the pull request. Start the comment "Filed", and list each
+    entry's number with its key under what was done with it: filed, follow-up
+    filed, updated in place, left. Under "To look at" put every match of step
+    4, every hand edit of step 7, and every label or blocker you could not
+    set. Write the comment to a file and post it with
+    `gh pr comment <n> --repo getcouchy/couchy-design --body-file <file>`: its backticks
+    would be run inside a shell's quotes. End the run.
 
-It checks the design first (`design.ts`) and files nothing while an entry
-lacks a part. Then, for each entry in order, it makes a work item in Backlog:
-the entry's title; its goal paragraph with a line naming the technical design
-and the spec by path; its body with each `####` heading made `###`; under
-`### Design`, every contract its "Contracts" line names, in full, since a
-builder's sandbox may not reach couchy-design. Each gets the labels of its
-Labels line and is blocked by what its "Waits on" names: the items made for
-earlier entries, and any keys it gives. An entry a tick filed before it
-stopped (same title, same project) is used again, not filed twice. An entry
-with `Runs: after the project merges` is filed outside the project, so it
-doesn't hold the project's pull request; what it waits on holds it until the
-project merges. Last it
-runs `submit --filed`: the work item is Done, keeps `swarm/task-breakdown`, and
-its comment lists each entry's number with its key. Its titles are filed as
-written, whatever the title check says.
+**Look at an item again just before you write to it.** An item somebody took
+since you first read it is started: it gets step 8, not step 7.
 
-**An entry you can't file as written** (`file-design` lists what a program
-finds; you found the rest) goes back to the architect, not to a person:
+Move nothing to Todo: that is the owner's approval.
 
-```bash
-node ../swarm/agent.ts return-design <key> "<the entries, and what each lacks>"
-```
+Updating an item nobody has started, instead of a follow-up for every change,
+is the coordinator's choice of 31 December 2026: changed designs had filed
+dozens of follow-ups that repeated their items. The owner may say otherwise.
 
-It comments that on both work items, moves the "Technical design" one (named
-in your item's description, or `--design-item=<key>`) to Todo, where an
-architect tick takes it, and parks yours in In Progress with your lock off. No
-pm tick takes it there; the merge of the fixed design moves it back to Todo.
-Change no entry's scope, acceptance or design yourself.
+**An entry you can't file as written** (what `design.ts check` lists, and
+what you found yourself) goes back to the architect, not to a person. File
+nothing, and say in one comment on the merged pull request which entries, and
+what each lacks (from a file, with `--body-file`). An architect run fixes the
+design in a new pull request that edits it, and its merge starts a pm run
+again. Change no entry's scope, acceptance or design yourself.
+
+A "Task breakdown: <slug>" work item stood for this job until 31 December
+2026, and a "Technical design: <slug>" one for the design. Neither is filed
+now. Do the job for one still open as above, from its design on `main`,
+and say in a comment on it what you filed; the owner closes it.
 
 **`swarm/design`** asks for the breakdown and the design. Clone
 getcouchy/couchy-design beside your checkout, read its `README.md` and
@@ -1010,37 +1081,44 @@ and the tick moves on.
 changed, the slices, and the design PR),
 takes off `swarm/task-breakdown` or `swarm/design`, and your lock. With
 `--replaced-by` the item is Canceled as well, and with `--filed` it is Done and
-keeps its label (above). A breakdown that isn't finished when the tick ends stays locked until
+keeps its label. A breakdown that isn't finished when the tick ends stays locked until
 `finish`, keeps its label, and the next pm tick carries it on from the
 comments and the PR.
 
 ## Architect ticks
 
-An architect tick writes a feature's technical design; it builds nothing. Its
-prompt says "run your **architect tick** as `<name>`" (with the tool:
-`AGENT_ROLE=architect`). It has a name and label of its own
-(`swarm/agent/claude-architect-1`) and takes one job at a time: the work item
-it already holds, else the next one the owner labelled `swarm/tech-design`
-that is in Backlog or Todo, nobody holds, and is not `swarm/hands-off`, in the
-order a pm tick uses. It reviews, fixes and merges nothing, and takes no other
-job. While an item carries the label
-no tick builds it, and no pm tick takes it.
+An architect run writes a feature's technical design; it builds nothing. It
+is started on a pull request in getcouchy/couchy-design, which its prompt
+names, and never takes a job from a queue: it runs no `next`, `more` or
+`finish`, holds no lock and writes no heartbeat. The pull request is the job,
+and no work item stands for the design.
 
-The label stays on when the design is written; the work item's state says how
-far it is. Linear moves it to In Progress when the design's pull request opens,
-and `agent.ts submit` moves it to Review, so no architect tick takes it again. It is
-Done when the owner merges that pull request: Linear moves it, not the tick. To
-send a design back, the owner moves the work item to Todo; so do
-couchy-design's hand-off, when the merged design fails `design.ts`, and a pm
-tick's `return-design`, each with what to fix in a comment.
+- When a spec's pull request merges (its title starts `[design-spec]`), the
+  run writes `features/<slug>/tech-design.md` and opens one pull request for
+  it, titled `[technical-design] <slug>: technical design`. The title needs
+  no work item's key.
+- When the owner reviews or comments on a design's pull request, the run
+  answers there and pushes what changes.
+- When a pm run says on a merged design's pull request that it can't be filed
+  as written, the run fixes the design in a new pull request that edits it.
+
+The owner merges a design's pull request, and merging is the approval. It
+reviews, fixes and merges nothing else, and files no work items: the merge
+starts a pm run on the pull request, which files the design's proposed issue
+sequence ("PM ticks", "A merged technical design").
 
 What it reads, what the technical design holds, and how it hands the work on
-are in [`ARCHITECT.md`](ARCHITECT.md), which only an architect tick needs to
-read. It files no work items: once the owner merges its design, couchy-design's
-hand-off workflow files "Task breakdown: <slug>", labelled `swarm/task-breakdown`, and a
-pm tick files the design's proposed issue sequence ("PM ticks", "A merged technical design").
-[`LIFECYCLE.md`](LIFECYCLE.md) is the whole path a feature takes, from
+are in [`ARCHITECT.md`](ARCHITECT.md), which only an architect run needs to
+read. [`LIFECYCLE.md`](LIFECYCLE.md) is the whole path a feature takes, from
 the idea to QA, and who checks what along it.
+
+A "Technical design: <slug>" work item labelled `swarm/tech-design` stood for
+each design until 31 December 2026. None is filed now. While one is still
+open no tick builds it and no pm tick takes it, `agent.ts next` run as the
+architect still hands it out, it is finished by its key
+(ARCHITECT.md, "A work item from before"), and in
+Review it still counts as unfinished work of its project: the owner
+moves it to Done, or cancels it, once its design has merged.
 
 ## UI ticks
 
@@ -1318,7 +1396,8 @@ no agent has taken, a PR without a review, a failing PR its author left, a PR wh
 auto-merge it couldn't turn on or off itself (it keeps auto-merge right: "Merging"), a PR held with `swarm/hold` for a day, anything
 waiting on a person (a work item in Needs Human, a PR labelled `swarm/needs-human`;
 with the work items it holds up, those in focus marked), work waiting in Review, projects in Validation, work waiting for a
-pm or architect tick, an agent that stopped ticking. A pm
+pm or architect tick, an agent that stopped ticking. It does not watch getcouchy/couchy-design: a merged
+spec or technical design that no run was started on shows nowhere on the desk. A pm
 tick's lock on a Backlog item is expected; any other tick's lock on one is
 listed.
 

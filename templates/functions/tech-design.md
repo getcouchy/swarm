@@ -1,25 +1,32 @@
-An architect tick writes a feature's technical design; it builds nothing. Its
-prompt says "run your **architect tick** as `<name>`" (with the tool:
-`AGENT_ROLE=architect`). It has a name and label of its own
-(`{{l.agent}}claude-architect-1`) and takes one job at a time: the work item
-it already holds, else the next one the owner labelled `{{l.techDesign}}`
-that is in {{state.backlog}} or {{state.unstarted}}, nobody holds, and is not `{{l.handsOff}}`, in the
-order a pm tick uses. It reviews, fixes and merges nothing, and takes no other
-job. While an item carries the label
-no tick builds it, and no pm tick takes it.
+An architect run writes a feature's technical design; it builds nothing. It
+is started on a pull request in {{design}}, which its prompt
+names, and never takes a job from a queue: it runs no `next`, `more` or
+`finish`, holds no lock and writes no heartbeat. The pull request is the job,
+and no work item stands for the design.
 
-The label stays on when the design is written; the work item's state says how
-far it is. Linear moves it to {{state.started}} when the design's pull request opens,
-and `agent.ts submit` moves it to {{state.qa}}, so no architect tick takes it again. It is
-{{state.completed}} when the owner merges that pull request: Linear moves it, not the tick. To
-send a design back, the owner moves the work item to {{state.unstarted}}; so do
-{{design.name}}'s hand-off, when the merged design fails `design.ts`, and a pm
-tick's `return-design`, each with what to fix in a comment.
+- When a spec's pull request merges (its title starts `[design-spec]`), the
+  run writes `features/<slug>/tech-design.md` and opens one pull request for
+  it, titled `[technical-design] <slug>: technical design`. The title needs
+  no work item's key.
+- When the owner reviews or comments on a design's pull request, the run
+  answers there and pushes what changes.
+- When a pm run says on a merged design's pull request that it can't be filed
+  as written, the run fixes the design in a new pull request that edits it.
+
+The owner merges a design's pull request, and merging is the approval. It
+reviews, fixes and merges nothing else, and files no work items: the merge
+starts a pm run on the pull request, which files the design's proposed issue
+sequence ("PM ticks", "A merged technical design").
 
 What it reads, what the technical design holds, and how it hands the work on
-are in [`ARCHITECT.md`](ARCHITECT.md), which only an architect tick needs to
-read. It files no work items: once the owner merges its design, {{design.name}}'s
-hand-off workflow files "Task breakdown: <slug>", labelled `{{l.taskBreakdown}}`, and a
-pm tick files the design's proposed issue sequence ("PM ticks", "A merged technical design").
-[`LIFECYCLE.md`](LIFECYCLE.md) is the whole path a feature takes, from
+are in [`ARCHITECT.md`](ARCHITECT.md), which only an architect run needs to
+read. [`LIFECYCLE.md`](LIFECYCLE.md) is the whole path a feature takes, from
 the idea to QA, and who checks what along it.
+
+A "Technical design: <slug>" work item labelled `{{l.techDesign}}` stood for
+each design until 31 December 2026. None is filed now. While one is still
+open no tick builds it and no pm tick takes it, `agent.ts next` run as the
+architect still hands it out, it is finished by its key
+(ARCHITECT.md, "A work item from before"), and in
+{{state.qa}} it still counts as unfinished work of its project: the owner
+moves it to {{state.completed}}, or cancels it, once its design has merged.
