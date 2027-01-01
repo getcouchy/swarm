@@ -73,7 +73,8 @@ design, and the architect's design is reviewed by another agent.
 
 - **Who:** the design agent.
 - **Artifact:** `features/<slug>/spec.md` and `wireframes/` in
-  getcouchy/couchy-design, on a PR (its `README.md` has the conventions).
+  getcouchy/couchy-design, on a PR titled `[design-spec] <title>`
+  (its `README.md` has the conventions).
 - **It holds:** the problem, the case against and the owner's answer
   **(new)**, the proposal screen by screen, behaviour and every word on the
   screen, "What a still cannot show" for desk width, the design system pieces,

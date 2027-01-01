@@ -548,7 +548,11 @@ holds for every title an agent writes: a part, a slice, an issue-sequence
 entry (which becomes a title as written), new work you find, a bug, and a
 pull request. A pull request's title may start with the prefix its
 repository's convention asks for (`form:`, `fix(sweep):`); the rest follows
-these rules.
+these rules. In getcouchy/couchy-design, spec PRs use `[design-spec] <title>`;
+technical-design PRs use `[technical-design] <slug>: technical design`
+(or `[technical-design] <slug>: <what changed>` for edits to a merged design;
+ARCHITECT.md, "Hand it on"). That technical-design format is an exception to
+the verb-first rule below.
 
 **A title starts with a verb that says what kind of change it is** (Fix, Add,
 Remove, Disable, Show, Let, Split, Move), then says what changes for the
@@ -1094,7 +1098,8 @@ work item to Done yourself" ("Where the work is").
 
 **`swarm/design`** asks for the breakdown and the design. Clone
 getcouchy/couchy-design beside your checkout, read its `README.md` and
-`AGENTS.md`, and open one PR there (`swarm/pr` is not for it: the owner
+`AGENTS.md`, and open one PR there titled `[design-spec] <title>`
+(`swarm/pr` is not for it: the owner
 reviews and merges design PRs) that adds `features/<slug>/spec.md` from
 `features/_template/` with `status: Draft` in its frontmatter and its wireframes,
 `wireframes/NN-<screen>.html`, at the sizes the README gives. Render each

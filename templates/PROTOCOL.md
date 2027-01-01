@@ -510,7 +510,11 @@ holds for every title an agent writes: a part, a slice, an issue-sequence
 entry (which becomes a title as written), new work you find, a bug, and a
 pull request. A pull request's title may start with the prefix its
 repository's convention asks for (`form:`, `fix(sweep):`); the rest follows
-these rules.
+these rules. In {{design}}, spec PRs use `[design-spec] <title>`;
+technical-design PRs use `[technical-design] <slug>: technical design`
+(or `[technical-design] <slug>: <what changed>` for edits to a merged design;
+ARCHITECT.md, "Hand it on"). That technical-design format is an exception to
+the verb-first rule below.
 
 **A title starts with a verb that says what kind of change it is** (Fix, Add,
 Remove, Disable, Show, Let, Split, Move), then says what changes for the
