@@ -656,7 +656,9 @@ every `{{l.pr}}` PR. What they couldn't change is listed on the Agent desk.
   the PR's head is GitHub's own record of the review: green once the latest
   verdict of every function that gates a merge is `ok` (today the review's alone),
   waiting until then and while `{{l.needsHuman}}` or `{{l.hold}}`
-  is on the PR, red on a `changes`. Another function's verdict ends with its own
+  is on the PR, red on a `changes`. An `ok` is for what the PR changed when it
+  was given: merging the branch it goes into in keeps it, and anything else
+  pushed since puts the status back to waiting until the PR is reviewed again. Another function's verdict ends with its own
   name in the marker, `<!-- agent: <your name> <function>: ok -->`, and its
   `changes` is a PR's fix job like a review's. It also waits while the newest run of a required
   check that wasn't skipped or cancelled hasn't passed: GitHub takes a later
@@ -667,7 +669,8 @@ every `{{l.pr}}` PR. What they couldn't change is listed on the Agent desk.
 - **Where it isn't required, `verdict: ok` turns auto-merge on.** {{#if merge.byTicks}}The reviewer
   does it in the same tick; if the reviewer couldn't turn it on, the next agent
   to tick does (step {{step:auto-merge}}).{{/if}}{{#unless merge.byTicks}}It goes on within minutes of the
-  verdict.{{/unless}} A `changes` verdict turns it off if it is on.
+  verdict.{{/unless}} A `changes` verdict turns it off if it is on, and so does a
+  change to the PR since its `ok`.
 - **The verdict.** Give `ok` when the PR meets its work item's acceptance criteria
   and what remains is small enough to note for a follow-up. Give `changes`
   only for something that must be fixed before it ships, and say exactly what.

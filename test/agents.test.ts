@@ -21,6 +21,7 @@ import type { EventLine } from '../lib/events.ts';
 import { report as reportOf, reportAll, status } from '../jobs/reviewed.ts';
 import { likelyWork, sync, toolsCommit, toolsStale } from '../lib/preflight.ts';
 import { snapshot } from '../lib/snapshot.ts';
+import { markOutdated } from '../lib/outdated.ts';
 import { config } from '../lib/config.ts';
 import { FUNCTIONS as REGISTRY } from '../lib/functions/index.ts';
 import type { Untyped } from './untyped.ts';
@@ -48,7 +49,7 @@ const pull = (number, labels, extra = {}) => ({
 });
 
 /** An in-memory GitHub: issues and pulls by number, with the calls the tools make. */
-function fake({ issues = [], pulls = [], subIssues = {}, reviews = {}, checks = {}, events = {}, comments = {}, blockers = {}, blocking = {}, qa = [], closed = [], closedPulls = [], from = [], pushed = {}, required = [], statuses = {}, links = {}, merged = {}, contains = () => true, repo = 'getcouchy/couchy', onAdd }: Untyped = {}): Untyped {
+function fake({ issues = [], pulls = [], subIssues = {}, reviews = {}, checks = {}, events = {}, comments = {}, blockers = {}, blocking = {}, qa = [], closed = [], closedPulls = [], from = [], pushed = {}, required = [], statuses = {}, links = {}, merged = {}, diffs = {}, contains = () => true, repo = 'getcouchy/couchy', onAdd }: Untyped = {}): Untyped {
   const log = [];
   const find = (n) => [...issues, ...closed, ...qa, ...pulls, ...closedPulls].find((i) => i.number === n);
   const has = (i, names) => names.every((n) => i.labels.some((l) => l.name === n));
@@ -82,7 +83,8 @@ function fake({ issues = [], pulls = [], subIssues = {}, reviews = {}, checks = 
     createReview: async (n, body, verdict) => { log.push(`review ${n} ${verdict ?? 'comment'}`); (reviews[n] ??= []).push({ id: Math.random(), body, state: verdict === 'ok' ? 'APPROVED' : 'COMMENTED', submitted_at: ago(0), user: { login: 'couchy-swarm[bot]', type: 'Bot' } }); },
     dismissReview: async (n, id) => { log.push(`dismiss ${n}`); for (const r of reviews[n] ?? []) if (r.id === id) r.state = 'DISMISSED'; },
     events: async (n) => events[n] ?? [],
-    reviews: async (n) => (reviews[n] ?? []).map(by),
+    // A review is given on a commit: the PR's head, unless it says which. A verdict left in a comment has none (`commit_id: null`).
+    reviews: async (n) => (reviews[n] ?? []).map((r) => by({ commit_id: find(n)?.head?.sha, ...r })),
     checks: async (sha) => checks[sha] ?? [],
     allChecks: async (sha) => { log.push(`all checks ${sha}`); return checks[sha] ?? []; },
     commit: async (sha) => ({ commit: { committer: { date: pushed[sha] ?? ago(1) } } }),
@@ -93,6 +95,12 @@ function fake({ issues = [], pulls = [], subIssues = {}, reviews = {}, checks = 
     links: async (n) => links[n] ?? [],
     pull: async (n) => merged[n] ?? find(n),
     contains: async (head, base) => { log.push(`contains ${head} ${base}`); return contains(head, base); },
+    // What a commit changes against a branch, for the tests that say (`diffs`): a commit nobody named is one the host doesn't have.
+    compare: async (base, head) => {
+      log.push(`compare ${base}...${head}`);
+      if (!(head in diffs)) throw Object.assign(new Error(`GET /compare/${base}...${head}: 404`), { status: 404 });
+      return { status: 'ahead', ahead_by: 1, behind_by: 0, merge_base_commit: { sha: `base-of-${head}` }, ...diffs[head] };
+    },
     setStage: async (n, stage) => { log.push(`stage ${n} ${stage}`); find(n).stage = stage; return stage; },
     labelledItems: async (name) => [...issues, ...closed].filter((i) => i.labels.some((l) => l.name === name)),
     createIssue: async (title, body, labels) => { log.push(`create ${title}`); const i = issue(999, labels, { title, body }); issues.push(i); return i; },
@@ -979,6 +987,78 @@ test('Orca bots: unlabelled non-draft bot PRs are gated, human PRs pass, and tru
   assert.equal(resChanges.state, 'failure');
   assert.match(resChanges.line, /; 1 approval\(s\) dismissed$/);
   assert.deepEqual((await ghChanges.reviews(90)).map((r) => [r.id, r.state]), [[109, 'APPROVED'], [105, 'DISMISSED'], [110, 'CHANGES_REQUESTED']]);
+});
+
+test('an ok counts while the PR changes what it did when it was given: a merge of its base keeps it, anything else asks for another review', async () => {
+  // What a commit changes against the branch it merges into, as the host's comparison has it.
+  const file = (filename: string, lines: string, at = 10, extra: Untyped = {}) => ({ filename, status: 'modified', sha: `blob-${filename}-${lines}`, patch: `@@ -${at},3 +${at},4 @@ function at${at}()\n context\n${lines}`, ...extra });
+  const diff = (files: Untyped[], from = 'fork') => ({ files, merge_base_commit: { sha: from } });
+  const reviewed = diff([file('a.ts', '+one'), file('b.ts', '+two')]);
+  const approval = (extra: Untyped = {}) => ({ id: 201, body: 'Approved at this commit only.', state: 'APPROVED', user: { login: 'couchy-reviewbot[bot]', type: 'Bot' }, submitted_at: ago(2), commit_id: 'reviewed', ...extra });
+  const pr = (extra: Untyped = {}): Untyped => pull(50, ['swarm/pr'], { head: { sha: 'head' }, base: { ref: 'main' }, ...extra });
+  const run = async (head: Untyped, { review = approval(), was = reviewed as Untyped, p = pr(), pushed = {} as Untyped } = {}) => {
+    const gh = fake({ pulls: [p], reviews: { 50: [review] }, diffs: { ...(was ? { reviewed: was } : {}), ...(head ? { head } : {}) }, pushed });
+    const { line, state } = await status(gh, p);
+    return { gh, line, state, compares: gh.log.filter((l) => l.startsWith('compare')), approved: gh.log.includes('review 50 ok') };
+  };
+
+  // What was seen: an approval, then one more line and a merge of the base. Nobody read the line, so it waits, and nothing approves it.
+  const pushedTo = await run(diff([file('a.ts', '+one\n+and a line nobody read', 14), file('b.ts', '+two', 31)], 'main-now'));
+  assert.equal(pushedTo.line, '#50: pending (Changed since its review: waiting for another)');
+  assert.deepEqual([pushedTo.approved, pushedTo.compares], [false, ['compare main...reviewed', 'compare main...head']]);
+  // It is a reviewer's job again, and off auto-merge where nothing else waits for the review.
+  const marked = await pushedTo.gh.reviews(50).then((r) => markOutdated(pushedTo.gh, pr(), r));
+  assert.deepEqual([needsReview(pr(), marked, ago(1)), pullState(pr(), { reviews: marked, pushedAt: ago(1) })], [true, 'needs_review']);
+  assert.deepEqual(whyNotMerge(pr({ auto_merge: {} }), { reviews: marked }), { why: 'changed since its review', held: true });
+  assert.equal(whyNotMerge(pr({ auto_merge: {} }), { reviews: marked, gated: true }), null, 'where reviewed is required, the status holds it');
+  const job = await next(pushedTo.gh, { me: 'grok' });
+  assert.deepEqual([job.job, job.pull], ['review', 50]);
+  // The review of the head passes it.
+  const again = fake({ pulls: [pr()], reviews: { 50: [approval(), approval({ id: 202, commit_id: 'head', submitted_at: ago(0) })] } });
+  assert.match((await status(again, pr())).line, /^#50: success \(Reviewed ok\)/);
+  assert.ok(!again.log.some((l) => l.startsWith('compare')), 'an ok on the head costs no comparison');
+
+  // Only the base merged in: the same changes, on lines the merge moved. The ok stands.
+  const merged = await run(diff([file('a.ts', '+one', 14), file('b.ts', '+two', 31)], 'main-now'));
+  assert.deepEqual([merged.line, merged.compares.length], ['#50: success (Reviewed ok)', 2]);
+  // So it does rebased onto the base (a force push), and after a commit that was reverted.
+  assert.equal((await run(diff([file('b.ts', '+two', 40), file('a.ts', '+one', 12)], 'rebased-onto'))).state, 'success');
+
+  // A merge that resolves a conflict by editing, or brings a file of its own, is a change.
+  assert.equal((await run(diff([file('a.ts', '+one, resolved'), file('b.ts', '+two')], 'main-now'))).state, 'pending');
+  assert.equal((await run(diff([file('a.ts', '+one'), file('b.ts', '+two'), file('c.ts', '+slipped in')], 'main-now'))).state, 'pending');
+  assert.equal((await run(diff([file('a.ts', '+one')], 'main-now'))).state, 'pending', 'a change taken out');
+  assert.equal((await run(diff([file('a.ts', '+one'), file('b.ts', '+two', 10, { status: 'renamed', previous_filename: 'old.ts' })]))).state, 'pending');
+
+  // Where it can't be told, the ok doesn't count: a commit the host no longer has, a list that may be cut short.
+  assert.equal((await run(diff([file('a.ts', '+one'), file('b.ts', '+two')]), { was: null })).state, 'pending', 'the reviewed commit is gone');
+  const many = diff(Array.from({ length: 300 }, (_, i) => file(`f${i}.ts`, '+x')));
+  assert.equal((await run(many, { was: many })).state, 'pending');
+  // A file with no diff (a binary) is told by its content, between commits that left the base at the same one.
+  const binary = (sha: string, from: string) => diff([{ filename: 'a.png', status: 'modified', sha }], from);
+  assert.equal((await run(binary('blob1', 'fork'), { was: binary('blob1', 'fork') })).state, 'success');
+  assert.equal((await run(binary('blob2', 'fork'), { was: binary('blob1', 'fork') })).state, 'pending');
+  assert.equal((await run(binary('blob1', 'main-now'), { was: binary('blob1', 'fork') })).state, 'pending', 'the base may have changed under it');
+
+  // An agent's marked review is held to the same, and so is a person's approval of a review-only PR.
+  const markedOk = approval({ body: 'Fine.\n<!-- agent: codex verdict: ok -->', state: 'COMMENTED', user: { login: 'owner', type: 'User' } });
+  assert.equal((await run(diff([file('a.ts', '+other')]), { review: markedOk })).state, 'pending');
+  assert.match((await run(reviewed, { review: markedOk })).line, /success \(Reviewed ok\); approved$/, 'and the job approves what still stands');
+  const person = approval({ body: 'LGTM', user: { login: 'writer', type: 'User' } });
+  const only = pr({ labels: L('swarm/review-only'), user: { login: 'someone' } });
+  assert.equal((await run(diff([file('a.ts', '+other')]), { review: person, p: only })).state, 'pending');
+  assert.equal((await run(reviewed, { review: person, p: only })).state, 'success');
+  // A verdict left in a comment names no commit: it counts until the head commit is newer than it.
+  const comment = approval({ body: '<!-- agent: codex verdict: ok -->', state: 'COMMENTED', user: { login: 'owner', type: 'User' }, commit_id: null });
+  const before = await run(null, { review: comment, pushed: { head: ago(3) } });
+  assert.deepEqual([before.state, before.compares], ['success', []]);
+  assert.equal((await run(null, { review: comment, pushed: { head: ago(1) } })).state, 'pending');
+
+  // A `changes` stands whatever was pushed since, as before, and a person's own PR is not looked at.
+  const changes = await run(null, { review: approval({ state: 'CHANGES_REQUESTED' }) });
+  assert.deepEqual([changes.state, changes.compares], ['failure', []]);
+  const theirs = await run(null, { p: pull(50, [], { head: { sha: 'head' } }) });
+  assert.deepEqual([theirs.state, theirs.compares], ['success', []]);
 });
 
 test('with reviewed required, auto-merge goes on when the PR opens and stays on', async () => {

@@ -57,6 +57,9 @@ export interface CheckRun {
   completed_at?: string | null;
 }
 
+/** A file a comparison says changed: `sha` is its content at the head, `patch` its diff where the host gives one (not for a binary or very large file). */
+export interface ChangedFile { filename: string; status: string; sha?: string | null; previous_filename?: string; patch?: string }
+
 export interface Commit { sha: string; parents: { sha: string }[]; commit: { committer: { date: string } } }
 
 export interface CommitStatus {
@@ -108,7 +111,7 @@ export interface CodeHost {
    * parted, [] for nothing (commits that change nothing, or only merges of `base`), however many commits it is ahead by.
    * `merge_base_commit`: the newest commit both have.
    */
-  compare(base: string, head: string): Promise<{ status: 'ahead' | 'behind' | 'identical' | 'diverged'; ahead_by: number; behind_by: number; files?: unknown[]; merge_base_commit?: { sha: string } }>;
+  compare(base: string, head: string): Promise<{ status: 'ahead' | 'behind' | 'identical' | 'diverged'; ahead_by: number; behind_by: number; files?: ChangedFile[]; merge_base_commit?: { sha: string } }>;
   contains(head: string, base: string): Promise<boolean>;
   /** The names of the branches that start with `prefix`. */
   branches(prefix: string): Promise<string[]>;

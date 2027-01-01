@@ -4,6 +4,7 @@
 // writes.
 
 import { isKey } from './trackers/index.ts';
+import { markOutdated } from './outdated.ts';
 import { snapshot } from './snapshot.ts';
 import { inBranch, intoProject, mergesProject } from './projects.ts';
 import {
@@ -95,10 +96,10 @@ export function board(given: ClientReads): Board {
     focusedAll: once(async () => focusOf(view, await b.issues())),
     byRef: once(async () => new Map((await b.open()).flatMap((i) => refsOf(i).map((r) => [r, i])))),
     linked: once(async () => linkedPulls(await b.every())),
-    /** A PR's checks, reviews and when it was last pushed: three reads, each made once per command. */
+    /** A PR's checks, reviews and when it was last pushed: three reads, each made once per command. An `ok` the PR has changed since is marked (outdated.ts). */
     detail: async (pr) => {
       const [checks, reviews, commit] = await Promise.all([view.checks(pr.head.sha), view.reviews(pr.number), view.commit(pr.head.sha)]);
-      return { checks, reviews, pushedAt: commit.commit.committer.date };
+      return { checks, reviews: await markOutdated(view, pr, reviews), pushedAt: commit.commit.committer.date };
     },
     /**
      * With `reviewed` required on the branch a PR merges into (the base

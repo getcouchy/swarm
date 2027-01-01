@@ -1,7 +1,8 @@
 // Posts the `reviewed` commit status on pull request heads (see PROTOCOL.md,
 // "Merging", and docs/ci.md, "Reviewed check"): success once every gating
 // function's latest verdict is `ok` (today the review's; lib/functions/,
-// `gate`), failure on a `changes`, pending while one hasn't given one or
+// `gate`), failure on a `changes`, pending while one hasn't given one, once
+// the PR has changed since its `ok` (lib/outdated.ts), or
 // while `swarm/needs-human` or `swarm/hold` is on the PR. It gates
 // the agents' PRs and people's PRs marked `swarm/review-only`. Made a
 // required check on main, it is what lets auto-merge go on when a PR opens.
@@ -24,6 +25,7 @@
 import { hostFromEnv } from '../lib/hosts/index.ts';
 import { pushRun } from '../lib/metrics.ts';
 import { APPROVAL, REVIEWED, agentFromLogin, checkToWaitFor, handsOff, isApproval, isReviewable, isSwarmPull, lastVerdict, markerIn, reviewedStatus } from '../lib/rules.ts';
+import { markOutdated } from '../lib/outdated.ts';
 import { autoMergeWanted, keepAutoMerge, toolsKeepAutoMerge } from '../lib/automerge.ts';
 import { rolesFrom } from '../lib/roles/index.ts';
 import type { Roles } from '../lib/roles/index.ts';
@@ -46,7 +48,8 @@ export async function status(
   pr: PullRequest,
   { creator = process.env.REVIEWED_CREATOR || '', keepMerge = toolsKeepAutoMerge(), gates = rolesFrom().gates() }: StatusOptions = {},
 ): Promise<{ line: string; state: string }> {
-  const reviews = await gh.reviews(pr.number);
+  // An `ok` given before the PR changed passes nothing (lib/outdated.ts).
+  const reviews = await markOutdated(gh, pr, await gh.reviews(pr.number));
   // Every function some role runs that gates a merge has its part: today the review's verdict.
   const gated = reviewedStatus(pr, reviews, gates);
   let want = gated;

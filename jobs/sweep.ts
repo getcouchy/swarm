@@ -37,6 +37,7 @@ import {
   linkedTo, needsQA, openParents, partOfIssues, providers, refText, uiVerdict, uiVerdictLabel, uiVerdictLabels, waitsForUiReview, whyNotClaimable, lastVerdict,
 } from '../lib/rules.ts';
 import type { LabelLike } from '../lib/rules.ts';
+import { markOutdated } from '../lib/outdated.ts';
 import { isKey } from '../lib/refs.ts';
 import { inBranch, intoProject, keepProjects, mergesProject, projectBranch } from '../lib/projects.ts';
 import { keepIssuePulls } from '../lib/issues.ts';
@@ -310,7 +311,8 @@ export async function sweep(
   // The state of every PR the agents review, for the metrics, from the reads
   // the functions made. A review-only PR's checks aren't read.
   for (const pr of pulls.filter((p) => isReviewOnly(p) && !p.draft)) {
-    const [reviews, commit] = await Promise.all([view.reviews(pr.number), view.commit(pr.head.sha)]);
+    const [read, commit] = await Promise.all([view.reviews(pr.number), view.commit(pr.head.sha)]);
+    const reviews = await markOutdated(view, pr, read);
     states.set(pr.number, pullState(pr, { reviews, pushedAt: commit.commit.committer.date, gated: await b.gated(pr.base?.ref) }));
   }
   for (const pr of pulls.filter((p) => isSwarmPull(p) && !p.draft)) {
