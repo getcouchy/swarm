@@ -270,9 +270,9 @@ test('the swarm\'s own app is no agent, though its name has the agents\' prefix'
   for (const [login, agent] of [['couchy-reviewer[bot]', 'reviewer'], ['couchy-builder[bot]', 'builder'], ['couchy-architect[bot]', 'architect'], ['couchy-swarm-2[bot]', 'swarm-2'], ['couchy-swarmer[bot]', 'swarmer']] as const) {
     assert.equal(agentFromLogin(login), agent, login);
   }
-  // A pull request it opens is not an agent's: nothing gates it, and it is with nobody.
+  // A pull request it opens is with no agent, and is a bot's all the same: see the next test.
   const opened = pull(94, [], { user: own });
-  assert.deepEqual([isBotPull(opened), isReviewable(opened), reviewedStatus(opened, []).state, agentOf(opened)], [false, false, 'success', '']);
+  assert.deepEqual([isBotPull(opened), agentOf(opened)], [true, '']);
   assert.equal(agentOf(pull(95, [], { user: { login: 'couchy-builder[bot]', type: 'Bot' } })), 'builder');
   // Its review is no agent's, whatever it says: approved, marked with a verdict, or asking for changes.
   const pr = pull(96, ['swarm/pr'], { user: { login: 'couchy-builder[bot]', type: 'Bot' } });
@@ -292,6 +292,49 @@ test('the swarm\'s own app is no agent, though its name has the agents\' prefix'
   assert.equal(reviewedStatus(pr, [ok]).state, 'success');
   assert.equal(reviewedStatus(pr, [ok, said(own, 'CHANGES_REQUESTED', 'No.', 1)]).state, 'success');
   assert.equal(reviewedStatus(pr, [said(reviewer, 'CHANGES_REQUESTED', 'Fix it.', 2), said(own, 'APPROVED', 'Approved.', 1)]).state, 'failure');
+});
+
+test('a pull request the swarm\'s own app opened waits for an independent review, as an agent\'s does', async () => {
+  const own = { login: 'couchy-swarm[bot]', type: 'Bot' };
+  const said = (user: Untyped, state: string, body: string, h = 1, extra: Untyped = {}) => ({ id: 400 + h, body, state, user, submitted_at: ago(h), ...extra });
+  // Ready, with no swarm/pr (a project's, marked ready by hand): held until someone independent says ok.
+  const ready: Untyped = pull(98, ['scope/project'], { user: own });
+  assert.deepEqual([isBotPull(ready), isSwarmPull(ready), isReviewable(ready)], [true, false, true]);
+  assert.deepEqual(reviewedStatus(ready, []), { state: 'pending', description: 'Waiting for a review verdict' });
+  // A draft is not held, and neither is one marked hands-off.
+  assert.deepEqual([isReviewable({ ...ready, draft: true }), reviewedStatus({ ...ready, draft: true }, []).state], [false, 'success']);
+  assert.equal(reviewedStatus(pull(98, ['swarm/hands-off'], { user: own }), []).state, 'success');
+  // The app's own approval never releases it: marked as the job's, bare, or with an agent's verdict written in.
+  const approvals = [said(own, 'APPROVED', 'The latest review verdict is `ok`.\n\n<!-- swarm: approval -->'), said(own, 'APPROVED', 'Approved.'), said(own, 'COMMENTED', 'Fine. <!-- agent: swarm verdict: ok -->')];
+  for (const approval of approvals) assert.equal(reviewedStatus(ready, [approval]).state, 'pending', approval.body);
+  assert.equal(reviewedStatus(ready, approvals.map((a, i) => ({ ...a, id: 410 + i }))).state, 'pending');
+  // An agent's approval does, and so does the owner's; a change request holds it red.
+  const agentOk = said({ login: 'couchy-reviewer[bot]', type: 'Bot' }, 'APPROVED', 'Looks right.');
+  const ownerOk = said({ login: 'owner', type: 'User' }, 'APPROVED', 'Fine.', 1, { trusted: true });
+  assert.equal(reviewedStatus(ready, [agentOk]).state, 'success');
+  assert.equal(reviewedStatus(ready, [ownerOk]).state, 'success');
+  assert.equal(reviewedStatus(ready, [said({ login: 'stranger', type: 'User' }, 'APPROVED', 'LGTM')]).state, 'pending', 'an outsider');
+  assert.equal(reviewedStatus(ready, [said({ login: 'couchy-reviewer[bot]', type: 'Bot' }, 'CHANGES_REQUESTED', 'Fix it.')]).state, 'failure');
+  // The job says the same: pending with only the app's word, green once an agent approved.
+  const held = fake({ pulls: [ready], reviews: { 98: [approvals[1]] } });
+  assert.match((await status(held, ready)).line, /^#98: pending \(Waiting for a review verdict\)/);
+  const passed = fake({ pulls: [ready], reviews: { 98: [approvals[1], { ...agentOk, commit_id: 'sha98' }] } });
+  assert.match((await status(passed, ready)).line, /^#98: success /);
+  const draft = { ...ready, draft: true };
+  assert.match((await status(fake({ pulls: [draft], reviews: {} }), draft)).line, /^#98: success /);
+});
+
+test('reviewed status: REVIEWED_CREATOR matches its app\'s status whatever the case, with or without [bot]', async () => {
+  const pr = pull(41, ['swarm/pr']);
+  const reviews = [verdict('ok')];
+  const mine = { ...reviewedStatus(pr, reviews), context: 'reviewed', creator: { login: 'couchy-swarm[bot]' } };
+  for (const creator of ['couchy-swarm[bot]', 'Couchy-Swarm[bot]', 'couchy-swarm', ' couchy-swarm[bot] ']) {
+    const gh = fake({ pulls: [pr], reviews: { 41: reviews }, statuses: { sha41: [mine] } });
+    assert.match(await report(gh, pr, { creator }), /unchanged/, creator);
+    assert.ok(!gh.log.some((l: string) => l.startsWith('status')), creator);
+  }
+  const other = fake({ pulls: [pr], reviews: { 41: reviews }, statuses: { sha41: [mine] } });
+  assert.doesNotMatch(await report(other, pr, { creator: 'couchy-swarm-ops[bot]' }), /unchanged/);
 });
 
 test('jobs/reviewed.ts keeps its own app\'s approval apart from an agent\'s', async () => {

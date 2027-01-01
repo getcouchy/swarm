@@ -352,8 +352,10 @@ The tools know an agent's bot by its login alone, so don't install any other app
 named `couchy-…` on the org: its reviews would count as an agent's. The one
 exception is the swarm's own app, the one the chart's jobs run as
 (`couchy-swarm` here): the settings' `bots.own` names it, and it is no agent. Its
-approval is no review, a pull request it opens is not an agent's, and its
-comment answers no `/swarm` unless `AGENT_LOGINS` lists it. A job that has
+approval is no review, nothing it opens is shown as an agent's, and its
+comment answers no `/swarm` unless `AGENT_LOGINS` lists it. A pull request it
+opens is still a bot's: once ready it waits for an independent review like an
+agent's, whatever `bots.own` says. A job that has
 `REVIEWED_CREATOR` leaves that app out too, but the agents' own runs have only
 the settings, so list it there.
 

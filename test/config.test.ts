@@ -202,6 +202,7 @@ test('config: the swarm\'s own app is no agent by bots.own, by REVIEWED_CREATOR,
       const r = await import(${JSON.stringify(join(root, 'lib/rules.ts'))});
       console.log(JSON.stringify({
         agents: ['acme-swarm[bot]', 'acme-reviewer[bot]', 'orca-acme-swarm[bot]', 'orca-acme-builder[bot]'].map((l) => r.agentFromLogin(l)),
+        held: ['acme-swarm[bot]', 'acme-reviewer[bot]', 'other[bot]'].map((l) => r.reviewedStatus({ number: 1, labels: [], user: { login: l, type: 'Bot' } }, []).state),
         unlisted: r.ownAppUnlisted(),
       }));`;
     const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], { env: { PATH: process.env.PATH, SWARM_CONFIG: file, ...env }, encoding: 'utf8' });
@@ -209,10 +210,12 @@ test('config: the swarm\'s own app is no agent by bots.own, by REVIEWED_CREATOR,
     return JSON.parse(run.stdout);
   };
   const bots = { prefix: 'acme-', allow: ['orca-acme-*'] };
+  // Whose pull request waits for a review never depends on either name: a bot's does, the app's and a misnamed agent's too.
+  const HELD = ['pending', 'pending', 'success'];
   // Neither names it: the prefix is all there is to go by, as before.
-  assert.deepEqual(ask(bots), { agents: ['swarm', 'reviewer', 'orca-acme-swarm', 'orca-acme-builder'], unlisted: null });
+  assert.deepEqual(ask(bots), { agents: ['swarm', 'reviewer', 'orca-acme-swarm', 'orca-acme-builder'], held: HELD, unlisted: null });
   // The settings name it, by the prefix or by a pattern of `allow`, and every other app stays an agent's.
-  assert.deepEqual(ask({ ...bots, own: ['acme-swarm'] }), { agents: [null, 'reviewer', 'orca-acme-swarm', 'orca-acme-builder'], unlisted: null });
+  assert.deepEqual(ask({ ...bots, own: ['acme-swarm'] }), { agents: [null, 'reviewer', 'orca-acme-swarm', 'orca-acme-builder'], held: HELD, unlisted: null });
   assert.deepEqual(ask({ ...bots, own: ['orca-acme-swarm'] }).agents, ['swarm', 'reviewer', null, 'orca-acme-builder']);
   // REVIEWED_CREATOR names it where the settings don't, with or without "[bot]", and the job is told what is missing.
   for (const creator of ['acme-swarm[bot]', 'Acme-Swarm[bot]', 'acme-swarm']) {
@@ -221,12 +224,14 @@ test('config: the swarm\'s own app is no agent by bots.own, by REVIEWED_CREATOR,
     assert.match(got.unlisted, /REVIEWED_CREATOR is acme-swarm\[bot\], which the settings read as the agent "swarm": add "acme-swarm" to bots\.own/, creator);
   }
   // Both agree, or the variable names an app no rule reads as an agent's: nothing to say.
-  assert.deepEqual(ask({ ...bots, own: ['acme-swarm'] }, { REVIEWED_CREATOR: 'acme-swarm[bot]' }), { agents: [null, 'reviewer', 'orca-acme-swarm', 'orca-acme-builder'], unlisted: null });
-  assert.deepEqual(ask(bots, { REVIEWED_CREATOR: 'github-actions[bot]' }), { agents: ['swarm', 'reviewer', 'orca-acme-swarm', 'orca-acme-builder'], unlisted: null });
+  assert.deepEqual(ask({ ...bots, own: ['acme-swarm'] }, { REVIEWED_CREATOR: 'acme-swarm[bot]' }), { agents: [null, 'reviewer', 'orca-acme-swarm', 'orca-acme-builder'], held: HELD, unlisted: null });
+  assert.deepEqual(ask(bots, { REVIEWED_CREATOR: 'github-actions[bot]' }), { agents: ['swarm', 'reviewer', 'orca-acme-swarm', 'orca-acme-builder'], held: HELD, unlisted: null });
   // They differ: both are out. A variable that names an agent's app costs that agent its reviews here, and says so.
   const wrong = ask({ ...bots, own: ['acme-swarm'] }, { REVIEWED_CREATOR: 'acme-reviewer[bot]' });
   assert.deepEqual(wrong.agents, [null, null, 'orca-acme-swarm', 'orca-acme-builder']);
   assert.match(wrong.unlisted, /the agent "reviewer"/);
+  assert.deepEqual(wrong.held, HELD, 'and frees no pull request: what the misnamed app opened still waits');
+  assert.deepEqual(ask({ ...bots, own: ['acme-swarm', 'acme-reviewer'] }).held, HELD);
 });
 
 test('config: roles are the settings\', checked, and a file\'s replace the defaults whole', () => {
