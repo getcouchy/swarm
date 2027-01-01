@@ -49,10 +49,22 @@ tick's settings), that is your role: leave it as it is. If your prompt names a
 different role (a name a role had once is that role), don't pick one: run
 `agent.ts finish`, and end the tick saying which role each names, so the
 tick's settings get fixed.
-An architect tick reads ARCHITECT.md too, after PROTOCOL.md. A
-pm tick that takes a `{{l.design}}` job, and every architect tick, also clones
+An architect run reads ARCHITECT.md too, after PROTOCOL.md. A
+pm tick that takes a `{{l.design}}` job, and every architect run, also clones
 {{design}} beside `<repo>` (once, with the same care as step 2)
-and opens its design PR there; that is the one other repository it works in. `<repo>` is your home
+and opens its design PR there; that is the one other repository it works in.
+
+**A run started on a pull request.** An architect run, and a pm run that
+files a merged technical design, are no tick. Each is started on a pull
+request in {{design}}: your prompt describes the job and names the pull
+request, and that is the whole job. Do the setup above, then what ARCHITECT.md
+(an architect) or PROTOCOL.md, "A merged technical design" (a pm) says. No
+work item stands for the job: run no `next`, `more` or `finish`, take nothing
+from a queue, hold no lock and write no heartbeat. Of "Ending it" below, only
+this holds: everything you changed is committed and pushed, and what you did
+is said on the pull request.
+
+In a tick, `<repo>` is your home
 repository, and your heartbeat goes on the open `{{l.desk}}` work item that
 belongs to it. Take only work items that belong to one of `<repos>`; for one
 that belongs to another than `<repo>`, clone that repository beside `<repo>`

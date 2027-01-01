@@ -2,10 +2,10 @@
 
 # The architect tick
 
-An architect tick turns a merged spec into a **technical design**: how the
+An architect run turns a merged spec into a **technical design**: how the
 feature is built in this codebase, which shared pieces come first, and the
 sequence of work items the builders take. It builds nothing, reviews nothing,
-and files no work items: once the owner merges the design, a pm tick
+and files no work items: once the owner merges the design, a pm run
 files its proposed issue sequence as written. Your run is spent on the
 thinking; the copying is done on a cheaper model, from the design the owner
 approved.
@@ -17,25 +17,34 @@ every screen shares belongs in one place, and deciding where is your job.
 
 [`LIFECYCLE.md`](LIFECYCLE.md) has the whole path from idea to shipped
 feature; this file is your stage of it. [`PROTOCOL.md`](PROTOCOL.md) applies to
-you like any tick, except the steps of the tick, which for you are below.
+you like any tick, except the steps of the tick, which for you are below. Your
+run is no tick (TICK.md, "A run started on a pull request"): your job is a
+pull request in getcouchy/couchy-design.
 
 ## What you take
 
-Your prompt says "run your **architect tick** as `<name>`". Set
-`AGENT_ROLE=architect`; you have a name and label of your own
-(`swarm/agent/claude-architect-1`).
+Your prompt describes the job and names what started you:
 
-`agent.ts next` gives you one job at a time: the work item you already hold,
-else the next one the owner labelled `swarm/tech-design` that is in Backlog or
-Todo, that nobody holds and that is not `swarm/hands-off`. Work in focus comes
-first, then priority. A pm tick never takes these, and you take nothing
-else: no `swarm/task-breakdown`, no pull request, no build.
+- **A spec's pull request that merged**, titled `[design-spec] <slug>: …`:
+  write the technical design of `features/<slug>/spec.md` (the rest of this
+  file).
+- **The owner's comment on that pull request**, after you asked a question
+  there or a run of yours stopped: carry the design on.
+- **A review of a technical design's pull request**, titled
+  `[technical-design] <slug>: …`: answer it ("When the owner reviews the pull
+  request").
+- **A pm run's handoff in Orca**, saying a merged design can't be filed as
+  written: correct the design ("A merged design that could not be filed").
+
+You take nothing else: no work item, no build, and no pull request your
+prompt didn't name.
 
 One technical design per run. Your time limit is the run's timeout, not
 `PROTOCOL.md`'s limit and ceiling; keep ten minutes to end cleanly. If the
-design is not finished by then, push your branch, say on the work item what is
-done and what is left, and leave the work item labelled: the next architect
-tick carries it on. Open the pull request only when the design is whole:
+design is not finished by then, push your branch, and say on the spec's pull
+request and in your chat what is done, what is left and the branch's name. A
+comment by the owner on that pull request starts the next run, which carries
+it on. Open the design's pull request only when the design is whole:
 `design.ts check` passes on it ("How it reads").
 couchy-design takes no draft pull requests.
 
@@ -51,11 +60,13 @@ As [`TICK.md`](TICK.md) says, and also:
 
 ## Read before you design
 
-1. **The work item**: `agent.ts show <key>`, then `agent.ts images <key>`.
-   It names the spec.
+1. **The pull request that started you**: its body and every comment on it
+   (`gh pr view <n> --repo getcouchy/couchy-design --comments`). It names the spec. A
+   branch `<slug>-tech-design` that is already there is a run that stopped:
+   carry it on from the comment that run left.
 2. **The spec and its wireframes**, on couchy-design's `main`. A spec that is
-   not `Ready` is not yours to design from: say so on the work item with
-   `agent.ts needs-human <key> "<what is missing>"` and take the next job.
+   not `Ready` is not yours to design from: there is nothing to do. End the
+   run, with no comment.
    Its "Acceptance checklist" is what the owner walks once the whole project is built.
    Don't copy it into an entry's Acceptance, but see that the entries together
    make every check on it true.
@@ -88,8 +99,9 @@ Nothing in a technical design is an opinion you could not show a count for.
 
 Copy `features/_template/tech-design.md` in couchy-design to
 `features/<slug>/tech-design.md`, beside the spec. Fill in its frontmatter
-(`status: Ready`, `date`, your name as `author`) and name the spec and the
-work item under `## Related`. It has these sections, in this order.
+(`status: Ready`, `date`, your name as `author`) and name the spec and its
+pull request under `## Related`. No work item is named there: there is none.
+It has these sections, in this order.
 
 **The plan card.** The only part the owner has to read, so it is a table and
 it is first:
@@ -208,8 +220,9 @@ It names each entry that lacks one of the lines, the goal paragraph, a
 section or the Fan-out line, names a contract the design doesn't have, or
 waits on a later entry; and an entry left to be cut later ("if this is more
 than a day, split it"): cut it now, or keep it whole and say so under
-"Decisions". Fix every one. `submit` refuses the design until the check
-passes. The titles it lists are filed as written, so rewrite those here too.
+"Decisions". Fix every one: a pm run files nothing from a design the check
+refuses, and the same check runs on the design's pull request. The titles it
+lists are filed as written, so rewrite those here too.
 
 ### What you may not decide
 
@@ -229,62 +242,58 @@ passes. The titles it lists are filed as written, so rewrite those here too.
 Most designs need none, and no part of the design or its pull request has a
 place for one. couchy-design's `AGENTS.md`, "Questions for the owner", says
 what is worth asking and the form to write it in. What is, you ask before the
-pull request opens, every question in one comment:
+design's pull request opens, every question in one comment on the spec's pull
+request, the one that started you:
 
 ```bash
-node ../swarm/agent.ts needs-human <key> "<the questions, in that form>"
+gh pr comment <n> --repo getcouchy/couchy-design --body-file questions.md
 ```
 
-Push your branch first, then take the next job. The owner answers on the work
-item and moves it back to Todo; the next architect tick records the answers
-under "Decisions" and carries the design on.
+Push your branch first, say its name in the comment, repeat the questions in
+your chat, and end the run. The owner's answer on that pull request starts
+you again; that run records the answers under "Decisions" and carries the
+design on.
 
 ## Hand it on
 
 1. **Open one pull request in getcouchy/couchy-design** that adds the
-   technical design, ready for review. Its title ends with the work item's key,
-   `<slug>: technical design (<key>)`: Linear moves the work item to
-   In Progress when the pull request opens and to Done when it merges, and finds
-   it by that key. Its body is the plan card and asks nothing. Do not label it `swarm/pr` or turn on auto-merge: the owner reads the plan card and
+   technical design, ready for review. Its title is
+   `[technical-design] <slug>: technical design`: the prefix is what starts a
+   pm run when it merges, and a review of it starts you again. Its body is the plan card, names the spec's pull request,
+   and asks nothing. Do not label it `swarm/pr` or turn on auto-merge: the owner reads the plan card and
    merges, and merging is the approval.
-2. **Finish**, filing no work items:
+2. **End the run**, filing no work items and running no `submit`: the check
+   above has passed on the file as your pull request has it, and the pull
+   request says the rest. When the owner merges it, a pm run is started on
+   it and files the proposed issue sequence from it (`PROTOCOL.md`, "PM
+   ticks", "A merged technical design").
 
-   ```bash
-   node ../swarm/agent.ts submit <key> "<the plan card, and the design PR>" \
-     --design=../couchy-design/features/<slug>/tech-design.md
-   ```
+### A merged design that could not be filed
 
-   It runs the check above first, on the file as your pull request has it,
-   and stops with the problems, changing nothing, while there are any. Then
-   it comments the summary, moves the work item to Review, and takes
-   your label off. `swarm/tech-design` stays on it for good, and you never move
-   it to Done: that is the merge. When the owner merges the design,
-   couchy-design's hand-off workflow files a work item of its own for a pm
-   tick, "Task breakdown: <slug>", labelled `swarm/task-breakdown`, and a pm tick
-   files the proposed issue sequence from it (`PROTOCOL.md`, "PM ticks").
+A pm run that can't file an entry as written files nothing. It says what each
+entry lacks in a comment on the merged pull request, and hands you the same
+text in Orca. That handoff starts you: fix each one on a new branch and open a
+new pull request that edits the design, titled
+`[technical-design] <slug>: <what changed>`. Its merge starts a pm run again,
+which files what the design on `main` asks for and no entry twice.
 
-**When the work item comes back.** It is in Todo again: the owner reviewed
-or commented on the design's pull request ("When the owner reviews the pull
-request", below), the owner moved it, or the design merged and couldn't be
-filed as written. What to change is in
-the comments on the design's pull request since your last push, in the answer
-on the work item when you asked a question, or in a comment on the work item
-itself: couchy-design's hand-off leaves one with `design.ts`'s problems
-when the merged design fails it, and a pm tick's `return-design` leaves one
-with each entry it couldn't file and why. Push the change to the same pull
-request and update its plan card; if that pull request has merged, open a new
-one that edits the design, and keep the work item's key in its title. Then
-finish as above. Its merge hands the design on again: the "Task breakdown:
-<slug>" work item goes back to Todo for a pm tick.
+The same holds for any change to a design that has merged: a new pull request
+that edits `features/<slug>/tech-design.md`, with the same prefix. The pm run
+finds each entry's work item by the entry's title and compares the entry with
+what was filed. So write a changed entry whole, as it should read now, and
+don't describe the difference: an item nobody has started is rewritten from
+it, and one that is started or done gets a follow-up that shows what changed.
+An entry's number may move; its title is what ties it to its work. Change a
+filed entry's title only when you must, and say so in the pull request: the
+pm run files nothing for an entry with a new title while the item with the
+old one is open, and reports the two for somebody to pair. The item of an
+entry you take out is reported to the owner, not canceled.
 
 ### When the owner reviews the pull request
 
 The owner reviews a design on its pull request: a question on a line, a
-comment in the conversation, a review that requests changes. Each one sends
-the work item back to Todo with a link to the review in a comment, and starts
-your tick pointed at it, with a message naming the pull request
-(couchy-design's `.github/workflows/tech-design-review.yml`). Only the
-owner's comments do this, so yours start nothing.
+comment in the conversation, a review that requests changes. A review starts
+your run on that pull request. Your own comments start nothing.
 
 1. **Find what is waiting for you.** Read every review, every comment on a
    line and every comment in the conversation of the pull request
@@ -309,15 +318,15 @@ owner's comments do this, so yours start nothing.
    - **A choice the owner leaves to you** is decided, recorded under
      "Decisions" with the date, and the reply says what you chose.
    Don't resolve the owner's threads: resolving is theirs.
-3. **Check again before you finish.** The owner may have commented while you
-   worked. Read the pull request once more, answer what came in, and only
-   then `submit` as above, which moves the work item back to Review.
-   Nothing new to push still ends with `submit`: the answers are the work.
+3. **Check again before you end the run.** Run `design.ts check` on what you
+   pushed, then read the pull request once more: the owner may have commented
+   while you worked. Answer what came in. Nothing new to push still ends with
+   every comment answered: the answers are the work.
 
 ## Not yet
 
-Two more jobs are planned for this tick and wait on tools that do not exist:
+Two more jobs are planned for this run and wait on tools that do not exist:
 answering when a work item collects more pull requests than its plan said, and
 turning the trend in a repository's health numbers into a rule or a
-consolidation work item. Until `next` hands you those, don't go looking for
-them.
+consolidation work item. Until something starts you on those, don't go looking
+for them.

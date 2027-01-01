@@ -89,18 +89,19 @@ design, and the architect's design is reviewed by another agent.
 - **Gate:** the owner reads it and merges the PR. Merging sets the spec to
   `Ready` and is the approval (couchy-design, "Merging is approval"), of the
   acceptance checklist too: what "done" means is settled before anything is built.
-- **Hand-off:** one work item in the feature's Linear project, "Technical
-  design: <feature>", naming the spec by path and labelled
-  `swarm/tech-design`. The design agent files it when the spec merges, or the
-  owner does. That label is what the architect's tick looks for.
+- **Hand-off:** the merged pull request itself, titled
+  `[design-spec] <slug>: …`. Its merge starts an architect run on it. No work
+  item stands for the design (the owner's decision, 31 December 2026): Linear
+  is only where a pm run files the result.
 
 ### 3. Technical design: how it is built
 
-- **Who:** an architect tick ([`ARCHITECT.md`](ARCHITECT.md)), with the spec
-  and the codebase open.
+- **Who:** an architect run ([`ARCHITECT.md`](ARCHITECT.md)), started on the
+  spec's merged pull request, with the spec and the codebase open.
 - **Artifact:** `features/<slug>/tech-design.md`, beside the spec, on its own
-  PR in getcouchy/couchy-design. The work item waits in Review until the owner
-  merges it.
+  PR in getcouchy/couchy-design, titled
+  `[technical-design] <slug>: technical design`. A review of it starts the
+  architect again, to answer.
 - **It opens with the plan card**, the only part the owner has to read:
 
   | | |
@@ -132,8 +133,8 @@ design, and the architect's design is reviewed by another agent.
     and web-smoke flows.
   - **Not doing.** What a builder might be tempted to add.
   - **Decisions.** What the spec and the code left open, and the choice made.
-    A question that is really the owner's is asked on the work item before the
-    PR opens; the PR has none.
+    A question that is really the owner's is asked on the spec's pull request
+    before the design's PR opens; the design's PR has none.
 - **The architect pushes back on cost** the way the design agent pushes back
   on the idea: "The plan includes this state, 12 pull requests. If you cut it,
   3" goes in "What the spec costs most". It does not change the spec. A spec it cannot
@@ -144,21 +145,28 @@ design, and the architect's design is reviewed by another agent.
 
 ### 4. Packages: the work, in Linear
 
-- **Who:** a pm tick (`PROTOCOL.md`, "PM ticks", "A merged
-  technical design"), once the owner merges the design: the merge files a work
-  item for it, "Task breakdown: <slug>", labelled `swarm/task-breakdown` (couchy-design's
-  `tech-design-handoff.yml`), and Linear moves the "Technical design" work item
-  to Done, where it keeps `swarm/tech-design`. Not the architect: its run, on the strongest
+- **Who:** a pm run (`PROTOCOL.md`, "PM ticks", "A merged
+  technical design"), started on the design's pull request when the owner
+  merges it. Not the architect: its run, on the strongest
   model, is spent on the design, and the work items are filed from the
   design the owner approved, so a change asked for on the PR leaves none to
   cancel.
 - **Artifact:** one work item per entry of the proposed issue sequence, in
-  Backlog, in the feature's project, with Linear's "blocked by" set from each
-  entry's "Waits on". The tick copies, with `agent.ts file-design`; it changes
-  no scope, acceptance or design. `design.ts` has checked the entries at the
-  architect's `submit`, on the design's pull request, and at the hand-off. Each contract an entry names is pasted in full: a builder's sandbox
-  may not reach couchy-design, so nothing is left as a link. The "Task breakdown: <slug>"
-  work item is then Done, and keeps `swarm/task-breakdown`.
+  Backlog, in the feature's project, which the run finds or makes, with
+  Linear's "blocked by" set from each
+  entry's "Waits on". The run copies, by hand through its connection to
+  Linear; it changes no scope, acceptance or design. `design.ts` has checked the entries on the
+  design's pull request, and the run checks them again before it files anything, and
+  compares every item it filed with the design, line by line. Each contract an entry names is pasted in full: a builder's sandbox
+  may not reach couchy-design, so nothing is left as a link. The run then
+  comments on the pull request what it did: a line that starts "Filed" and
+  lists each entry's number with its key. The design is filed as it stands on
+  `main`: each entry's work item is the one with its title, and the entry is
+  compared with what was filed, so the run is safe to repeat and an edit by
+  hand is not overwritten. After a later pull request changes the design, an entry
+  with no item is filed, an unchanged one is left, a changed one whose item
+  nobody has started is rewritten in place, and a changed one whose item is
+  started or done gets a follow-up that says what changed.
 - **Gate:** the owner moves the packages to Todo after merging the design.
   That is the approval for work, as it is today.
 
@@ -274,9 +282,8 @@ design, and the architect's design is reviewed by another agent.
 
 | From | To | When | How |
 | --- | --- | --- | --- |
-| Architect | Design agent and owner | The spec cannot be built as written, or one part costs far more than the rest | A question on the work item before the design's PR opens, with options and what each costs; a part that only costs more goes in "What the spec costs most" |
-| PM | Architect | An entry of the issue sequence can't be filed as written | `agent.ts return-design`: a comment on both work items, the "Technical design" one back to Todo and the "Task breakdown" one parked in In Progress; the fix's merge moves it back to Todo |
-| Hand-off | Architect | The merged design fails `design.ts` | couchy-design's hand-off moves the "Technical design" work item to Todo with the problems, and files no "Task breakdown" one until the fix merges |
+| Architect | Design agent and owner | The spec cannot be built as written, or one part costs far more than the rest | A question on the spec's pull request before the design's PR opens, with options and what each costs; a part that only costs more goes in "What the spec costs most" |
+| PM | Architect | An entry of the issue sequence can't be filed as written, or the merged design fails `design.ts` | Nothing is filed. A comment on the merged pull request says which entries, and what each lacks, and the pm hands the same to the architect in Orca; the architect corrects the design in a new pull request, whose merge starts a pm run again |
 | Builder | Architect | The design section is wrong | Pause the work item with the question |
 | Sweep | Architect | A work item passes its expected pull request count | The stop, and a line on the desk |
 | UI tick | Builder | A check fails in the browser | Back to Todo with a comment (`done --verdict=fail`) |
@@ -313,8 +320,8 @@ In the order that makes each stage true:
 2. The design agent's brief: stage 1's five points, as its standing prompt.
 3. `tech-design.md` in the feature template, with the plan card (couchy-design).
 4. The architect's other two jobs: a stopped work item, and the daily trend.
-   Its first, the technical design, is built (`AGENT_ROLE=architect`,
-   `swarm/tech-design`, `ARCHITECT.md`); it needs a tick scheduled for it.
+   Its first, the technical design, is built (`ARCHITECT.md`); an automation starts it on a merged spec's pull request
+   or a reviewed design's, and no tick is scheduled for it.
 5. The tools it needs: the pull requests of each work item, the files open
    pull requests share, the suppression and budget counts with their trend.
 6. The task-breakdown template's `### Design` and `Fan-out:`, and `submit` refusing

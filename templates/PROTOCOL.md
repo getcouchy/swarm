@@ -65,9 +65,10 @@ work out of {{state.qa}} but the owner, who moves it to {{state.completed}} when
 {{state.unstarted}} with a comment saying which criterion failed{{#if role.ui}}, and a ui-review that fails
 it, whose comment says the same (see "UI ticks"){{/if}}. Nothing takes work out of
 {{state.needsHuman}} but the owner either, who moves it on (to {{state.backlog}} or {{state.unstarted}}) once
-they have answered. Don't move a work item to {{state.qa}} or {{state.completed}} yourself (`submit` moves
-a technical design to {{state.qa}}, and a "Task breakdown" item to {{state.completed}}), or to
-{{state.needsHuman}} other than with `needs-human`.
+they have answered. Don't move a work item to {{state.qa}} or {{state.completed}} yourself (`submit --filed`
+moves an item you filed work from to {{state.completed}}), or to
+{{state.needsHuman}} other than with `needs-human`. The one exception is a work item left
+from the old hand-off of a design ("A merged technical design").
 
 An item back in {{state.unstarted}} from {{state.qa}} is not new work: what shipped stays, and you fix
 only what the owner's comment{{#if role.ui}}, or the ui-review's,{{/if}} says failed, on a fresh branch, in a new PR that
@@ -166,7 +167,7 @@ Every label this protocol owns starts with `{{ns}}` on GitHub, and is in the
 | `{{l.focus}}` | a work item to take first, beside the sprint (see "Focus") | the owner only |
 | `{{l.taskBreakdown}}` | make this work item ready to build: scope, acceptance criteria, labels, blockers, slices (see "PM ticks"); no tick builds it meanwhile | the owner only |
 | `{{l.design}}` | break it down, and design it in {{design}}: spec and wireframes (see "PM ticks"); no tick builds it meanwhile | the owner only |
-| `{{l.techDesign}}` | write the technical design for a merged spec, with its proposed issue sequence (see "Architect ticks"); no tick builds it, and no pm tick takes it. It stays on: the design is done when the work item is ({{state.completed}}, once the design's PR merges) | the owner, or {{design.name}}'s hand-off workflow when a spec merges |
+| `{{l.techDesign}}` | a "Technical design" work item left from the old hand-off, which nobody works ("A merged technical design") | nothing now |
 | `{{l.qa}}` | when its closing PR merges, the work item goes to {{state.qa}}, not {{state.completed}} (see "Where the work is") | an agent or the owner; only the owner removes it |
 | `{{l.blocked}}` | the work item waits on other work: an open blocker, for views to filter on{{#if projectBranches}} (one in {{state.codeComplete}} in the item's own project doesn't count){{/if}}; ask for the blockers yourself before taking work. Not the {{state.needsHuman}} state, which waits on a person | the sweep only; it takes off any it finds without an open blocker |
 | `{{l.needsHuman}}` | on a PR: a real fork or a step only a person can take; pages the owner and holds the merge. A work item goes to the {{state.needsHuman}} state instead | an agent, after its comment |
@@ -218,6 +219,11 @@ the tools' functions (`node agent.ts roles` prints them).
 
 A name a role had once still works, in `AGENT_ROLE` and in a prompt that says
 it ("run your <that name> tick").
+
+Two jobs are no tick: an architect's run, and a pm run that files a merged
+technical design. Each is started on a pull request in {{design}}, and its
+prompt describes the job and names the pull request (TICK.md, "A run started
+on a pull request"). No prompt says "run your architect tick" now.
 
 A run that is handed one work item (a bug report, say) is not a role of its
 own. It follows a builder's rules for that item alone: it takes no other job,
@@ -920,7 +926,8 @@ reviewed `ok` with auto-merge still off{{/if}}{{#unless merge.byTicks}}a PR whos
 auto-merge it couldn't turn on or off itself (it keeps auto-merge right: "Merging"){{/unless}}, a PR held with `{{l.hold}}` for a day, anything
 waiting on a person (a work item in {{state.needsHuman}}, a PR labelled `{{l.needsHuman}}`;
 with the work items it holds up, those in focus marked), work waiting in {{state.qa}}, {{#if validation}}projects in {{validation}}, {{/if}}work waiting for a
-pm or architect tick, an agent that stopped ticking. A pm
+pm or architect tick, an agent that stopped ticking. It does not watch {{design}}: a merged
+spec or technical design that no run was started on shows nowhere on the desk. A pm
 tick's lock on a {{state.backlog}} item is expected; any other tick's lock on one is
 listed.
 
