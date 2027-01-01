@@ -130,6 +130,8 @@ export interface CodeHost {
   requiredChecks(branch?: string): Promise<string[]>;
   enableAutoMerge(n: number, method?: MergeMethod): Promise<unknown>;   // by number: the adapter finds its own id
   disableAutoMerge(n: number): Promise<unknown>;
+  /** Merge pull request `n` now, only while its head is still `sha`. The host's own rules still decide: it throws where they, or a newer head, don't let it. */
+  mergePull(n: number, sha: string, method?: MergeMethod): Promise<unknown>;
   // Issues and their labels, comments and events: a PR is an issue here too
   openIssues(labels?: string[]): Promise<HostIssue[]>;
   labelled(label: string): Promise<HostIssue[]>;

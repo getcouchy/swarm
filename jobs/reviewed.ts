@@ -13,6 +13,8 @@
 // Once the tools keep auto-merge right (the settings' `merge.keptBy`), it also
 // keeps each PR's as it posts the status (lib/automerge.ts), so a PR set to
 // merge waits minutes, not the sweep's ten; that needs a token that may merge.
+// A PR with nothing left to wait for can't be set to merge (GitHub refuses one
+// it would merge now), so the job merges that one itself (mergeNow).
 //
 // It also keeps each agent's PR's GitHub approval with its verdict (approvalLine):
 // an agent can't approve a PR its own bot opened, so this job's App does.
@@ -24,12 +26,12 @@
 
 import { hostFromEnv } from '../lib/hosts/index.ts';
 import { pushRun } from '../lib/metrics.ts';
-import { APPROVAL, REVIEWED, agentFromLogin, checkToWaitFor, handsOff, isApproval, isReviewable, isSwarmPull, lastVerdict, markerIn, reviewedStatus } from '../lib/rules.ts';
+import { APPROVAL, MERGE_METHOD, REVIEWED, agentFromLogin, checkToWaitFor, handsOff, isApproval, isReviewable, isSwarmPull, lastVerdict, markerIn, reviewedStatus } from '../lib/rules.ts';
 import { markOutdated } from '../lib/outdated.ts';
-import { autoMergeWanted, keepAutoMerge, toolsKeepAutoMerge } from '../lib/automerge.ts';
+import { autoMergeWanted, keepAutoMerge, nothingToWaitFor, toolsKeepAutoMerge } from '../lib/automerge.ts';
 import { rolesFrom } from '../lib/roles/index.ts';
 import type { Roles } from '../lib/roles/index.ts';
-import type { CodeHost, PullRequest, Review } from '../lib/hosts/types.ts';
+import type { CheckRun, CodeHost, PullRequest, Review } from '../lib/hosts/types.ts';
 import type { Registry } from '../lib/metrics.ts';
 import { isEntry } from '../lib/entry.ts';
 
@@ -64,7 +66,8 @@ export async function status(
   if (have?.state === want.state && have.description === want.description) line += ', unchanged';
   else await gh.setStatus(pr.head.sha, { ...want, context: REVIEWED, target_url: pr.html_url });
   line += await approvalLine(gh, pr, reviews, gated.state);
-  if (keepMerge) line += await mergeLine(gh, pr, reviews);
+  // Only a PR whose status is green now, its required checks waited for, may be merged where auto-merge can't go on.
+  if (keepMerge) line += await mergeLine(gh, pr, reviews, want.state === 'success' ? gates : null);
   return { line, state: want.state };
 }
 
@@ -109,8 +112,9 @@ async function approvalLine(gh: CodeHost, pr: PullRequest, reviews: Review[], ga
  * merge without them, since a failed check can only stop one that would; and
  * where `reviewed` is required, GitHub waits for them itself. Nothing here
  * fails the PR's status, which is posted already: an error is said on its line.
+ * `green`: the gates this run found all green for the PR, null when its status isn't success.
  */
-async function mergeLine(gh: CodeHost, pr: PullRequest, reviews: Review[]): Promise<string> {
+async function mergeLine(gh: CodeHost, pr: PullRequest, reviews: Review[], green: StatusOptions['gates'] | null): Promise<string> {
   if (!isSwarmPull(pr) || (pr.draft && !pr.auto_merge)) return '';
   try {
     const gated = (await gh.requiredChecks(pr.base?.ref)).includes(REVIEWED);
@@ -118,9 +122,36 @@ async function mergeLine(gh: CodeHost, pr: PullRequest, reviews: Review[]): Prom
     const checks = ready ? await gh.checks(pr.head.sha) : [];
     const kept = await keepAutoMerge(gh, pr, { reviews, checks, gated });
     if (!kept) return '';
+    if (kept.failed === 'on' && green && nothingToWaitFor(kept.error)) return await mergeNow(gh, pr, { reviews, checks, gated }, green);
     return kept.did ? `; auto-merge ${kept.did}` : `; auto-merge not turned ${kept.failed}: ${kept.error}`;
   } catch (e) {
     return `; auto-merge not looked at: ${(e as Error).message.split('\n')[0]}`;
+  }
+}
+
+/**
+ * Merge a PR that should be set to merge and can't be: GitHub turns auto-merge on only for a PR that waits on
+ * something, and this one's checks and review are all in (automerge.ts, nothingToWaitFor). Turning it on would
+ * have merged it, so this does, by the same method, and only where every one of these holds:
+ * - it should have auto-merge on by the rules (autoMergeWanted): the swarm's, not a draft, not held;
+ * - its `reviewed` status is green on this run: every gate `ok` for what the PR changes now
+ *   (lib/outdated.ts), no hold label, and each required check's real run passed;
+ * - read again just before, it is still open, still all of that, and its head is the commit that was judged.
+ * The merge names that commit, so a push in between fails it; and GitHub holds it to the branch's own rules
+ * (required checks and approvals) as it holds any merge. What stops it is said on the line, and the next run
+ * looks again.
+ */
+async function mergeNow(gh: CodeHost, pr: PullRequest, facts: { reviews: Review[]; checks: CheckRun[]; gated: boolean }, gates: StatusOptions['gates']): Promise<string> {
+  try {
+    const now = await gh.pull(pr.number);
+    if (now.state !== 'open') return '';
+    if (now.head.sha !== pr.head.sha) return '; not merged: pushed to since it was judged';
+    const still = !now.auto_merge && autoMergeWanted(now, facts)?.want === 'on' && reviewedStatus(now, facts.reviews, gates).state === 'success';
+    if (!still) return '; not merged: changed since it was judged';
+    await gh.mergePull(pr.number, pr.head.sha, MERGE_METHOD);
+    return `; merged by ${MERGE_METHOD}: nothing left for auto-merge to wait for`;
+  } catch (e) {
+    return `; not merged: ${(e as Error).message.split('\n')[0]}`;
   }
 }
 

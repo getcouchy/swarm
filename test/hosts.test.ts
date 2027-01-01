@@ -139,11 +139,12 @@ async function hostContract(make: (opts: { fetchImpl: typeof fetch; dryRun?: boo
   await host.createReview(40, 'Meets its checks.', 'ok');
   await host.dismissReview(40, 7, 'Changes asked.');
   await host.enableAutoMerge(40, 'squash');
+  await host.mergePull(40, 'sha40', 'squash');
   const writes = api.sent.slice(before);
   assert.deepEqual(writes.map((w) => `${w.method} ${w.path}`), [
-    'POST /repos/o/r/issues/40/labels', 'POST /repos/o/r/issues/40/comments', 'POST /repos/o/r/statuses/sha40', 'POST /repos/o/r/pulls/40/reviews', 'PUT /repos/o/r/pulls/40/reviews/7/dismissals', 'POST /graphql',
+    'POST /repos/o/r/issues/40/labels', 'POST /repos/o/r/issues/40/comments', 'POST /repos/o/r/statuses/sha40', 'POST /repos/o/r/pulls/40/reviews', 'PUT /repos/o/r/pulls/40/reviews/7/dismissals', 'POST /graphql', 'PUT /repos/o/r/pulls/40/merge',
   ], 'no read for the id of a PR it listed');
-  assert.deepEqual(writes.map((w) => w.body?.labels ?? w.body?.event ?? w.body?.message ?? w.body?.body ?? w.body?.state ?? w.body?.variables), [['swarm/hold'], 'Holding.', 'success', 'APPROVE', 'Changes asked.', { id: 'PR_40', method: 'SQUASH' }]);
+  assert.deepEqual(writes.map((w) => w.body?.labels ?? w.body?.event ?? w.body?.message ?? w.body?.body ?? w.body?.state ?? w.body?.variables ?? w.body), [['swarm/hold'], 'Holding.', 'success', 'APPROVE', 'Changes asked.', { id: 'PR_40', method: 'SQUASH' }, { sha: 'sha40', merge_method: 'squash' }]);
 
   assert.deepEqual(await host.branches('project/P-1/'), ['project/P-1/old-abc'], 'names, not refs');
 

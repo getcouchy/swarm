@@ -224,6 +224,11 @@ export function client({ token, repo, dryRun = false, log = console.error, fetch
     ),
     /** Auto-merge off for pull request `n`. */
     disableAutoMerge: async (n) => graphql('mutation($id: ID!) { disablePullRequestAutoMerge(input: { pullRequestId: $id }) { clientMutationId } }', { id: await idOf(n) }),
+    /**
+     * Merge pull request `n` now by `method`, only while its head is still `sha`. GitHub holds it to the branch's
+     * rules as it does any merge: 405 where they don't let it merge, 409 once the head is another commit.
+     */
+    mergePull: (n, sha, method = MERGE_METHOD) => api('PUT', `/pulls/${n}/merge`, { sha, merge_method: method }),
     /** Names of the status checks a branch's rules require; [] when they can't be read. */
     requiredChecks: (branch = BASE_BRANCH) => {
       if (!required.has(branch)) required.set(branch, readRequired(branch));

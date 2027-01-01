@@ -1981,6 +1981,92 @@ test('auto-merge moves to the sweep and jobs/reviewed.ts once the tools keep it,
   assert.deepEqual(asked, ['sha40'], 'a held PR would not be set to merge whatever its checks say');
 });
 
+test('jobs/reviewed.ts merges a PR GitHub won\'t set to merge because nothing is left to wait for, and only that one', async () => {
+  const CLEAN = 'graphql: Pull request Pull request is in clean status';
+  const ok = (extra = {}) => [{ body: '<!-- agent: grok verdict: ok -->', state: 'COMMENTED', user: { login: 'owner', type: 'User' }, submitted_at: ago(6), ...extra }];
+  const passed = [{ name: 'check', status: 'completed', conclusion: 'success', started_at: ago(7) }];
+  // One PR, reviewed `ok` with its check passed before auto-merge was ever tried: GitHub refuses to turn it on.
+  const board = ({ labels = ['swarm/pr'], extra = {}, reviews = ok(), checks = passed, required = ['reviewed', 'check'], refusal = CLEAN, diffs = {} }: Untyped = {}) => {
+    const gh = fake({ pulls: [pull(40, labels, { state: 'open', ...extra })], reviews: { 40: reviews }, checks: { sha40: checks }, required, diffs });
+    gh.enableAutoMerge = async (n) => { gh.log.push(`auto-merge on ${n}`); throw Object.assign(new Error(refusal), { status: 422 }); };
+    gh.disableAutoMerge = async (n) => { gh.log.push(`auto-merge off ${n}`); };
+    gh.mergePull = async (n, sha, method) => { gh.log.push(`merge ${n} ${sha} ${method}`); };
+    return gh;
+  };
+  const tried = (gh) => gh.log.filter((l) => /^(auto-merge|merge) /.test(l));
+  const run = async (gh, over = {}) => (await status(gh, { ...(await gh.openPulls())[0], ...over }, { keepMerge: true })).line;
+
+  // Where `reviewed` is required: merged by the repository's method, at the head that was judged, after its approval.
+  let gh = board();
+  assert.equal(await run(gh), '#40: success (Reviewed ok); approved; merged by squash: nothing left for auto-merge to wait for');
+  assert.deepEqual(gh.log.filter((l) => /^(review|auto-merge|merge) /.test(l)), ['review 40 ok', 'auto-merge on 40', 'merge 40 sha40 squash']);
+  // And where it isn't, once the verdict comes after the checks.
+  gh = board({ required: [] });
+  assert.match(await run(gh), /; merged by squash/);
+  assert.deepEqual(tried(gh), ['auto-merge on 40', 'merge 40 sha40 squash']);
+  // Not while the ticks keep auto-merge.
+  gh = board();
+  await status(gh, (await gh.openPulls())[0], {});
+  assert.deepEqual(tried(gh), []);
+
+  // Any other refusal is said as before and merges nothing: a check that failed or still runs, an App that may not merge.
+  for (const refusal of ['graphql: Pull request Pull request is in unstable status', 'graphql: Resource not accessible by integration']) {
+    gh = board({ refusal });
+    assert.equal(await run(gh), `#40: success (Reviewed ok); approved; auto-merge not turned on: ${refusal}`);
+    assert.deepEqual(tried(gh), ['auto-merge on 40']);
+  }
+
+  // Only with its status green on this run. A required check whose real run hasn't passed:
+  gh = board({ checks: [{ name: 'check', status: 'completed', conclusion: 'failure', started_at: ago(7) }] });
+  assert.match(await run(gh), /^#40: pending \(Reviewed ok\. check failed\).*auto-merge not turned on/);
+  assert.deepEqual(tried(gh), ['auto-merge on 40']);
+  // an `ok` given for what the PR was before it changed (lib/outdated.ts):
+  gh = board({ reviews: ok({ commit_id: 'old' }), diffs: { old: { files: [{ filename: 'a', status: 'modified', patch: '@@ -1 +1 @@\n-a\n+b' }] }, sha40: { files: [{ filename: 'a', status: 'modified', patch: '@@ -1 +1 @@\n-a\n+c' }] } } });
+  assert.match(await run(gh), /^#40: pending \(Changed since its review/);
+  assert.deepEqual(tried(gh), ['auto-merge on 40']);
+  // a hold, a wait on a person, a `changes`, no verdict at all:
+  for (const over of [{ labels: ['swarm/pr', 'swarm/hold'] }, { labels: ['swarm/pr', 'swarm/needs-human'] }, { reviews: [{ ...ok()[0], body: '<!-- agent: grok verdict: changes -->' }] }, { reviews: [] }]) {
+    gh = board(over);
+    assert.doesNotMatch(await run(gh), /^#40: success|merged/);
+    assert.ok(!tried(gh).some((l) => l.startsWith('merge ')), JSON.stringify(over));
+  }
+  // The same where `reviewed` isn't required, and there a failed check keeps auto-merge from being tried at all.
+  for (const over of [{ labels: ['swarm/pr', 'swarm/hold'] }, { reviews: [] }, { checks: [{ name: 'lint', status: 'completed', conclusion: 'failure', started_at: ago(7) }] }]) {
+    gh = board({ required: [], ...over });
+    await run(gh);
+    assert.deepEqual(tried(gh), [], JSON.stringify(over));
+  }
+
+  // Only a PR auto-merge would have gone on for: never a draft, a person's, a review-only or a hands-off one, nor a bot's without `swarm/pr`.
+  for (const over of [{ extra: { draft: true } }, { labels: [] }, { labels: ['swarm/pr', 'swarm/review-only'] }, { labels: ['swarm/pr', 'swarm/hands-off'] }, { labels: [], extra: { user: { login: 'orca-couchy-builder[bot]', type: 'Bot' } } }]) {
+    gh = board(over);
+    assert.doesNotMatch(await run(gh), /merge/);
+    assert.deepEqual(tried(gh), [], JSON.stringify(over));
+  }
+
+  // It is read again just before: a push, a hold put on, a draft or a close since the run began merges nothing.
+  for (const [now, said] of [
+    [{ head: { sha: 'newer' } }, '; not merged: pushed to since it was judged'],
+    [{ labels: L('swarm/pr', 'swarm/hold') }, '; not merged: changed since it was judged'],
+    [{ labels: L('swarm/pr', 'swarm/hands-off') }, '; not merged: changed since it was judged'],
+    [{ draft: true }, '; not merged: changed since it was judged'],
+    [{ auto_merge: { merge_method: 'squash' } }, '; not merged: changed since it was judged'],
+    [{ state: 'closed' }, ''],
+  ] as [Untyped, string][]) {
+    gh = board();
+    const listed = (await gh.openPulls())[0];
+    gh.pull = async () => ({ ...listed, ...now });
+    assert.equal(await run(gh), `#40: success (Reviewed ok); approved${said}`);
+    assert.deepEqual(tried(gh), ['auto-merge on 40'], JSON.stringify(now));
+  }
+
+  // What GitHub's own rules refuse (or a head that moved under the merge) is said on the line, not thrown: the status is posted all the same.
+  gh = board();
+  gh.mergePull = async () => { throw Object.assign(new Error('PUT /pulls/40/merge: 405 {"message":"Required status check \\"smoke\\" is expected."}'), { status: 405 }); };
+  assert.match(await run(gh), /^#40: success \(Reviewed ok\); approved; not merged: PUT \/pulls\/40\/merge: 405 /);
+  assert.ok(gh.log.includes('status sha40 success'));
+});
+
 test("verdicts name their function: the review's says `verdict`, another its own name", () => {
   assert.deepEqual(markerIn('LGTM <!-- agent: codex verdict: ok -->'), { agent: 'codex', fn: 'review', verdict: 'ok' });
   assert.deepEqual(markerIn('<!-- agent: grok ui-review: changes -->'), { agent: 'grok', fn: 'ui-review', verdict: 'changes' });

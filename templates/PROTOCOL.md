@@ -649,6 +649,9 @@ standing instruction to every agent working here.
 No agent turns auto-merge on or off. The sweep does, every 10 minutes or so,
 and so does the job that posts `{{status}}`, every 2: by the rules below, on
 every `{{l.pr}}` PR. What they couldn't change is listed on the Agent desk.
+GitHub sets only a PR that still waits on something to merge, so one whose
+checks and review were all in first is merged by that job itself: by the same
+rules, only with `{{status}}` green, and at the commit that was judged.
 {{/unless}}
 
 - **Where `{{status}}` is a required check, {{#if merge.byTicks}}turn auto-merge on when you open the
