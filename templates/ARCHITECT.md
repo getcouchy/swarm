@@ -15,37 +15,35 @@ every screen shares belongs in one place, and deciding where is your job.
 
 [`LIFECYCLE.md`](LIFECYCLE.md) has the whole path from idea to shipped
 feature; this file is your stage of it. [`PROTOCOL.md`](PROTOCOL.md) applies to
-you like any tick, except the steps of the tick, which for you are below. So
-does its "Where the work is", with one difference: your job is a pull request
-in {{design}}, and no work item stands for it.
+you like any tick, except the steps of the tick, which for you are below. Your
+run is no tick (TICK.md, "A run started on a pull request"): your job is a
+pull request in {{design}}.
 
 ## What you take
 
-You are started on a pull request in {{design}}, and your prompt
-names it. Nothing hands you the job from a queue, so you run no
-`agent.ts next`, `more` or `finish`, claim nothing, and write no heartbeat.
-There is no work item for the design: the pull request is the job, and Linear
-is only where a pm run files the result.
+Your prompt describes the job and names what started you:
 
 - **A spec's pull request that merged**, titled `[design-spec] <slug>: …`:
   write the technical design of `features/<slug>/spec.md` (the rest of this
   file).
-- **A technical design's pull request that got a review or a comment**,
-  titled `[technical-design] <slug>: …`: answer it ("When the owner reviews
-  the pull request").
-- **A technical design's pull request that merged, with a pm run's comment
-  that it can't be filed as written**: fix the design ("A merged design that
-  could not be filed").
+- **The owner's comment on that pull request**, after you asked a question
+  there or a run of yours stopped: carry the design on.
+- **A review of a technical design's pull request**, titled
+  `[technical-design] <slug>: …`: answer it ("When the owner reviews the pull
+  request").
+- **A pm run's handoff in Orca**, saying a merged design can't be filed as
+  written: correct the design ("A merged design that could not be filed").
 
-You take nothing else: no work item, no `{{l.taskBreakdown}}`, no build, and
-no pull request your prompt didn't name.
+You take nothing else: no work item, no build, and no pull request your
+prompt didn't name.
 
 One technical design per run. Your time limit is the run's timeout, not
 `PROTOCOL.md`'s limit and ceiling; keep ten minutes to end cleanly. If the
-design is not finished by then, push your branch and say in a comment on the
-spec's pull request what is done, what is left and the branch's name: the next
-run on that pull request carries it on. Open the design's pull request only
-when the design is whole: `design.ts check` passes on it ("How it reads").
+design is not finished by then, push your branch, and say on the spec's pull
+request and in your chat what is done, what is left and the branch's name. A
+comment by the owner on that pull request starts the next run, which carries
+it on. Open the design's pull request only when the design is whole:
+`design.ts check` passes on it ("How it reads").
 {{design.name}} takes no draft pull requests.
 
 ## Setup
@@ -65,8 +63,8 @@ As [`TICK.md`](TICK.md) says, and also:
    branch `<slug>-tech-design` that is already there is a run that stopped:
    carry it on from the comment that run left.
 2. **The spec and its wireframes**, on {{design.name}}'s `{{base}}`. A spec that is
-   not `Ready` is not yours to design from: say what is missing in a comment
-   on its pull request, and end the run.{{#if validation}}
+   not `Ready` is not yours to design from: there is nothing to do. End the
+   run, with no comment.{{#if validation}}
    Its "{{validation.checklist}}" is what the owner walks once the whole project is built.
    Don't copy it into an entry's Acceptance, but see that the entries together
    make every check on it true.{{/if}}
@@ -249,17 +247,17 @@ request, the one that started you:
 gh pr comment <n> --repo {{design}} --body-file questions.md
 ```
 
-Push your branch first, say its name in the comment, and end the run. The
-owner answers there and starts you on that pull request again; that run
-records the answers under "Decisions" and carries the design on.
+Push your branch first, say its name in the comment, repeat the questions in
+your chat, and end the run. The owner's answer on that pull request starts
+you again; that run records the answers under "Decisions" and carries the
+design on.
 
 ## Hand it on
 
 1. **Open one pull request in {{design}}** that adds the
    technical design, ready for review. Its title is
    `[technical-design] <slug>: technical design`: the prefix is what starts a
-   pm run when it merges, and a review of it starts you again. It needs no
-   work item's key. Its body is the plan card, names the spec's pull request,
+   pm run when it merges, and a review of it starts you again. Its body is the plan card, names the spec's pull request,
    and asks nothing. Do not label it `{{l.pr}}` or turn on auto-merge: the owner reads the plan card and
    merges, and merging is the approval.
 2. **End the run**, filing no work items and running no `submit`: the check
@@ -270,10 +268,10 @@ records the answers under "Decisions" and carries the design on.
 
 ### A merged design that could not be filed
 
-A pm run that can't file an entry as written files nothing and says why in a
-comment on the merged pull request: what `design.ts` found, and what it found
-itself. Started on that pull request, you fix each one on a new branch and
-open a new pull request that edits the design, titled
+A pm run that can't file an entry as written files nothing. It says what each
+entry lacks in a comment on the merged pull request, and hands you the same
+text in Orca. That handoff starts you: fix each one on a new branch and open a
+new pull request that edits the design, titled
 `[technical-design] <slug>: <what changed>`. Its merge starts a pm run again,
 which files what the design on `{{base}}` asks for and no entry twice.
 
@@ -322,16 +320,6 @@ your run on that pull request. Your own comments start nothing.
    pushed, then read the pull request once more: the owner may have commented
    while you worked. Answer what came in. Nothing new to push still ends with
    every comment answered: the answers are the work.
-
-### A work item from before
-
-Until 31 December 2026 a work item, "Technical design: <slug>", labelled
-`{{l.techDesign}}`, stood for each design, and a design's pull request named
-its key. None is filed now. One that is still open is finished as it was,
-by its key: `agent.ts claim <key>`, then
-`agent.ts submit <key> "<the plan card, and the design PR>" --design=<tech-design.md>`,
-which checks the design and moves the item to {{state.qa}}. Its pull request
-keeps the key at the end of its title.
 
 ## Not yet
 

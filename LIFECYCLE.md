@@ -283,7 +283,7 @@ design, and the architect's design is reviewed by another agent.
 | From | To | When | How |
 | --- | --- | --- | --- |
 | Architect | Design agent and owner | The spec cannot be built as written, or one part costs far more than the rest | A question on the spec's pull request before the design's PR opens, with options and what each costs; a part that only costs more goes in "What the spec costs most" |
-| PM | Architect | An entry of the issue sequence can't be filed as written, or the merged design fails `design.ts` | Nothing is filed. A comment on the merged pull request says which entries, and what each lacks; an architect run fixes the design in a new pull request, whose merge starts a pm run again |
+| PM | Architect | An entry of the issue sequence can't be filed as written, or the merged design fails `design.ts` | Nothing is filed. A comment on the merged pull request says which entries, and what each lacks, and the pm hands the same to the architect in Orca; the architect corrects the design in a new pull request, whose merge starts a pm run again |
 | Builder | Architect | The design section is wrong | Pause the work item with the question |
 | Sweep | Architect | A work item passes its expected pull request count | The stop, and a line on the desk |
 | UI tick | Builder | A check fails in the browser | Back to Todo with a comment (`done --verdict=fail`) |
@@ -320,8 +320,7 @@ In the order that makes each stage true:
 2. The design agent's brief: stage 1's five points, as its standing prompt.
 3. `tech-design.md` in the feature template, with the plan card (couchy-design).
 4. The architect's other two jobs: a stopped work item, and the daily trend.
-   Its first, the technical design, is built (`AGENT_ROLE=architect`,
-   `ARCHITECT.md`); an automation starts it on a merged spec's pull request
+   Its first, the technical design, is built (`ARCHITECT.md`); an automation starts it on a merged spec's pull request
    or a reviewed design's, and no tick is scheduled for it.
 5. The tools it needs: the pull requests of each work item, the files open
    pull requests share, the suppression and budget counts with their trend.

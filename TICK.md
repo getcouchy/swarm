@@ -57,16 +57,14 @@ getcouchy/couchy-design beside `<repo>` (once, with the same care as step 2)
 and opens its design PR there; that is the one other repository it works in.
 
 **A run started on a pull request.** An architect run, and a pm run that
-files a merged technical design, are started on a pull request in
-getcouchy/couchy-design: your prompt names it, and it is the whole job. Do the
-setup above, then what ARCHITECT.md (an architect) or PROTOCOL.md, "A merged
-technical design" (a pm) says for that pull request. Run no `next`, `more` or
-`finish`, take nothing from a queue, and write no heartbeat; "Ending it"
-below holds, but for the heartbeat. No work item stands for the job, and the
-pull request's title needs no Linear key. Such a prompt says no "run your …
-tick": the run's role is the one its job has, `AGENT_ROLE=architect` or
-`AGENT_ROLE=pm`, and `AGENT_NAME` is its agent's name as in any tick, since
-the tools need both.
+files a merged technical design, are no tick. Each is started on a pull
+request in getcouchy/couchy-design: your prompt describes the job and names the pull
+request, and that is the whole job. Do the setup above, then what ARCHITECT.md
+(an architect) or PROTOCOL.md, "A merged technical design" (a pm) says. No
+work item stands for the job: run no `next`, `more` or `finish`, take nothing
+from a queue, hold no lock and write no heartbeat. Of "Ending it" below, only
+this holds: everything you changed is committed and pushed, and what you did
+is said on the pull request.
 
 In a tick, `<repo>` is your home
 repository, and your heartbeat goes on the open `swarm/desk` work item that
