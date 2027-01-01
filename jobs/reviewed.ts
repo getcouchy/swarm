@@ -136,10 +136,14 @@ async function mergeLine(gh: CodeHost, pr: PullRequest, reviews: Review[], green
  * - it should have auto-merge on by the rules (autoMergeWanted): the swarm's, not a draft, not held;
  * - its `reviewed` status is green on this run: every gate `ok` for what the PR changes now
  *   (lib/outdated.ts), no hold label, and each required check's real run passed;
- * - read again just before, it is still open, still all of that, and its head is the commit that was judged.
- * The merge names that commit, so a push in between fails it; and GitHub holds it to the branch's own rules
- * (required checks and approvals) as it holds any merge. What stops it is said on the line, and the next run
- * looks again.
+ * - read again just before, it is still open, still all of that, its head is the commit that was judged and
+ *   it merges into the branch that was judged;
+ * - GitHub itself says, in that read, that it can merge now (`mergeable_state` is `clean`). Nothing is taken
+ *   from the merge being let through: an App that may bypass a branch's rules is stopped by none of them, so
+ *   a merge auto-merge would have held (a person asked for changes a moment ago) could go in. Any other
+ *   value, `unknown` while GitHub works it out included, merges nothing.
+ * The merge names that commit, so a push in between fails it. What stops it is said on the line, and the
+ * next run looks again.
  */
 async function mergeNow(gh: CodeHost, pr: PullRequest, facts: { reviews: Review[]; checks: CheckRun[]; gated: boolean }, gates: StatusOptions['gates']): Promise<string> {
   try {
@@ -147,7 +151,8 @@ async function mergeNow(gh: CodeHost, pr: PullRequest, facts: { reviews: Review[
     if (now.state !== 'open') return '';
     if (now.head.sha !== pr.head.sha) return '; not merged: pushed to since it was judged';
     const still = !now.auto_merge && autoMergeWanted(now, facts)?.want === 'on' && reviewedStatus(now, facts.reviews, gates).state === 'success';
-    if (!still) return '; not merged: changed since it was judged';
+    if (!still || now.base?.ref !== pr.base?.ref) return '; not merged: changed since it was judged';
+    if (now.mergeable_state !== 'clean') return `; not merged: GitHub says it is ${now.mergeable_state ?? 'unknown'}, not clean`;
     await gh.mergePull(pr.number, pr.head.sha, MERGE_METHOD);
     return `; merged by ${MERGE_METHOD}: nothing left for auto-merge to wait for`;
   } catch (e) {

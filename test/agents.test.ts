@@ -1991,6 +1991,9 @@ test('jobs/reviewed.ts merges a PR GitHub won\'t set to merge because nothing is
     gh.enableAutoMerge = async (n) => { gh.log.push(`auto-merge on ${n}`); throw Object.assign(new Error(refusal), { status: 422 }); };
     gh.disableAutoMerge = async (n) => { gh.log.push(`auto-merge off ${n}`); };
     gh.mergePull = async (n, sha, method) => { gh.log.push(`merge ${n} ${sha} ${method}`); };
+    // Read alone, a PR says whether GitHub can merge it now; a list doesn't.
+    const listed = gh.pulls[0];
+    gh.pull = async () => ({ ...listed, mergeable_state: 'clean' });
     return gh;
   };
   const tried = (gh) => gh.log.filter((l) => /^(auto-merge|merge) /.test(l));
@@ -2044,18 +2047,24 @@ test('jobs/reviewed.ts merges a PR GitHub won\'t set to merge because nothing is
     assert.deepEqual(tried(gh), [], JSON.stringify(over));
   }
 
-  // It is read again just before: a push, a hold put on, a draft or a close since the run began merges nothing.
+  // It is read again just before: a push, another base, a hold put on, a draft or a close since the run began merges nothing.
+  // Nor does anything but GitHub's own word that it can merge now: its rules may not stop an App that can bypass them.
   for (const [now, said] of [
     [{ head: { sha: 'newer' } }, '; not merged: pushed to since it was judged'],
     [{ labels: L('swarm/pr', 'swarm/hold') }, '; not merged: changed since it was judged'],
     [{ labels: L('swarm/pr', 'swarm/hands-off') }, '; not merged: changed since it was judged'],
     [{ draft: true }, '; not merged: changed since it was judged'],
     [{ auto_merge: { merge_method: 'squash' } }, '; not merged: changed since it was judged'],
+    [{ base: { ref: 'project/other' } }, '; not merged: changed since it was judged'],
+    [{ mergeable_state: 'blocked' }, '; not merged: GitHub says it is blocked, not clean'],
+    [{ mergeable_state: 'unstable' }, '; not merged: GitHub says it is unstable, not clean'],
+    [{ mergeable_state: 'unknown' }, '; not merged: GitHub says it is unknown, not clean'],
+    [{ mergeable_state: undefined }, '; not merged: GitHub says it is unknown, not clean'],
     [{ state: 'closed' }, ''],
   ] as [Untyped, string][]) {
-    gh = board();
+    gh = board({ extra: { base: { ref: 'main' } } });
     const listed = (await gh.openPulls())[0];
-    gh.pull = async () => ({ ...listed, ...now });
+    gh.pull = async () => ({ ...listed, mergeable_state: 'clean', ...now });
     assert.equal(await run(gh), `#40: success (Reviewed ok); approved${said}`);
     assert.deepEqual(tried(gh), ['auto-merge on 40'], JSON.stringify(now));
   }
