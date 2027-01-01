@@ -43,9 +43,15 @@ As [`TICK.md`](TICK.md) says, and also:
 
 - Clone {{design}} beside your checkout, once, and read its
   `README.md` and `AGENTS.md`.
-- Read the home repository's `CLAUDE.md`, `AGENTS.md` and every rules file
-  they point at (in {{home}}, `docs/app-typescript.md`). You will cite
-  these by number.
+- Read and apply every convention section in the home repository's
+  `CLAUDE.md`, `AGENTS.md` and all rules and guides they point at, not only
+  numbered rules. In {{home}}, that includes `docs/app-typescript.md`,
+  `CLAUDE.md`'s API conventions, the database and migration guide
+  (`docs/database.md`), the hotspot files list (avoid growing hotspot
+  modules), the responsive and foldable UI rules, the performance guide
+  (`docs/performance-audit.md`) and the verification and CI conventions
+  (`docs/ci.md`, simulator/Maestro and web-smoke flows). Cite numbered rules
+  by number.
 
 ## Read before you design
 
@@ -102,8 +108,9 @@ it is first:
 | Changes to the API | each in a line, or "none" |
 | What the spec costs most | the most expensive part, and that the plan includes it. Then, in a sentence of its own that starts "If you cut it", what cutting saves and what the owner gives up. "Nothing stands out" when no part does |
 
-**Patterns.** Which of the repository's rules apply, by number ("app rule 7"),
-and for each new screen its model, its views and where it is registered.
+**Patterns.** Which of the repository's rules and `CLAUDE.md` conventions
+apply (numbered rules by number, e.g. "app rule 7"), and for each new screen
+its model, its views and where it is registered.
 
 **Contracts.** The types at each seam, as code blocks: what a model returns, a
 new API response, a store's shape. Types and signatures only. The body is the
@@ -195,6 +202,13 @@ of it matter most here:
 Before you open the pull request, read the card, then each entry's title and
 goal paragraph, as someone who has read the spec and nothing else. Rewrite
 whatever makes you stop to work out what a phrase stands for.
+
+Check the proposed packages against the home repository's `CLAUDE.md`
+conventions and linked guides too, in addition to `design.ts check`: verify
+that no package grows a listed hotspot module, that API and database changes
+follow the repository's patterns and migration rules, that UI work covers the
+required responsive and foldable postures, and that each entry's `Verify`
+section names the required test, simulator/Maestro and web-smoke hooks.
 
 Then check what a pm tick's filing depends on, from your checkout:
 
