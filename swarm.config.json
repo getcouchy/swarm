@@ -47,7 +47,7 @@
   "tick": { "minutes": 30, "ceiling": 60 },
   "sweep": { "claimMinutes": 90, "readyHours": 4, "reviewHours": 4, "uiReviewHours": 12, "fixHours": 2, "holdHours": 24, "heartbeatHours": 8 },
   "suppressions": { "file": "app/eslint-suppressions.json", "escapeLabel": "suppressions/keep", "stallDays": 21 },
-  "bots": { "prefix": "couchy-", "allow": ["orca-couchy-*", "agent-calcifer-1"], "org": "getcouchy", "env": "COUCHY" },
+  "bots": { "prefix": "couchy-", "allow": ["orca-couchy-*", "agent-calcifer-1"], "own": ["couchy-swarm"], "org": "getcouchy", "env": "COUCHY" },
   "host": "github",
   "tracker": "linear",
   "linear": {

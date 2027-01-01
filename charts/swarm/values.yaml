@@ -79,7 +79,7 @@ jobs:
     ref: main
     run: [jobs/reviewed.ts]
     env: {}
-    # REVIEWED_CREATOR: my-app[bot]   # only this login's status counts as already posted
+    # REVIEWED_CREATOR: my-app[bot]   # only this login's status counts as already posted; it is never an agent's
 
   # Frees stale agent locks and rewrites the "Agent desk" issue with what is overdue.
   agent-sweep:

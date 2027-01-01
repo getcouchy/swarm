@@ -85,14 +85,19 @@ the organization permission Projects write. Install it on the repository in
 on any private repository a job names as its `source`, and generate a private
 key.
 
-Don't name the App with the prefix the agents' own apps have (the settings'
-`bots.prefix`; here `couchy-<something>`): the agent rules read
+If the App's name has the prefix the agents' own apps have (the settings'
+`bots.prefix`; here `couchy-<something>`) or matches `bots.allow`, list it in
+the settings' `bots.own` (`"own": ["couchy-swarm"]`). The agent rules read
 `couchy-<name>[bot]` as an agent's own bot (`agentFromLogin` in
-[`lib/rules.ts`](../../lib/rules.ts)), and its reviews would count as an agent's.
+[`lib/rules.ts`](../../lib/rules.ts)), and without that its reviews would count
+as an agent's. `REVIEWED_CREATOR` (below) takes the App out in the job that has
+it, and that job says so on every run while `bots.own` lacks the name; the
+agents' own runs read the settings alone.
 
 If `reviewed` is a required status check, the branch rule must accept it from
 this App. Set `REVIEWED_CREATOR` to the App's bot login (`<app-slug>[bot]`) so
-that only its own status counts as already posted.
+that only its own status counts as already posted. The login it names is never
+read as an agent's, so give it this App's and no other.
 
 ## Secrets
 

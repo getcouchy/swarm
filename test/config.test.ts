@@ -39,6 +39,7 @@ test('config: with no file, the protocol\'s defaults and no repository', () => {
   assert.deepEqual(cfg.repos, []);
   assert.equal(cfg.bots.prefix, null, 'no bot counts as an agent until a prefix is set');
   assert.deepEqual(cfg.bots.allow, [], 'no extra bots are allowed by default');
+  assert.deepEqual(cfg.bots.own, [], 'and no app is the swarm\'s own until one is named');
   assert.deepEqual(cfg.tick, { minutes: 20, ceiling: 45 });
   assert.equal(DEFAULTS.linear.groups.agent, null, 'resolving never changes the defaults');
 });
@@ -101,6 +102,11 @@ test('config: a mistake is named, not ignored', () => {
   bad({ bots: { allow: ['Orca-*'] } }, /bots\.allow/);
   bad({ bots: { allow: ['agent-calcifer-1[bot]'] } }, /bots\.allow/);
   bad({ bots: { allow: [''] } }, /bots\.allow/);
+  bad({ bots: { own: 'acme-swarm' } }, /bots\.own/);
+  bad({ bots: { own: ['acme-swarm[bot]'] } }, /bots\.own/);
+  bad({ bots: { own: ['acme-*'] } }, /bots\.own/);
+  bad({ bots: { allow: ['acme-swarm'], own: ['acme-swarm'] } }, /bots\.own and bots\.allow both name "acme-swarm"/);
+  assert.deepEqual(resolveConfig({ bots: { own: ['acme-swarm'] } }).bots.own, ['acme-swarm']);
   assert.deepEqual(resolveConfig({ bots: { allow: ['orca-couchy-*', 'agent-calcifer-1'] } }).bots.allow, ['orca-couchy-*', 'agent-calcifer-1']);
   bad({ merge: { method: 'yolo' } }, /merge\.method/);
 });
@@ -185,6 +191,42 @@ test('config: bots.allow works on its own when bots.prefix is unset', () => {
   const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], { env: { PATH: process.env.PATH, SWARM_CONFIG: file }, encoding: 'utf8' });
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual(JSON.parse(run.stdout), ['orca-couchy-reviewer', 'agent-calcifer-1', null, null]);
+});
+
+test('config: the swarm\'s own app is no agent by bots.own, by REVIEWED_CREATOR, or both', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'swarm-config-own-'));
+  const ask = (bots: object, env: Record<string, string> = {}) => {
+    const file = join(dir, 'own.json');
+    writeFileSync(file, JSON.stringify({ bots }));
+    const script = `
+      const r = await import(${JSON.stringify(join(root, 'lib/rules.ts'))});
+      console.log(JSON.stringify({
+        agents: ['acme-swarm[bot]', 'acme-reviewer[bot]', 'orca-acme-swarm[bot]', 'orca-acme-builder[bot]'].map((l) => r.agentFromLogin(l)),
+        unlisted: r.ownAppUnlisted(),
+      }));`;
+    const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], { env: { PATH: process.env.PATH, SWARM_CONFIG: file, ...env }, encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    return JSON.parse(run.stdout);
+  };
+  const bots = { prefix: 'acme-', allow: ['orca-acme-*'] };
+  // Neither names it: the prefix is all there is to go by, as before.
+  assert.deepEqual(ask(bots), { agents: ['swarm', 'reviewer', 'orca-acme-swarm', 'orca-acme-builder'], unlisted: null });
+  // The settings name it, by the prefix or by a pattern of `allow`, and every other app stays an agent's.
+  assert.deepEqual(ask({ ...bots, own: ['acme-swarm'] }), { agents: [null, 'reviewer', 'orca-acme-swarm', 'orca-acme-builder'], unlisted: null });
+  assert.deepEqual(ask({ ...bots, own: ['orca-acme-swarm'] }).agents, ['swarm', 'reviewer', null, 'orca-acme-builder']);
+  // REVIEWED_CREATOR names it where the settings don't, with or without "[bot]", and the job is told what is missing.
+  for (const creator of ['acme-swarm[bot]', 'Acme-Swarm[bot]', 'acme-swarm']) {
+    const got = ask(bots, { REVIEWED_CREATOR: creator });
+    assert.deepEqual(got.agents, [null, 'reviewer', 'orca-acme-swarm', 'orca-acme-builder'], creator);
+    assert.match(got.unlisted, /REVIEWED_CREATOR is acme-swarm\[bot\], which the settings read as the agent "swarm": add "acme-swarm" to bots\.own/, creator);
+  }
+  // Both agree, or the variable names an app no rule reads as an agent's: nothing to say.
+  assert.deepEqual(ask({ ...bots, own: ['acme-swarm'] }, { REVIEWED_CREATOR: 'acme-swarm[bot]' }), { agents: [null, 'reviewer', 'orca-acme-swarm', 'orca-acme-builder'], unlisted: null });
+  assert.deepEqual(ask(bots, { REVIEWED_CREATOR: 'github-actions[bot]' }), { agents: ['swarm', 'reviewer', 'orca-acme-swarm', 'orca-acme-builder'], unlisted: null });
+  // They differ: both are out. A variable that names an agent's app costs that agent its reviews here, and says so.
+  const wrong = ask({ ...bots, own: ['acme-swarm'] }, { REVIEWED_CREATOR: 'acme-reviewer[bot]' });
+  assert.deepEqual(wrong.agents, [null, null, 'orca-acme-swarm', 'orca-acme-builder']);
+  assert.match(wrong.unlisted, /the agent "reviewer"/);
 });
 
 test('config: roles are the settings\', checked, and a file\'s replace the defaults whole', () => {

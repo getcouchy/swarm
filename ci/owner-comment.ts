@@ -131,7 +131,10 @@ export function messageFor({ sender, number, text, url, needsHuman = false }: As
     (needsHuman ? ` #${number} carries ${NEEDS_HUMAN}: this request is the answer it waits for, so take the label off.` : '');
 }
 
-/** Whether a login is an agent's: one of AGENT_LOGINS, or an agent's own app (`<bots.prefix><name>[bot]`). */
+/**
+ * Whether a login is an agent's: one of AGENT_LOGINS, or an agent's own app (`<bots.prefix><name>[bot]`).
+ * The swarm's own app (`bots.own`) is one only when AGENT_LOGINS lists it.
+ */
 export const isAgent = (login: string, agents: Set<string>) => agents.has(login.toLowerCase()) || agentFromLogin(login) !== null;
 
 /**

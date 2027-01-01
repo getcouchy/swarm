@@ -20,13 +20,13 @@
 // an agent can't approve a PR its own bot opened, so this job's App does.
 //
 // Needs GITHUB_TOKEN (statuses write, pull requests write) and GITHUB_REPOSITORY;
-// REVIEWED_CREATOR is optional (see status). A run over every pull request
+// REVIEWED_CREATOR is optional (see status); the app it names is also no agent (lib/rules.ts, agentFromLogin). A run over every pull request
 // ends by pushing each one's status as a Prometheus metric (docs/metrics.md)
 // when SWARM_PUSHGATEWAY_URL is set.
 
 import { hostFromEnv } from '../lib/hosts/index.ts';
 import { pushRun } from '../lib/metrics.ts';
-import { APPROVAL, MERGE_METHOD, REVIEWED, agentFromLogin, checkToWaitFor, handsOff, isApproval, isReviewable, isSwarmPull, lastVerdict, markerIn, reviewedStatus } from '../lib/rules.ts';
+import { APPROVAL, MERGE_METHOD, REVIEWED, agentFromLogin, checkToWaitFor, handsOff, isApproval, isReviewable, isSwarmPull, lastVerdict, markerIn, ownAppUnlisted, reviewedStatus } from '../lib/rules.ts';
 import { markOutdated } from '../lib/outdated.ts';
 import { autoMergeWanted, keepAutoMerge, nothingToWaitFor, toolsKeepAutoMerge } from '../lib/automerge.ts';
 import { rolesFrom } from '../lib/roles/index.ts';
@@ -199,6 +199,9 @@ export async function main(argv: string[]) {
     console.error((e as Error).message);
     process.exit(2);
   }
+  // Said on every run until the settings name the app: this job is right either way, the agents' own runs are not.
+  const unlisted = ownAppUnlisted();
+  if (unlisted) console.error(unlisted);
   const gh = await hostFromEnv();
   const number = Number(argv[0] || process.env.PR_NUMBER);
   const pulls = number ? [await gh.pull(number)] : await gh.openPulls();
