@@ -20,6 +20,8 @@ export const ENTRY_LINES = ['Labels', 'Waits on', 'Contracts'];
  */
 export const OPTIONAL_LINES = ['Runs'];
 export const AFTER_PROJECT = 'after the project merges';
+/** The product's label group that says work is for one platform alone (`platform/ios`, `platform/web`). */
+export const PLATFORM_PREFIX = 'platform/';
 /** The plan card's rows. */
 export const PLAN_ROWS = ['Packages', 'Pull requests expected', 'Shared pieces built first', 'Widest fan-out', 'New rules or checks', 'Changes to the API', 'What the spec costs most'];
 /** A part of the design cut at a heading: its name (null for what comes before the first), and where it is. */
@@ -221,6 +223,15 @@ export const DESIGN_RULES: DesignRule[] = [
       if (e.lines[n] === null) return [`no "${n}:" line`];
       return e.lines[n] === '' ? [`"${n}:" is empty`] : [];
     })),
+  },
+  {
+    // A platform label says the work is for that platform alone, and the group takes one label: the tracker
+    // would keep one of two, and the item would read as work for that platform only.
+    name: 'Two platform labels',
+    check: forEntries((e) => {
+      const platforms = [...new Set((e.lines.Labels ?? '').split(/[,;]/).map((s) => s.trim()).filter((l) => l.startsWith(PLATFORM_PREFIX)))];
+      return platforms.length > 1 ? [`"Labels:" lists ${platforms.join(' and ')}: a platform label is for work on that platform alone, so work on more than one takes none`] : [];
+    }),
   },
   {
     name: 'No goal paragraph',

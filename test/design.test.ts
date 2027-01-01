@@ -55,6 +55,15 @@ test('design: the Labels, Waits on and Contracts lines, the goal paragraph and t
   ]);
 });
 
+test('design: an entry takes one platform label, for work on that platform alone, or none', () => {
+  // The fixture has both kinds that pass: entry 2 is for both platforms and lists none, entry 3 is for the web alone.
+  const md = edit(['Labels: area/app\n', 'Labels: area/app, platform/ios, platform/web\n']);
+  assert.deepEqual(problems(md), [
+    'Two platform labels | 2. Show the notes list | "Labels:" lists platform/ios and platform/web: a platform label is for work on that platform alone, so work on more than one takes none',
+  ]);
+  assert.deepEqual(problems(edit(['Labels: area/app, platform/web\n', 'Labels: area/app, platform/web, platform/web\n'])), [], 'one platform named twice is one platform');
+});
+
 test('design: an entry may name only the contracts the design has', () => {
   const md = edit(['Contracts: Note, Notes list model', 'Contracts: Note, `Notes page model`.']);
   assert.deepEqual(problems(md), ['Unknown contract | 2. Show the notes list | names "Notes page model", which is not a heading under Contracts']);

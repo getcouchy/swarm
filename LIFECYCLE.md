@@ -152,7 +152,7 @@ design, and the architect's design is reviewed by another agent.
   design the owner approved, so a change asked for on the PR leaves none to
   cancel.
 - **Artifact:** one work item per entry of the proposed issue sequence, in
-  Backlog, in the feature's project, which the run finds or makes, with
+  Todo, in the team's current cycle and the feature's project, which the run finds or makes, with
   Linear's "blocked by" set from each
   entry's "Waits on". The run copies, by hand through its connection to
   Linear; it changes no scope, acceptance or design. `design.ts` has checked the entries on the
@@ -167,8 +167,9 @@ design, and the architect's design is reviewed by another agent.
   with no item is filed, an unchanged one is left, a changed one whose item
   nobody has started is rewritten in place, and a changed one whose item is
   started or done gets a follow-up that says what changed.
-- **Gate:** the owner moves the packages to Todo after merging the design.
-  That is the approval for work, as it is today.
+- **Gate:** none of its own. The owner's merge of the design (stage 3) is
+  the approval for the work: the packages are filed in Todo, in the team's
+  current cycle, and builders take them from there.
 
 ### 5. Task breakdown: for work that did not come through the architect
 
@@ -301,7 +302,7 @@ has skipped the check that role exists for.
 | --- | --- | --- |
 | Per feature | The riff | As long as it is useful |
 | Per feature | The spec, then merge | What it takes today |
-| Per feature | The plan card, then merge and move the packages to Todo | A few minutes: one table |
+| Per feature | The plan card, then merge: the packages are filed in Todo, in the current cycle | A few minutes: one table |
 | Per work item in Review | Walk the acceptance checks | What it takes today |
 | Per project in Validation | Walk its acceptance checklist once, then mark it Completed | About 20 minutes |
 | Weekly | The digest | About ten minutes |
@@ -336,8 +337,6 @@ given `ARCHITECT.md` and the work item's key.
 
 ## Decisions still open
 
-- **Who moves a feature's packages to Todo.** The owner, as today. If that
-  becomes the wait, the architect could do it once the design's PR is merged.
 - **How far over its estimate a work item may go before it stops.** This draft
   says twice the plan's number.
 - **Whether a small change skips stages 3 to 5.** A bug fix or a one-screen
