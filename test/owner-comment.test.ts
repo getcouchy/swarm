@@ -8,7 +8,7 @@ import type { Deps } from '../ci/owner-comment.ts';
 // The tests read either answer of eventOf without narrowing it.
 const ev = (...a: Parameters<typeof eventOf>): any => eventOf(...a);
 const OWNER = loginsOf('erstaples');
-const AGENTS = loginsOf('couchybot,getcouchy-swarm[bot]');
+const AGENTS = loginsOf('couchybot,some-app[bot]');
 const comment = (over = {}) => ({ action: 'created', sender: { login: 'erstaples' }, issue: { number: 57, pull_request: {} }, comment: { html_url: 'https://x/57#c1' }, ...over });
 const review = (state, body = '', over = {}) => ({ action: 'submitted', sender: { login: 'erstaples' }, pull_request: { number: 57 }, review: { state, body, html_url: 'https://x/57#r1' }, ...over });
 const pr = (labels = ['swarm/pr'], over = {}) => ({ number: 57, state: 'open', draft: false, labels: labels.map((name) => ({ name })), ...over });
@@ -111,8 +111,11 @@ const by = (login: string, h: number, extra = {}) => ({ user: { login }, created
 const opened = { created_at: at(1) };
 
 test('the agents are the machine account and their own apps, not CI or other bots', () => {
-  for (const l of ['couchybot', 'couchy-codex[bot]', 'couchy-claude-2[bot]', 'getcouchy-swarm[bot]']) assert.ok(isAgent(l, AGENTS), l);
+  for (const l of ['couchybot', 'couchy-codex[bot]', 'couchy-claude-2[bot]', 'some-app[bot]']) assert.ok(isAgent(l, AGENTS), l);
   for (const l of ['github-actions[bot]', 'cubic-dev-ai[bot]', 'linear-code[bot]', 'Copilot', 'erstaples']) assert.ok(!isAgent(l, AGENTS), l);
+  // The swarm's own app has the agents' prefix and is none of them, unless AGENT_LOGINS says the agents post as it.
+  assert.ok(!isAgent('couchy-swarm[bot]', AGENTS));
+  assert.ok(isAgent('couchy-swarm[bot]', loginsOf('couchy-swarm[bot]')));
 });
 
 test("the owner's /swarm waits until a commit or an agent answers it", () => {
@@ -124,6 +127,8 @@ test("the owner's /swarm waits until a commit or an agent answers it", () => {
   assert.deepEqual(wait({ lines: [said('erstaples', 3, 'Rename this')], comments: [said('erstaples', 4, '/swarm why XYZ?'), said('github-actions[bot]', 5, 'smoke'), said('cubic-dev-ai[bot]', 6, 'review')] }), { at: at(4), text: '/swarm why XYZ?', url: '', sender: 'erstaples' });
   assert.equal(wait({ reviews: [by('erstaples', 4, { state: 'CHANGES_REQUESTED', body: 'Notes inline. /swarm' })] }).at, at(4));
   assert.equal(wait({ comments: [said('erstaples', 4, '/swarm'), said('couchy-codex[bot]', 5, 'Done')] }), null);
+  // The swarm's own approval after it answers nothing: the request still waits.
+  assert.equal(wait({ comments: [said('erstaples', 4, '/swarm')], reviews: [by('couchy-swarm[bot]', 5, { state: 'APPROVED', body: 'The latest review verdict is `ok`.' })] })?.at, at(4));
   assert.equal(wait({ comments: [said('erstaples', 4, '/swarm')], commits: [{ author: { login: 'couchybot' }, commit: { committer: { date: at(5) } } }] }), null);
   assert.equal(wait({ comments: [said('erstaples', 4, '/swarm why X?')], commits: [{ author: { login: 'erstaples' }, commit: { committer: { date: at(5) } } }] }).text, '/swarm why X?', "a person's merge of main answers nothing");
   assert.equal(wait({ comments: [said('couchybot', 3, 'Done'), said('erstaples', 4, 'One more. /swarm')] }).text, 'One more. /swarm', 'a newer /swarm waits again');

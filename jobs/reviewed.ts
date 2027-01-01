@@ -20,13 +20,13 @@
 // an agent can't approve a PR its own bot opened, so this job's App does.
 //
 // Needs GITHUB_TOKEN (statuses write, pull requests write) and GITHUB_REPOSITORY;
-// REVIEWED_CREATOR is optional (see status). A run over every pull request
+// REVIEWED_CREATOR is optional (see status); the app it names is also no agent (lib/rules.ts, agentFromLogin). A run over every pull request
 // ends by pushing each one's status as a Prometheus metric (docs/metrics.md)
 // when SWARM_PUSHGATEWAY_URL is set.
 
 import { hostFromEnv } from '../lib/hosts/index.ts';
 import { pushRun } from '../lib/metrics.ts';
-import { APPROVAL, MERGE_METHOD, REVIEWED, agentFromLogin, checkToWaitFor, handsOff, isApproval, isReviewable, isSwarmPull, lastVerdict, markerIn, reviewedStatus } from '../lib/rules.ts';
+import { APPROVAL, MERGE_METHOD, REVIEWED, agentFromLogin, checkToWaitFor, handsOff, isApproval, isReviewable, isSwarmPull, lastVerdict, markerIn, ownAppUnlisted, reviewedStatus, sameApp } from '../lib/rules.ts';
 import { markOutdated } from '../lib/outdated.ts';
 import { autoMergeWanted, keepAutoMerge, nothingToWaitFor, toolsKeepAutoMerge } from '../lib/automerge.ts';
 import { rolesFrom } from '../lib/roles/index.ts';
@@ -61,7 +61,7 @@ export async function status(
     if (wait) want = { state: 'pending', description: `Reviewed ok. ${wait}` };
   }
   // Statuses come newest first; GitHub keeps at most 1000 per commit and context, so don't repeat one.
-  const have = (await gh.statuses(pr.head.sha)).find((s) => s.context === REVIEWED && (!creator || s.creator?.login === creator));
+  const have = (await gh.statuses(pr.head.sha)).find((s) => s.context === REVIEWED && (!creator || sameApp(s.creator?.login, creator)));
   let line = `#${pr.number}: ${want.state} (${want.description})`;
   if (have?.state === want.state && have.description === want.description) line += ', unchanged';
   else await gh.setStatus(pr.head.sha, { ...want, context: REVIEWED, target_url: pr.html_url });
@@ -199,6 +199,9 @@ export async function main(argv: string[]) {
     console.error((e as Error).message);
     process.exit(2);
   }
+  // Said on every run until the settings name the app: this job is right either way, the agents' own runs are not.
+  const unlisted = ownAppUnlisted();
+  if (unlisted) console.error(unlisted);
   const gh = await hostFromEnv();
   const number = Number(argv[0] || process.env.PR_NUMBER);
   const pulls = number ? [await gh.pull(number)] : await gh.openPulls();

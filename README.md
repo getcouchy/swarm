@@ -137,7 +137,7 @@ two can't disagree.
 | `tick` | a tick's limit and ceiling, in minutes |
 | `sweep` | when the sweep frees a lock and reports what is overdue |
 | `suppressions` | the home repository's lint suppressions `file`, which the sweep reports per rule (`swarm_eslint_suppressions`, [docs/metrics.md](docs/metrics.md)); the `escapeLabel` a pull request carries to keep a suppressed file's count; and `stallDays`, how long a rule's total stays flat, while such pull requests merge, before the desk says it stalls. With no file, nothing is read |
-| `bots` | the prefix of each agent's GitHub App (`prefix`), additional trusted bot app names or `<prefix>*` patterns (`allow`), its org (`org`), and the first word of its sandbox's variables (`env`) |
+| `bots` | the prefix of each agent's GitHub App (`prefix`), additional trusted bot app names or `<prefix>*` patterns (`allow`), the swarm's own app, which is never an agent (`own`), its org (`org`), and the first word of its sandbox's variables (`env`) |
 | `host` | where the pull requests are: `github`, the one code host there is |
 | `tracker`, `linear` | where the work items are; for Linear, each repository's team, the label groups, and `linear.states`: which of the team's states each of the swarm's stages is. `qa`, `needsHuman` and `codeComplete` name a state each; `backlog`, `unstarted`, `started`, `completed` and `cancelled` follow Linear's types of state whatever the team calls them, and take a name only where the first state of the type is the wrong one. `PROTOCOL.md`, `TICK.md` and `ARCHITECT.md` call each stage by the name given here, and one of those five left out by the name Linear gives a new team's (Backlog, Todo, In Progress, Done, Canceled) |
 | `moved`, `notes` | a file of what moved work items used to be called, and a directory of this deployment's own paragraphs for the documents |
@@ -349,7 +349,15 @@ counts only when it isn't the PR author's own bot. Reviews from other bots
 (cubic) still never count.
 
 The tools know an agent's bot by its login alone, so don't install any other app
-named `couchy-…` on the org: its reviews would count as an agent's.
+named `couchy-…` on the org: its reviews would count as an agent's. The one
+exception is the swarm's own app, the one the chart's jobs run as
+(`couchy-swarm` here): the settings' `bots.own` names it, and it is no agent. Its
+approval is no review, nothing it opens is shown as an agent's, and its
+comment answers no `/swarm` unless `AGENT_LOGINS` lists it. A pull request it
+opens is still a bot's: once ready it waits for an independent review like an
+agent's, whatever `bots.own` says. A job that has
+`REVIEWED_CREATOR` leaves that app out too, but the agents' own runs have only
+the settings, so list it there.
 
 Tokens are cached for their hour beside the app (`~/.config/couchy-bots/<name>/token.json`)
 or, in a sandbox, in `$COUCHY_BOTS_DIR/tokens/`; the script uses that directory only if it

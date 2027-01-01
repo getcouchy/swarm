@@ -178,8 +178,12 @@ export const isReviewOnly = (pr: Labelled) => !handsOff(pr) && labelNames(pr).in
  */
 export const isSwarmPull = (pr: Labelled) => !handsOff(pr) && !isReviewOnly(pr) && (labelNames(pr).includes(SWARM_PR) || providers(pr).length > 0);
 
-/** Whether a PR was opened by one of the deployment's known agent/build bots. */
-export const isBotPull = (pr: Pick<Pull, 'user'>) => Boolean(agentFromLogin(pr.user?.login));
+/**
+ * Whether a PR was opened by one of the deployment's known bots: an agent's, or
+ * the swarm's own app where its name reads as one (`bots.own`). The app is no
+ * agent, but what it opens still waits for an independent review.
+ */
+export const isBotPull = (pr: Pick<Pull, 'user'>) => Boolean(botFromLogin(pr.user?.login));
 
 /**
  * Whether agents review a PR (and the `reviewed` gate holds it): the swarm's
@@ -437,15 +441,8 @@ const BOT_ALLOW = config.bots.allow.map((pattern) =>
     : { prefix: null, exact: pattern },
 );
 
-/**
- * An agent's own bot login (`acme-codex[bot]` → `codex`, or a `bots.allow`
- * match like `orca-couchy-reviewer[bot]` → `orca-couchy-reviewer`,
- * `agent-calcifer-1[bot]` → `agent-calcifer-1`); null for any other login.
- */
-export function agentFromLogin(login: string | null | undefined): string | null {
-  const m = BOT_SUFFIX.exec(login ?? '');
-  if (!m) return null;
-  const slug = m[1]!.toLowerCase();
+/** The agent an app's name gives by `bots.prefix` and `bots.allow` alone, or null. */
+function agentNamed(slug: string): string | null {
   if (config.bots.prefix && slug.startsWith(config.bots.prefix)) {
     const rest = slug.slice(config.bots.prefix.length);
     if (rest) return rest;
@@ -455,6 +452,53 @@ export function agentFromLogin(login: string | null | undefined): string | null 
     if (rule.prefix !== null && slug.startsWith(rule.prefix) && slug.length > rule.prefix.length) return slug;
   }
   return null;
+}
+
+// The swarm's own app (the one the chart's jobs run as: it writes `reviewed`,
+// approves, merges) is no agent, whatever it is called: `bots.own` names it,
+// and so does REVIEWED_CREATOR where a job has it. Either is enough, and each
+// can only take an app out: a wrong name there makes no app an agent, and
+// frees no pull request from its review (isBotPull doesn't ask them).
+const slugOf = (login: string | null | undefined) => (login ?? '').trim().replace(/\[bot\]$/i, '').toLowerCase();
+
+/** Whether two logins are one app's, whatever the case and with or without `[bot]`. */
+export const sameApp = (a: string | null | undefined, b: string | null | undefined) => Boolean(slugOf(a)) && slugOf(a) === slugOf(b);
+const OWN_APPS = new Set([...config.bots.own, slugOf(process.env.REVIEWED_CREATOR)].filter(Boolean));
+
+/**
+ * What to say when REVIEWED_CREATOR names an app that only it keeps from being
+ * read as an agent's: the settings' `bots.own` doesn't list it, and the agents'
+ * own runs have the settings alone. Null when nothing is wrong.
+ */
+export function ownAppUnlisted(env: NodeJS.ProcessEnv = process.env): string | null {
+  const slug = slugOf(env.REVIEWED_CREATOR);
+  if (!slug || config.bots.own.includes(slug)) return null;
+  const agent = agentNamed(slug);
+  if (!agent) return null;
+  return `REVIEWED_CREATOR is ${slug}[bot], which the settings read as the agent "${agent}": add "${slug}" to bots.own in swarm.config.json, ` +
+    'or the agents\' own runs, which have no REVIEWED_CREATOR, take this app for an agent';
+}
+
+/**
+ * The name `bots.prefix` and `bots.allow` give a bot's login, the swarm's own
+ * app included; null for any other login. Only for whose pull request one is
+ * (isBotPull): who may review, approve or answer asks agentFromLogin.
+ */
+export function botFromLogin(login: string | null | undefined): string | null {
+  const m = BOT_SUFFIX.exec(login ?? '');
+  return m ? agentNamed(m[1]!.toLowerCase()) : null;
+}
+
+/**
+ * An agent's own bot login (`acme-codex[bot]` → `codex`, or a `bots.allow`
+ * match like `orca-couchy-reviewer[bot]` → `orca-couchy-reviewer`,
+ * `agent-calcifer-1[bot]` → `agent-calcifer-1`); null for any other login,
+ * the swarm's own app (`bots.own`, REVIEWED_CREATOR) among them. Every rule
+ * that asks whether a login is an agent's asks here.
+ */
+export function agentFromLogin(login: string | null | undefined): string | null {
+  const m = BOT_SUFFIX.exec(login ?? '');
+  return m && !OWN_APPS.has(m[1]!.toLowerCase()) ? botFromLogin(login) : null;
 }
 
 // `<!-- agent: codex -->`; with the review's verdict, `<!-- agent: codex verdict: ok -->`;

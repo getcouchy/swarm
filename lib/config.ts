@@ -135,7 +135,9 @@ export const DEFAULTS: Defaults = {
   // A GitHub App per agent (scripts/bots.ts makes them): apps are named <prefix><agent>, in `org`, and a sandbox's
   // variables start with `env` (SWARM_BOT_KEY). `allow` names additional trusted bot app slugs or `<prefix>*`
   // patterns (e.g. `orca-couchy-*`, `agent-calcifer-1`). With neither prefix nor allow set, no bot counts as an agent.
-  bots: { prefix: null, allow: [], org: null, env: 'SWARM' },
+  // `own` names the swarm's own app (the one the chart's jobs run as), which is never an agent: list it when its
+  // name has the prefix or matches `allow`. REVIEWED_CREATOR names it too, in a job that has it.
+  bots: { prefix: null, allow: [], own: [], org: null, env: 'SWARM' },
   // The code host, where the pull requests are (lib/hosts/). CODE_HOST wins.
   host: 'github',
   // The work item provider (lib/trackers/). WORK_ITEMS wins.
@@ -304,6 +306,9 @@ function check(cfg: Raw): void {
   number(cfg.suppressions.stallDays, 'suppressions.stallDays');
   if (cfg.bots.prefix !== null && !/^[a-z0-9][a-z0-9-]*-$/.test(cfg.bots.prefix)) fail('bots.prefix must be lower-case letters, digits and hyphens, ending with a hyphen ("acme-")');
   if (!Array.isArray(cfg.bots.allow) || cfg.bots.allow.some((b: unknown) => typeof b !== 'string' || !/^[a-z0-9][a-z0-9-]*\*?$/.test(b))) fail('bots.allow must be a list of lower-case bot app names or prefixes ending in * ("orca-couchy-*", "agent-calcifer-1")');
+  if (!Array.isArray(cfg.bots.own) || cfg.bots.own.some((b: unknown) => typeof b !== 'string' || !/^[a-z0-9][a-z0-9-]*$/.test(b))) fail('bots.own must be a list of lower-case app names, without "[bot]" ("acme-swarm")');
+  const both = cfg.bots.own.find((b: string) => cfg.bots.allow.includes(b));
+  if (both) fail(`bots.own and bots.allow both name "${both}": the swarm's own app is no agent`);
   string(cfg.bots.org, 'bots.org', { nullable: true });
   if (!/^[A-Z][A-Z0-9_]*$/.test(cfg.bots.env ?? '')) fail('bots.env must be upper-case letters, digits and underscores ("SWARM")');
   string(cfg.host, 'host');
