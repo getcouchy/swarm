@@ -1,9 +1,11 @@
 // review: a pull request nobody is working on right now that nobody has
-// reviewed, or that has been pushed to since a `changes` verdict; never one
+// reviewed, that has been pushed to since a `changes` verdict, or that has
+// changed since its `ok` (outdated.ts); never one
 // this session wrote (PROTOCOL.md, "Your tick", step 3). The oldest in focus
 // first, else the oldest.
 
 import { REVIEW, agentOf, fixReasons, freeFor, hoursSince, isReviewOnly, isSwarmPull, lastVerdict, needsReview, providers, refText, verdictGate } from '../rules.ts';
+import { markOutdated } from '../outdated.ts';
 import { age, board, passedOver } from '../work.ts';
 import { verdictCompletion } from './verdicts.ts';
 import type { ReviewOffer } from './jobs.ts';
@@ -50,7 +52,8 @@ export default {
     const out = [];
     // A person's PR marked review-only is only ever late for its review. Its checks aren't read.
     for (const pr of every.filter((p) => isReviewOnly(p) && !p.draft)) {
-      const [reviews, commit] = await Promise.all([view.reviews(pr.number), view.commit(pr.head.sha)]);
+      const [read, commit] = await Promise.all([view.reviews(pr.number), view.commit(pr.head.sha)]);
+      const reviews = await markOutdated(view, pr, read);
       const pushedAt = commit.commit.committer.date;
       const waitingSince = lastVerdict(pr, reviews) ? pushedAt : pr.created_at;
       if (!needsReview(pr, reviews, pushedAt) || hoursSince(waitingSince, now) <= limits.review) continue;

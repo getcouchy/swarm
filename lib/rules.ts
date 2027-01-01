@@ -48,8 +48,12 @@ export interface Pull extends Omit<Item, 'number'> {
   base?: { ref: string };
   auto_merge?: unknown;
 }
-/** What they read of a review. `trusted`: an author vouched for some other way (a person the tests name). */
-export interface ReviewLike { body?: string | null; state?: string; submitted_at: string; user?: { login: string; type?: string } | null; trusted?: boolean }
+/**
+ * What they read of a review. `trusted`: an author vouched for some other way (a person the tests name).
+ * `commit_id`: the commit it was given on, which a comment has none of. `outdated`: the pull request has
+ * changed since it was given (outdated.ts sets it, on an `ok` alone).
+ */
+export interface ReviewLike { body?: string | null; state?: string; submitted_at: string; user?: { login: string; type?: string } | null; trusted?: boolean; commit_id?: string | null; outdated?: boolean }
 /** What they read of a check run. */
 export interface CheckLike { name: string; conclusion: string | null; status?: string; started_at?: string | null; id?: number }
 /** What a PR's state rests on besides the PR. */
@@ -504,12 +508,23 @@ export function reviewVerdict(review: ReviewLike, fn: string = REVIEW): string |
 }
 
 /** The latest review with a verdict for `fn`, among those that count, or null. */
-export function lastVerdict(pr: Pull, reviews: ReviewLike[], fn: string = REVIEW): { verdict: string | null; at: string } | null {
-  const r = independentReviews(pr, reviews)
+export function lastVerdictReview<R extends ReviewLike>(pr: Pull, reviews: R[], fn: string = REVIEW): R | null {
+  return independentReviews(pr, reviews)
     .filter((x) => reviewVerdict(x, fn))
     .sort((a, b) => a.submitted_at.localeCompare(b.submitted_at))
-    .at(-1);
-  return r ? { verdict: reviewVerdict(r, fn), at: r.submitted_at } : null;
+    .at(-1) ?? null;
+}
+
+/**
+ * The latest verdict for `fn`, among the reviews that count, or null. `outdated`:
+ * it is an `ok` and the pull request has changed since (outdated.ts). Such an
+ * `ok` passes nothing: what it read is not what would merge.
+ */
+export function lastVerdict(pr: Pull, reviews: ReviewLike[], fn: string = REVIEW): { verdict: string | null; at: string; outdated: boolean } | null {
+  const r = lastVerdictReview(pr, reviews, fn);
+  if (!r) return null;
+  const verdict = reviewVerdict(r, fn);
+  return { verdict, at: r.submitted_at, outdated: verdict === 'ok' && r.outdated === true };
 }
 
 /** Every function a counted review gave a verdict for, the review's first. */
@@ -523,29 +538,33 @@ export function verdictFunctions(pr: Pull, reviews: ReviewLike[]): string[] {
 
 /**
  * Whether a PR is waiting for `fn`'s reviewer (the review's, by default):
- * nobody independent has reviewed it for `fn`, or the last verdict was
- * 'changes' and the author has pushed since. A review that speaks for
- * another function doesn't count for this one.
+ * nobody independent has reviewed it for `fn`, the last verdict was
+ * 'changes' and the author has pushed since, or it was 'ok' and the pull
+ * request has changed since. A review that speaks for another function
+ * doesn't count for this one.
  */
 export function needsReview(pr: Pull, reviews: ReviewLike[], pushedAt?: string | null, fn: string = REVIEW): boolean {
   if (!independentReviews(pr, reviews).some((r) => (markerIn(r.body)?.fn ?? REVIEW) === fn)) return true;
   const last = lastVerdict(pr, reviews, fn);
+  if (last?.outdated) return true;
   return last?.verdict === 'changes' && !!pushedAt && pushedAt > last.at;
 }
 
 /**
  * A gate on a function's verdict (`fn`, the review's by default): a function's
  * part of the `reviewed` status (functions/index.ts, gate), green on its
- * latest `ok`, red on `changes`, waiting until it gives one.
+ * latest `ok`, red on `changes`, waiting until it gives one, and again once
+ * the pull request has changed since its `ok`.
  */
 export function verdictGate(fn: string = REVIEW): (pr: Pull, reviews: ReviewLike[]) => Gate {
   const said = fn === REVIEW
-    ? { ok: 'Reviewed ok', changes: 'The latest review asks for changes', none: 'Waiting for a review verdict' }
-    : { ok: `${fn}: ok`, changes: `The latest ${fn} verdict asks for changes`, none: `Waiting for a ${fn} verdict` };
+    ? { ok: 'Reviewed ok', changes: 'The latest review asks for changes', none: 'Waiting for a review verdict', again: 'Changed since its review: waiting for another' }
+    : { ok: `${fn}: ok`, changes: `The latest ${fn} verdict asks for changes`, none: `Waiting for a ${fn} verdict`, again: `Changed since its ${fn} verdict: waiting for another` };
   return (pr: Pull, reviews: ReviewLike[]): Gate => {
-    const last = lastVerdict(pr, reviews, fn)?.verdict;
-    if (last === 'ok') return { state: 'success', description: said.ok };
-    if (last === 'changes') return { state: 'failure', description: said.changes };
+    const last = lastVerdict(pr, reviews, fn);
+    if (last?.outdated) return { state: 'pending', description: said.again };
+    if (last?.verdict === 'ok') return { state: 'success', description: said.ok };
+    if (last?.verdict === 'changes') return { state: 'failure', description: said.changes };
     return { state: 'pending', description: said.none };
   };
 }
@@ -621,6 +640,8 @@ export function whyNotMerge(pr: Pull, { reviews = [], checks = [], gated = false
   const asks = verdictFunctions(pr, reviews).find((fn) => lastVerdict(pr, reviews, fn)?.verdict === 'changes');
   if (asks) return { why: asks === REVIEW ? 'its latest review asks for changes' : `its latest ${asks} verdict asks for changes`, held: true };
   if (!lastVerdict(pr, reviews)) return { why: 'not reviewed yet', held: false };
+  // An `ok` for what the PR was before it changed: held, so auto-merge comes off where nothing else waits for the review.
+  if (verdictFunctions(pr, reviews).some((fn) => lastVerdict(pr, reviews, fn)?.outdated)) return { why: 'changed since its review', held: true };
   if (names.includes(CONFLICT)) return { why: `conflicts with ${pr.base?.ref ?? BASE_BRANCH}`, held: false };
   if (checks.some((c) => FAILED.has(c.conclusion ?? ''))) return { why: 'a failed check', held: false };
   return null;

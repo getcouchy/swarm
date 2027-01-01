@@ -703,7 +703,9 @@ every `swarm/pr` PR. What they couldn't change is listed on the Agent desk.
   the PR's head is GitHub's own record of the review: green once the latest
   verdict of every function that gates a merge is `ok` (today the review's alone),
   waiting until then and while `swarm/needs-human` or `swarm/hold`
-  is on the PR, red on a `changes`. Another function's verdict ends with its own
+  is on the PR, red on a `changes`. An `ok` is for what the PR changed when it
+  was given: merging the branch it goes into in keeps it, and anything else
+  pushed since puts the status back to waiting until the PR is reviewed again. Another function's verdict ends with its own
   name in the marker, `<!-- agent: <your name> <function>: ok -->`, and its
   `changes` is a PR's fix job like a review's. It also waits while the newest run of a required
   check that wasn't skipped or cancelled hasn't passed: GitHub takes a later
@@ -711,7 +713,8 @@ every `swarm/pr` PR. What they couldn't change is listed on the Agent desk.
   can go on at once and nobody has to turn it off again. A repository's
   required checks are in its branch rules; the sweep reads them.
 - **Where it isn't required, `verdict: ok` turns auto-merge on.** It goes on within minutes of the
-  verdict. A `changes` verdict turns it off if it is on.
+  verdict. A `changes` verdict turns it off if it is on, and so does a
+  change to the PR since its `ok`.
 - **The verdict.** Give `ok` when the PR meets its work item's acceptance criteria
   and what remains is small enough to note for a follow-up. Give `changes`
   only for something that must be fixed before it ships, and say exactly what.
@@ -850,8 +853,9 @@ waiting behind the rest.
    checks, push. A held PR doesn't count: its conflict waits for what it is
    held for.
 2. **Review a pull request.** An open, non-draft `swarm/pr` or
-   `swarm/review-only` PR that nobody is working on right now and that nobody has reviewed, or that has been pushed
-   to since a `changes` verdict. Review it against its work item's acceptance
+   `swarm/review-only` PR that nobody is working on right now and that nobody has reviewed, that has been pushed
+   to since a `changes` verdict, or that has changed since its `ok` (merging the
+   branch it goes into in is no change). Review it against its work item's acceptance
    criteria and give your verdict with `agent.ts done <PR> --as=review
    --verdict=ok --body=<review.md>` (or `--verdict=changes`; the job carries the
    command). It posts the review with your marker and verdict at its end:
