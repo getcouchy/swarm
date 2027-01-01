@@ -31,6 +31,18 @@ export function autoMergeWanted(pr: Pull, ctx?: PullFacts): { want: 'on' | 'off'
 }
 
 /**
+ * Whether the host refused to turn auto-merge on because the PR has nothing
+ * left to wait for: GitHub answers "Pull request is in clean status" for one
+ * it would merge now, and sets only a PR that waits on something to merge. So
+ * a PR whose checks and review are all in before auto-merge is first tried
+ * (one labelled `swarm/pr` late, or reviewed `ok` after its checks passed
+ * where `reviewed` isn't required) is never merged by turning it on: it has
+ * to be merged (jobs/reviewed.ts, mergeNow). Only "clean": an "unstable" PR
+ * has a check that failed or still runs, and is left as it is.
+ */
+export const nothingToWaitFor = (error?: string) => /\bin clean status\b/i.test(error ?? '');
+
+/**
  * Turn a PR's auto-merge on or off where it should change (autoMergeWanted),
  * and keep `pr.auto_merge` in step. Returns null when nothing should change,
  * { did, why } when it changed, and { failed, why, error } when GitHub refused

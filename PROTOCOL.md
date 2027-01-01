@@ -698,6 +698,9 @@ standing instruction to every agent working here.
 No agent turns auto-merge on or off. The sweep does, every 10 minutes or so,
 and so does the job that posts `reviewed`, every 2: by the rules below, on
 every `swarm/pr` PR. What they couldn't change is listed on the Agent desk.
+GitHub sets only a PR that still waits on something to merge, so one whose
+checks and review were all in first is merged by that job itself: by the same
+rules, only with `reviewed` green, and at the commit that was judged.
 
 - **Where `reviewed` is a required check, auto-merge goes on when the PR opens** (when it leaves draft, if it started as one). The `reviewed` status on
   the PR's head is GitHub's own record of the review: green once the latest
