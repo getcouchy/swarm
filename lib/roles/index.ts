@@ -12,6 +12,7 @@
 
 import { config } from '../config.ts';
 import { FUNCTIONS } from '../functions/index.ts';
+import { PERF, vetoGate } from '../rules.ts';
 import { expectsLock, makeRole } from './role.ts';
 import type { SwarmFunction } from '../functions/types.ts';
 import type { RoleConfig, SwarmConfig, TickTimes } from '../settings.ts';
@@ -70,7 +71,7 @@ export function resolveRoles(
     get: (asked) => roles.get(asked) ?? [...roles.values()].find((r) => r.aliases.includes(asked)) ?? null,
     all: () => [...roles.values()],
     functionsInUse: () => inUse,
-    gates: () => inUse.flatMap((f) => (f.gate ? [f.gate] : [])),
+    gates: () => [...inUse.flatMap((f) => (f.gate ? [f.gate] : [])), vetoGate(PERF)],
     expectsLock: (item) => expectsLock(item, inUse),
   };
 }
