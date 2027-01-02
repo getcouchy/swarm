@@ -142,8 +142,9 @@ the entry, or in a contract it names. Each entry is in this form:
 ```markdown
 ### 1. <the work item's title>
 
-Labels: <product labels, one per group: area/…, platform/…, repo/… when not
-{{home}}, {{l.needs}}<thing> when it can't be checked without it>
+Labels: <product labels, at most one per group: area/…, platform/… only when
+the work is for that platform alone, repo/… when not {{home}},
+{{l.needs}}<thing> when it can't be checked without it>
 Waits on: <earlier entries by number, other work items by key, or "nothing">
 Contracts: <the `###` headings under Contracts it uses, or "none">
 
@@ -163,6 +164,12 @@ Fan-out: <the files it touches, and the command that counted them>
 #### Verify
 <the test, the simulator flow, the web-smoke flow>
 ```
+
+**A platform label is for one platform alone.** An entry gets
+`platform/ios` or `platform/web` only when its work is for that platform and
+no other. One that touches both gets no platform label, and never two: the
+tracker keeps one label of the group, and the work item would read as work
+for that platform only. `design.ts check` refuses an entry that lists two.
 
 **A check on the deployed app** (an entry that changes no files, and runs
 the app on pre-prod or on a lab server CI can't reach) adds a line under

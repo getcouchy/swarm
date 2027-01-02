@@ -8,7 +8,7 @@ import type { Untyped } from './untyped.ts';
 const DESIGN = readFileSync(new URL('fixtures/design.md', import.meta.url), 'utf8');
 
 /** A work item's tracker, in memory: one item and what the commands did to it. */
-function fakeClient(item, { comments = [], attachments = [], files = {}, others = [], blocking = {} }: Untyped = {}) {
+function fakeClient(item, { comments = [], attachments = [], files = {}, others = [], blocking = {}, activeCycle = true }: Untyped = {}) {
   const log = [];
   const labels = () => item.labels.map((l) => l.name);
   const known = () => [item, ...others];
@@ -37,8 +37,9 @@ function fakeClient(item, { comments = [], attachments = [], files = {}, others 
       log.push(`create ${title}`);
       const key = `COU-${49 + this.made.length}`;
       // The tracker knows what it made, as Linear does.
-      if (!others.some((o) => o.key === key)) others.push({ key, number: key, id: key, title, body, labels: ls.map((name) => ({ name })), parent: opts.parent ?? null, stage: 'backlog', project: opts.project ?? null });
-      return { key, html_url: 'u' };
+      if (!others.some((o) => o.key === key)) others.push({ key, number: key, id: key, title, body, labels: ls.map((name) => ({ name })), parent: opts.parent ?? null, stage: opts.stage ?? 'backlog', project: opts.project ?? null });
+      // In the team's current cycle when asked (`sprint`), if the team has one.
+      return { key, html_url: 'u', sprint: Boolean(opts.cycle) || Boolean(opts.sprint && activeCycle) };
     },
     relate: async (key, kind, keys) => log.push(`relate ${key} ${kind} ${keys}`),
     attach: async (key, f) => { log.push(`attach ${f.name} ${f.type} ${f.bytes.length}`); return { id: 'x', name: f.name }; },
@@ -376,9 +377,16 @@ test('file-design: each entry is filed as written, in order, with its labels, wh
   const out = await run('file-design', ['COU-7', `--design=${DESIGN_PATH}`], c);
   assert.deepEqual(c.made.map((m) => [m.title, m.labels, m.project, m.priority]), [
     ['Store notes in the API', ['area/api'], 'p1', 'high'],
-    ['Show the notes list', ['area/app', 'platform/ios', 'platform/web'], 'p1', 'high'],
-    ['Open a note on its own page', ['area/app', 'platform/ios', 'platform/web'], 'p1', 'high'],
+    ['Show the notes list', ['area/app'], 'p1', 'high'],
+    ['Open a note on its own page', ['area/app', 'platform/web'], 'p1', 'high'],
   ]);
+  // The owner's merge of the design is the approval: each is in Todo, in the current cycle. One that waits on
+  // something is made in Backlog and moved once its blockers are set, so no tick takes it between.
+  assert.deepEqual(c.made.map((m) => [m.sprint, m.stage, m.cycle]), [[true, 'unstarted', undefined], [true, undefined, undefined], [true, undefined, undefined]]);
+  const after = (a, b) => c.log.indexOf(a) > c.log.indexOf(b) && c.log.indexOf(b) >= 0;
+  assert.ok(after('stage COU-51 unstarted', 'relate COU-51 blocked_by COU-50,COU-12') && after('stage COU-52 unstarted', 'relate COU-52 blocked_by COU-51'), c.log.join('\n'));
+  assert.ok(!c.log.includes('stage COU-50 unstarted'), 'entry 1 is made in Todo');
+  assert.equal(out.notes, undefined);
   const second = c.made[1].body;
   assert.ok(second.startsWith('When this merges Library has a Notes tab listing every note.\n\nTechnical design: `features/notes/tech-design.md` in getcouchy/couchy-design, entry 2. Spec: `features/notes/spec.md`.\n\n### Scope\n\n- `notesList.model.ts`'), second);
   assert.ok(!/^####? (Scope|Not in this item|Acceptance|Verify)$/m.test(second.replace(/^### /gm, '')), 'each section is a ### heading');
@@ -402,6 +410,17 @@ test('file-design: an entry a tick filed before it stopped is used again, not fi
   assert.deepEqual(c.made.map((m) => m.title), ['Show the notes list', 'Open a note on its own page']);
   assert.deepEqual(out.entries.map((e) => [e.number, e.key, e.reused]), [[1, 'COU-60', true], [2, 'COU-50', false], [3, 'COU-51', false]]);
   assert.ok(c.log.includes('relate COU-50 blocked_by COU-60,COU-12'), c.log.join('\n'));
+  // Its state is the owner's to change once it is filed: it is left in Backlog, and the output says so.
+  assert.ok(!c.log.includes('stage COU-60 unstarted'));
+  assert.deepEqual(out.notes, ['COU-60: filed before and still in Backlog. Left there; no tick takes it until the owner moves it to Todo.']);
+});
+
+test('file-design: with no current cycle the entries still go to Todo, in no cycle, and the output says so', async () => {
+  const c = fakeClient(breakdown(), { files: { [DESIGN_PATH]: DESIGN }, activeCycle: false });
+  const out = await run('file-design', ['COU-7', `--design=${DESIGN_PATH}`], c);
+  assert.deepEqual(c.made.map((m) => m.stage), ['unstarted', undefined, undefined]);
+  assert.ok(c.log.includes('stage COU-51 unstarted') && c.log.includes('stage COU-52 unstarted'), c.log.join('\n'));
+  assert.deepEqual(out.notes, ['The team has no current cycle: COU-50, COU-51, COU-52 are in Todo with no cycle.']);
 });
 
 test('file-design: an entry that runs after the project merges is filed outside the project, still waiting on its entries', async () => {
@@ -411,6 +430,13 @@ test('file-design: an entry that runs after the project merges is filed outside 
   assert.deepEqual(c.made.map((m) => m.project), ['p1', 'p1', null]);
   assert.ok(!c.made[2].body.includes('Runs:'), 'the line is for filing, not for the builder');
   assert.ok(c.log.includes('relate COU-52 blocked_by COU-51'), c.log.join('\n'));
+  // Entry 2 holds it until the project merges, so it is approved like the rest: Todo, in the current cycle.
+  assert.ok(c.made[2].sprint && c.log.indexOf('stage COU-52 unstarted') > c.log.indexOf('relate COU-52 blocked_by COU-51'), c.log.join('\n'));
+  // One that waits on no entry would be ready before the project merges: it stays in Backlog, in no cycle.
+  const free = fakeClient(breakdown(), { files: { [DESIGN_PATH]: md.replace('Waits on: 2\nContracts: none', 'Waits on: nothing\nContracts: none') } });
+  const unheld = await run('file-design', ['COU-7', `--design=${DESIGN_PATH}`], free);
+  assert.deepEqual([free.made[2].sprint, free.made[2].stage, free.log.includes('stage COU-52 unstarted')], [undefined, undefined, false]);
+  assert.deepEqual(unheld.notes, ['COU-52: runs after the project merges and waits on no entry, so nothing would hold it until then. Left in Backlog, in no cycle, for the owner.']);
   // A tick that stopped half way: the one outside the project is found there, and the project's own title match isn't taken for it.
   const outside = { ...item([]), key: 'COU-61', number: 'COU-61', title: 'Open a note on its own page', project: null, stage: 'backlog' };
   const inside = { ...item([]), key: 'COU-62', number: 'COU-62', title: 'Open a note on its own page', project: 'p1', stage: 'backlog' };

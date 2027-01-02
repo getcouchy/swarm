@@ -344,6 +344,9 @@ export async function breakdownCommand(
     const open = (await client.openIssues()).filter((i) => i.key !== item.key);
     const keyOf = new Map<number | null, string | null>();
     const entries: { number: number | null; key: string | null; title: string; reused: boolean }[] = [];
+    const noCycle: string[] = [];   // made in Todo while the team has no current cycle
+    const unheld: string[] = [];    // left in Backlog: runs after the project merges, and nothing holds it until then
+    const waiting: string[] = [];   // filed before, and still in Backlog
     for (const entry of design.entries) {
       const w = entryWorkItem(design, entry, { path: path!, repo: config.designRepo });
       const blockedBy = [...w.waitsOn.entries.map((n) => keyOf.get(n)), ...w.waitsOn.keys].filter((k): k is string => Boolean(k));
@@ -353,19 +356,28 @@ export async function breakdownCommand(
       let made: string | null;
       if (before) {
         made = before.key;
+        // Its state is left as found: the owner may have put it there.
+        if (before.stage === 'backlog') waiting.push(made);
         const have = new Set(await client.blockers(before));
         const missing = blockedBy.filter((k) => !have.has(k));
         if (missing.length) await client.relate(made, 'blocked_by', missing);
       } else {
         // The entry's swarm/needs/<thing> labels are the architect's to give; the rest go through sliceLabels.
         const labels = [...sliceLabels(item, w.labels), ...w.labels.filter((l) => l.startsWith(NEEDS_PREFIX))];
+        // The owner's merge of the design is the approval (PROTOCOL.md, "Where the work is"): Todo, in the current
+        // cycle. Not an entry that runs after the project merges and waits on no entry: nothing would hold it until then.
+        const approved = !(w.afterProject && !w.waitsOn.entries.length);
+        // One that waits on something is made in Backlog and moved once its blockers are set, so no tick takes it between.
         const created = await client.createIssue(w.title, w.body, [...new Set(labels)], {
           priority: item.priority ?? null,
           project,
-          cycle: item.sprint ? item.cycle ?? null : null,
+          ...(approved ? { sprint: true, ...(blockedBy.length ? {} : { stage: 'unstarted' as const }) } : {}),
         });
         made = created?.key ?? null;
         if (made && blockedBy.length) await client.relate(made, 'blocked_by', blockedBy);
+        if (made && approved && blockedBy.length) await client.setStage(made, 'unstarted');
+        if (made && !approved) unheld.push(made);
+        else if (made && !created?.sprint) noCycle.push(made);
       }
       keyOf.set(entry.number, made);
       entries.push({ number: entry.number, key: made, title: w.title, reused: Boolean(before) });
@@ -374,7 +386,12 @@ export async function breakdownCommand(
     const summary = `Filed the proposed issue sequence of \`${named}\`: ${entries.map((e) => `${e.number} ${e.key}`).join(', ')}.`;
     const filed = entries.map((e) => e.key).filter(Boolean);
     const submitted: CommandOutput = await breakdownCommand('submit', [key, summary, `--filed=${filed.join(',')}`], { client, me, readFile, writeFile, mkdir, dir });
-    return { ...submitted, entries, ...(report.warnings.length ? { titleWarnings: report.warnings } : {}) };
+    const notes = [
+      ...(noCycle.length ? [`The team has no current cycle: ${noCycle.join(', ')} ${noCycle.length > 1 ? 'are' : 'is'} in Todo with no cycle.`] : []),
+      ...(unheld.length ? [`${unheld.join(', ')}: runs after the project merges and waits on no entry, so nothing would hold it until then. Left in Backlog, in no cycle, for the owner.`] : []),
+      ...(waiting.length ? [`${waiting.join(', ')}: filed before and still in Backlog. Left there; no tick takes it until the owner moves it to Todo.`] : []),
+    ];
+    return { ...submitted, entries, ...(notes.length ? { notes } : {}), ...(report.warnings.length ? { titleWarnings: report.warnings } : {}) };
   }
 
   if (cmd === 'return-design') {

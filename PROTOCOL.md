@@ -60,7 +60,9 @@ Todo to In Progress while a pull request for it is open. A pull request
 into a project's branch moves the items it closes to Code Complete when it merges,
 and the project's own pull request into `main` moves them all on, as below, when it merges. Nothing moves work
 out of Backlog but the owner, even with a pull request open for it, except the
-parts an agent splits approved work into. A ui tick's follow-ups (`swarm/qa-feedback`, see
+parts an agent splits approved work into. Work filed from a merged technical
+design skips Backlog: the owner's merge of the design is the approval, so it
+starts in Todo, in the team's current cycle ("A merged technical design"). A ui tick's follow-ups (`swarm/qa-feedback`, see
 "UI ticks") skip Backlog: the protocol approves them, and they start in Todo. When a pull request that closes it merges, the sweep
 moves it to Review if it changes what people see and use, and to Done if not:
 Review when it carries `swarm/qa`, `platform/web`, `platform/ios` or `area/app`,
@@ -92,7 +94,9 @@ A lock is the exception: `claude-1` in `swarm-agent` is what GitHub calls
 `swarm/agent/claude-1`, and this file calls it that. Every group but `swarm`
 takes **one label per work item**: Linear refuses a second, so an item has one
 repository, one area, one platform and one lock. To change one, take the old
-label off first (`agent.ts labels COU-12 -area/app +area/api`). The tools make
+label off first (`agent.ts labels COU-12 -area/app +area/api`). A `platform`
+label says the work is for that platform alone: work that touches more than
+one platform takes none, and never one picked from them. The tools make
 a label they need in its group the first time it is used.
 
 ## Your name
@@ -818,7 +822,9 @@ When nothing in focus or back from Review can be claimed (all held, blocked, or 
 lack), start nothing. A builder is the exception: with nothing in focus left for it
 to do, it takes work outside focus (see "Builder ticks"). Focus changes nothing before step 3: pull request
 work still comes first, in or out of focus. Only the
-owner plans the sprint, sets priorities, and adds or removes the label.
+owner plans the sprint, sets priorities, and adds or removes the label. Work
+filed from a merged technical design joins the sprint as it is filed: the
+owner's merge of the design put it there ("A merged technical design").
 
 ## Builder ticks
 
@@ -892,7 +898,9 @@ or `swarm/design` that is in Backlog or Todo, nobody holds, and is not
 first; then priority; then the item more open work waits on. It reviews,
 fixes and merges nothing, and never moves a work item's state, except to close
 one it split or filed work from (below): the owner moves the finished work to Todo, and
-that is the approval. While an item carries
+that is the approval. The work it files from a merged technical design is the
+exception: the owner's merge of the design approved it, so it is filed in
+Todo, in the current cycle ("A merged technical design"). While an item carries
 either label no tick builds it, even in Todo. When none of that is left, it
 writes the acceptance checklist of a finished project, a job with rules of its own ("Validating a project").
 
@@ -916,10 +924,13 @@ holds, and its title as "Writing a work item" says, in this shape:
 - `Blocked by COU-…` when something must land first, also set as a
   Linear relation (`agent.ts blocked-by <key> <keys>`).
 
-Set the product labels it needs, one from each group (`agent.ts labels <key>
--area/api +area/app +platform/web`): its `area`, its `platform`, its `repo`
+Set the product labels it needs, at most one from each group (`agent.ts labels <key>
+-area/api +area/app +platform/web`): its `area`, its `platform` when the work
+is for that platform alone, its `repo`
 when it isn't getcouchy/couchy, and `swarm/needs/<thing>` when it can't be
-checked without it.
+checked without it. Work that touches more than one platform gets no
+`platform` label: take off the one it has (`-platform/web`), and never pick
+one of them.
 
 Work too big for one PR of a day or less becomes **slices**: work items of
 their own beside the item, never sub-issues of it. Set the item's labels
@@ -929,7 +940,8 @@ the item's project, priority and sprint, and its product labels (those
 Linear hasn't retired), `swarm/focus` and `swarm/needs/<thing>`.
 `--labels=area/api,-platform/web` changes the labels for one slice: a label
 takes the place of the item's in the same group, and `-<name>` leaves one of
-the item's off. `--priority` gives it another priority. `--blocked-by` names
+the item's off, as for a slice that touches more than one platform while the
+item's label names one. `--priority` gives it another priority. `--blocked-by` names
 what it waits for: other slices, and whatever blocks the item.
 
 The item doesn't stay behind to hold its slices. It ends one of two ways:
@@ -988,7 +1000,9 @@ after a merge nobody ran it for, and in any order.
    design. Say which entries and items in the comment of step 10. Don't guess,
    and don't cancel or close anything: that is the owner's.
 5. **File what is missing, in the order of "Waits on".** An entry with no
-   item gets one in Backlog, in the project, in the current cycle:
+   item gets one in Todo, in the project, in the team's current cycle (the
+   owner's merge of the design is the approval; when the team has no current
+   cycle, in Todo with no cycle, said under "To look at" in step 10):
    the entry's title; its goal paragraph; a line "Technical design:
    `features/<slug>/tech-design.md` in getcouchy/couchy-design, entry <n>, as merged by
    pull request <m>. Spec: `features/<slug>/spec.md`."; its body with each
@@ -997,10 +1011,17 @@ after a merge nobody ran it for, and in any order.
    couchy-design. The Labels, "Waits on", "Contracts" and "Runs" lines are
    for filing and stay out of the description. Give it the labels of its
    Labels line, and file the title as written, whatever the title check says.
+   A `platform` label is for work on that platform alone: an entry for more
+   than one lists none and gets none, and one that lists two can't be filed
+   as written (below). Never pick one of them.
    Set its blockers as you make it: the open items of the entries its "Waits
    on" names, and any keys it gives. So file an entry after the ones it waits
-   on. An entry with `Runs: after the project merges` is filed outside the
-   project, so it doesn't hold the project's pull request.
+   on, and have no item that waits on something in Todo before its
+   blockers are set: a tick could take it. An entry with `Runs: after the project merges` is filed outside the
+   project, so it doesn't hold the project's pull request. It goes in
+   Todo and the cycle like the rest, since the entries it waits on hold it
+   until the project merges. One that waits on no entry has nothing to hold
+   it: leave it in Backlog, in no cycle, and put it under "To look at".
 6. **Leave what is unchanged.** An item whose entry reads as it did when the
    item was filed is left alone, whatever state it is in. Compare the entry
    with what was filed, not with what the item says now, and never overwrite
@@ -1020,7 +1041,8 @@ after a merge nobody ran it for, and in any order.
 8. **File a follow-up when the item is started or done.** Leave the item as
    it is. Make a new item, "Apply the design's change to "<title>"", that
    starts "Follow-up to <key>", shows only what changed in the entry, part by
-   part, and then gives the entry whole as it reads now. Relate it to the
+   part, and then gives the entry whole as it reads now. It goes where step 5
+   puts a new item: Todo, in the current cycle. Relate it to the
    first item, and make it wait on that one only while that one is open. A
    follow-up nobody has started is itself updated in place when the entry
    changes again, so an entry never has two waiting. File none with nothing
@@ -1047,9 +1069,12 @@ after a merge nobody ran it for, and in any order.
 **Look at an item again just before you write to it.** An item somebody took
 since you first read it is started: it gets step 8, not step 7.
 
-Move nothing to Todo: that is the owner's approval. The owner
-moves nothing there before the "Filed" comment is on the pull request: until
-then a run may have stopped halfway, and doing the job again finishes it.
+The owner's merge of the design approves the items you make from it, and
+nothing else. Move no item that was filed before to Todo, or into the
+cycle: where it is now is the owner's doing, so one still in Backlog goes under
+"To look at". A run that stopped halfway leaves what it filed ready to
+build, each item after the ones it waits on, and doing the job again files
+the rest.
 
 **An entry you can't file as written** (what `design.ts check` lists, and
 what you found yourself) goes back to the architect, not to a person. File

@@ -8,7 +8,9 @@ or `{{l.design}}` that is in {{state.backlog}} or {{state.unstarted}}, nobody ho
 first; then priority; then the item more open work waits on. It reviews,
 fixes and merges nothing, and never moves a work item's state, except to close
 one it split or filed work from (below): the owner moves the finished work to {{state.unstarted}}, and
-that is the approval. While an item carries
+that is the approval. The work it files from a merged technical design is the
+exception: the owner's merge of the design approved it, so it is filed in
+{{state.unstarted}}, in the current cycle ("A merged technical design"). While an item carries
 either label no tick builds it, even in {{state.unstarted}}.{{#if validation}} When none of that is left, it
 writes the acceptance checklist of a finished project, a job with rules of its own ("Validating a project").{{/if}}
 
@@ -32,10 +34,13 @@ holds, and its title as "Writing a work item" says, in this shape:
 - `Blocked by {{KEY}}-…` when something must land first, also set as a
   Linear relation (`agent.ts blocked-by <key> <keys>`).
 
-Set the product labels it needs, one from each group (`agent.ts labels <key>
--area/api +area/app +platform/web`): its `area`, its `platform`, its `repo`
+Set the product labels it needs, at most one from each group (`agent.ts labels <key>
+-area/api +area/app +platform/web`): its `area`, its `platform` when the work
+is for that platform alone, its `repo`
 when it isn't {{home}}, and `{{l.needs}}<thing>` when it can't be
-checked without it.
+checked without it. Work that touches more than one platform gets no
+`platform` label: take off the one it has (`-platform/web`), and never pick
+one of them.
 
 Work too big for one PR of a day or less becomes **slices**: work items of
 their own beside the item, never sub-issues of it. Set the item's labels
@@ -45,7 +50,8 @@ the item's project, priority and sprint, and its product labels (those
 Linear hasn't retired), `{{l.focus}}` and `{{l.needs}}<thing>`.
 `--labels=area/api,-platform/web` changes the labels for one slice: a label
 takes the place of the item's in the same group, and `-<name>` leaves one of
-the item's off. `--priority` gives it another priority. `--blocked-by` names
+the item's off, as for a slice that touches more than one platform while the
+item's label names one. `--priority` gives it another priority. `--blocked-by` names
 what it waits for: other slices, and whatever blocks the item.
 
 The item doesn't stay behind to hold its slices. It ends one of two ways:
@@ -104,7 +110,9 @@ after a merge nobody ran it for, and in any order.
    design. Say which entries and items in the comment of step 10. Don't guess,
    and don't cancel or close anything: that is the owner's.
 5. **File what is missing, in the order of "Waits on".** An entry with no
-   item gets one in {{state.backlog}}, in the project, in the current cycle:
+   item gets one in {{state.unstarted}}, in the project, in the team's current cycle (the
+   owner's merge of the design is the approval; when the team has no current
+   cycle, in {{state.unstarted}} with no cycle, said under "To look at" in step 10):
    the entry's title; its goal paragraph; a line "Technical design:
    `features/<slug>/tech-design.md` in {{design}}, entry <n>, as merged by
    pull request <m>. Spec: `features/<slug>/spec.md`."; its body with each
@@ -113,10 +121,17 @@ after a merge nobody ran it for, and in any order.
    {{design.name}}. The Labels, "Waits on", "Contracts" and "Runs" lines are
    for filing and stay out of the description. Give it the labels of its
    Labels line, and file the title as written, whatever the title check says.
+   A `platform` label is for work on that platform alone: an entry for more
+   than one lists none and gets none, and one that lists two can't be filed
+   as written (below). Never pick one of them.
    Set its blockers as you make it: the open items of the entries its "Waits
    on" names, and any keys it gives. So file an entry after the ones it waits
-   on. An entry with `Runs: after the project merges` is filed outside the
-   project, so it doesn't hold the project's pull request.
+   on, and have no item that waits on something in {{state.unstarted}} before its
+   blockers are set: a tick could take it. An entry with `Runs: after the project merges` is filed outside the
+   project, so it doesn't hold the project's pull request. It goes in
+   {{state.unstarted}} and the cycle like the rest, since the entries it waits on hold it
+   until the project merges. One that waits on no entry has nothing to hold
+   it: leave it in {{state.backlog}}, in no cycle, and put it under "To look at".
 6. **Leave what is unchanged.** An item whose entry reads as it did when the
    item was filed is left alone, whatever state it is in. Compare the entry
    with what was filed, not with what the item says now, and never overwrite
@@ -136,7 +151,8 @@ after a merge nobody ran it for, and in any order.
 8. **File a follow-up when the item is started or done.** Leave the item as
    it is. Make a new item, "Apply the design's change to "<title>"", that
    starts "Follow-up to <key>", shows only what changed in the entry, part by
-   part, and then gives the entry whole as it reads now. Relate it to the
+   part, and then gives the entry whole as it reads now. It goes where step 5
+   puts a new item: {{state.unstarted}}, in the current cycle. Relate it to the
    first item, and make it wait on that one only while that one is open. A
    follow-up nobody has started is itself updated in place when the entry
    changes again, so an entry never has two waiting. File none with nothing
@@ -163,9 +179,12 @@ after a merge nobody ran it for, and in any order.
 **Look at an item again just before you write to it.** An item somebody took
 since you first read it is started: it gets step 8, not step 7.
 
-Move nothing to {{state.unstarted}}: that is the owner's approval. The owner
-moves nothing there before the "Filed" comment is on the pull request: until
-then a run may have stopped halfway, and doing the job again finishes it.
+The owner's merge of the design approves the items you make from it, and
+nothing else. Move no item that was filed before to {{state.unstarted}}, or into the
+cycle: where it is now is the owner's doing, so one still in {{state.backlog}} goes under
+"To look at". A run that stopped halfway leaves what it filed ready to
+build, each item after the ones it waits on, and doing the job again files
+the rest.
 
 **An entry you can't file as written** (what `design.ts check` lists, and
 what you found yourself) goes back to the architect, not to a person. File

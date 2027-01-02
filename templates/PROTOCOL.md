@@ -53,7 +53,9 @@ move it to {{state.started}} when an agent claims it, and the sweep moves it fro
 into a project's branch moves the items it closes to {{state.codeComplete}} when it merges,
 and the project's own pull request into `{{base}}` moves them all on, as below, when it merges.{{/if}} Nothing moves work
 out of {{state.backlog}} but the owner, even with a pull request open for it, except the
-parts an agent splits approved work into.{{#if role.ui}} A ui tick's follow-ups (`{{l.qaFeedback}}`, see
+parts an agent splits approved work into. Work filed from a merged technical
+design skips {{state.backlog}}: the owner's merge of the design is the approval, so it
+starts in {{state.unstarted}}, in the team's current cycle ("A merged technical design").{{#if role.ui}} A ui tick's follow-ups (`{{l.qaFeedback}}`, see
 "UI ticks") skip {{state.backlog}}: the protocol approves them, and they start in {{state.unstarted}}.{{/if}} When a pull request that closes it merges, the sweep
 moves it to {{state.qa}} if it changes what people see and use, and to {{state.completed}} if not:
 {{state.qa}} when it carries `{{l.qa}}`{{#if qa.labels}}, {{qa.labels}}{{/if}}{{#if qa.skipLabels}},
@@ -86,7 +88,9 @@ A lock is the exception: `claude-1` in `{{g.agent}}` is what GitHub calls
 `{{l.agent}}claude-1`, and this file calls it that. Every group but `{{g.protocol}}`
 takes **one label per work item**: Linear refuses a second, so an item has one
 repository, one area, one platform and one lock. To change one, take the old
-label off first (`agent.ts labels {{KEY}}-12 -area/app +area/api`). The tools make
+label off first (`agent.ts labels {{KEY}}-12 -area/app +area/api`). A `platform`
+label says the work is for that platform alone: work that touches more than
+one platform takes none, and never one picked from them. The tools make
 a label they need in its group the first time it is used.
 
 ## Your name
@@ -784,7 +788,9 @@ When nothing in focus{{#if role.ui}} or back from {{state.qa}}{{/if}} can be cla
 lack), start nothing.{{#if role.builder.focusFirst}} A builder is the exception: with nothing in focus left for it
 to do, it takes work outside focus (see "Builder ticks").{{/if}} Focus changes nothing before step {{step:resume}}: pull request
 work still comes first, in or out of focus. Only the
-owner plans the sprint, sets priorities, and adds or removes the label.
+owner plans the sprint, sets priorities, and adds or removes the label. Work
+filed from a merged technical design joins the sprint as it is filed: the
+owner's merge of the design put it there ("A merged technical design").
 
 {{#if role.builder}}
 ## Builder ticks

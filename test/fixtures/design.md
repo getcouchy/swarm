@@ -87,7 +87,7 @@ Integration tests through `internal/testenv`.
 
 ### 2. Show the notes list
 
-Labels: area/app, platform/ios, platform/web
+Labels: area/app
 Waits on: 1, COU-12
 Contracts: Note, Notes list model
 
@@ -117,7 +117,7 @@ Model tests; simulator flow `notes.yaml`.
 
 ### 3. Open a note on its own page
 
-Labels: area/app, platform/ios, platform/web
+Labels: area/app, platform/web
 Waits on: 2
 Contracts: none
 
