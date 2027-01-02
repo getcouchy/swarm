@@ -508,6 +508,25 @@ const MARKER = /<!--\s*agent:\s*([a-z0-9-]+)(?:\s+([a-z][a-z0-9-]*):\s*(ok|chang
 /** The function whose verdict a review gives when it says `verdict:`, as every verdict before step 8 did. */
 export const REVIEW = 'review';
 
+/** The performance veto gate's function name. */
+export const PERF = 'perf';
+
+/** GitHub App login of the performance-engineering bot (safeguard when a review omits a `perf:` marker). */
+export const PERF_BOT_LOGIN = 'couchy-performance-eng[bot]';
+
+/** Whether `login` is the performance-engineering bot's GitHub App login. */
+export const isPerfBot = (login: string | null | undefined) => (login ?? '').trim().toLowerCase() === PERF_BOT_LOGIN;
+
+/**
+ * The function a review speaks for: `perf` for the performance-engineering bot
+ * (even without a marker, so it can never fall into the code-review bucket),
+ * else its marker's function, else `review`.
+ */
+export function reviewFunction(review: ReviewLike): string {
+  if (isPerfBot(review.user?.login)) return PERF;
+  return markerIn(review.body)?.fn ?? REVIEW;
+}
+
 /**
  * What an agent's marker in `body` says: { agent, fn, verdict }, `fn` the
  * function the verdict is for and both null for the bare marker on every
@@ -543,9 +562,9 @@ export const trustedAuthor = (r: ReviewLike) => r.trusted === true || Boolean(ag
  * too, as the review's.
  */
 export function reviewVerdict(review: ReviewLike, fn: string = REVIEW): string | null {
+  if (reviewFunction(review) !== fn) return null;
   const m = markerIn(review.body);
-  if (m?.verdict) return m.fn === fn ? m.verdict : null;
-  if (fn !== REVIEW) return null;
+  if (m?.verdict) return m.verdict;
   if (review.state === 'APPROVED') return 'ok';
   if (review.state === 'CHANGES_REQUESTED') return 'changes';
   return null;
@@ -574,8 +593,8 @@ export function lastVerdict(pr: Pull, reviews: ReviewLike[], fn: string = REVIEW
 /** Every function a counted review gave a verdict for, the review's first. */
 export function verdictFunctions(pr: Pull, reviews: ReviewLike[]): string[] {
   const fns = new Set<string>(independentReviews(pr, reviews).map((r) => {
-    const m = markerIn(r.body);
-    return m?.verdict ? m.fn : reviewVerdict(r) ? REVIEW : null;
+    const fn = reviewFunction(r);
+    return reviewVerdict(r, fn) ? fn : null;
   }).filter((f): f is string => Boolean(f)));
   return [...fns].sort((a, b) => (a === REVIEW ? -1 : b === REVIEW ? 1 : a.localeCompare(b)));
 }
@@ -588,7 +607,7 @@ export function verdictFunctions(pr: Pull, reviews: ReviewLike[]): string[] {
  * doesn't count for this one.
  */
 export function needsReview(pr: Pull, reviews: ReviewLike[], pushedAt?: string | null, fn: string = REVIEW): boolean {
-  if (!independentReviews(pr, reviews).some((r) => (markerIn(r.body)?.fn ?? REVIEW) === fn)) return true;
+  if (!independentReviews(pr, reviews).some((r) => reviewFunction(r) === fn)) return true;
   const last = lastVerdict(pr, reviews, fn);
   if (last?.outdated) return true;
   return last?.verdict === 'changes' && !!pushedAt && pushedAt > last.at;
@@ -614,6 +633,19 @@ export function verdictGate(fn: string = REVIEW): (pr: Pull, reviews: ReviewLike
 }
 
 /**
+ * A veto gate on a function's verdict (`fn`, e.g. `perf`): fails when its
+ * latest verdict is `changes`, and returns null otherwise (never blocks PRs
+ * without such a review, and never satisfies the gate on its own).
+ */
+export function vetoGate(fn: string): (pr: Pull, reviews: ReviewLike[]) => Gate | null {
+  return (pr: Pull, reviews: ReviewLike[]): Gate | null => {
+    const last = lastVerdict(pr, reviews, fn);
+    if (last?.verdict === 'changes') return { state: 'failure', description: `The latest ${fn} verdict asks for changes` };
+    return null;
+  };
+}
+
+/**
  * The `reviewed` commit status for a PR's head (see jobs/reviewed.ts): GitHub's
  * own record of the review gate. Once it is a required check on main, a PR
  * can't merge without an `ok` from every gate or while a hold label is on it,
@@ -623,11 +655,12 @@ export function verdictGate(fn: string = REVIEW): (pr: Pull, reviews: ReviewLike
  *
  * `gates`: each gating function's part ((pr, reviews) => status or null when
  * it doesn't apply), from the functions some role runs (roles/index.ts,
- * Roles.gates); the review's alone by default. Red if any is red, else waiting
- * if any waits, naming it; green when every one that applies is. With none
- * that applies it waits: no role reviewing is never a PR let through.
+ * Roles.gates); the review's and the `perf` veto gate by default. Red if any
+ * is red, else waiting if any waits, naming it; green when every one that
+ * applies is. With none that applies it waits: no role reviewing is never a PR
+ * let through.
  */
-export function reviewedStatus(pr: Pull, reviews: ReviewLike[] = [], gates: readonly ((pr: Pull, reviews: ReviewLike[]) => Gate | null)[] = [verdictGate()]): Gate {
+export function reviewedStatus(pr: Pull, reviews: ReviewLike[] = [], gates: readonly ((pr: Pull, reviews: ReviewLike[]) => Gate | null)[] = [verdictGate(), vetoGate(PERF)]): Gate {
   const names = labelNames(pr);
   if (handsOff(pr)) return { state: 'success', description: `${HANDS_OFF}: the owner has this one` };
   if (!isReviewable(pr)) return { state: 'success', description: 'Not an agent\'s pull request' };
@@ -685,7 +718,8 @@ export function whyNotMerge(pr: Pull, { reviews = [], checks = [], gated = false
   if (asks) return { why: asks === REVIEW ? 'its latest review asks for changes' : `its latest ${asks} verdict asks for changes`, held: true };
   if (!lastVerdict(pr, reviews)) return { why: 'not reviewed yet', held: false };
   // An `ok` for what the PR was before it changed: held, so auto-merge comes off where nothing else waits for the review.
-  if (verdictFunctions(pr, reviews).some((fn) => lastVerdict(pr, reviews, fn)?.outdated)) return { why: 'changed since its review', held: true };
+  // A veto-only function (`perf`) holds only on `changes`, not on an outdated `ok`.
+  if (verdictFunctions(pr, reviews).some((fn) => fn !== PERF && lastVerdict(pr, reviews, fn)?.outdated)) return { why: 'changed since its review', held: true };
   if (names.includes(CONFLICT)) return { why: `conflicts with ${pr.base?.ref ?? BASE_BRANCH}`, held: false };
   if (checks.some((c) => FAILED.has(c.conclusion ?? ''))) return { why: 'a failed check', held: false };
   return null;

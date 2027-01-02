@@ -26,7 +26,7 @@
 
 import { hostFromEnv } from '../lib/hosts/index.ts';
 import { pushRun } from '../lib/metrics.ts';
-import { APPROVAL, MERGE_METHOD, REVIEWED, agentFromLogin, checkToWaitFor, handsOff, isApproval, isReviewable, isSwarmPull, lastVerdict, markerIn, ownAppUnlisted, reviewedStatus, sameApp } from '../lib/rules.ts';
+import { APPROVAL, MERGE_METHOD, PERF, REVIEW, REVIEWED, agentFromLogin, checkToWaitFor, handsOff, isApproval, isReviewable, isSwarmPull, lastVerdict, markerIn, ownAppUnlisted, reviewFunction, reviewedStatus, sameApp } from '../lib/rules.ts';
 import { markOutdated } from '../lib/outdated.ts';
 import { autoMergeWanted, keepAutoMerge, nothingToWaitFor, toolsKeepAutoMerge } from '../lib/automerge.ts';
 import { rolesFrom } from '../lib/roles/index.ts';
@@ -85,21 +85,54 @@ async function approvalLine(gh: CodeHost, pr: PullRequest, reviews: Review[], ga
   try {
     const isAgentReview = (r: Review) => Boolean(markerIn(r.body)?.verdict || agentFromLogin(r.user?.login));
     const last = lastVerdict(pr, reviews);
-    if (last?.verdict === 'changes') {
-      // The swarm's approvals: this job's and the agents' own (marked or from a trusted bot). A person's stays theirs.
-      const ours = reviews.filter((r) => isApproval(r) || (r.state === 'APPROVED' && isAgentReview(r)));
-      for (const r of ours) await gh.dismissReview(pr.number, r.id, 'The latest review asks for changes.');
-      return ours.length ? `; ${ours.length} approval(s) dismissed` : '';
+    const lastPerf = lastVerdict(pr, reviews, PERF);
+    const notes: string[] = [];
+    let dismissedRequests = 0;
+
+    if (lastPerf?.verdict === 'ok') {
+      // A later `perf` `ok` clears older `perf` change requests only; code-review change requests stay theirs.
+      const stalePerf = reviews.filter((r) => r.state === 'CHANGES_REQUESTED' && reviewFunction(r) === PERF && isAgentReview(r) && r.submitted_at < lastPerf.at);
+      for (const r of stalePerf) await gh.dismissReview(pr.number, r.id, 'A later perf verdict is `ok`.');
+      dismissedRequests += stalePerf.length;
     }
-    if (gate !== 'success' || !last) return '';
-    // An agent's older change request: GitHub's review rule counts each account's latest review, so a
-    // CHANGES_REQUESTED stands, and blocks the merge, until it is dismissed. A person's stays theirs.
-    const stale = reviews.filter((r) => r.state === 'CHANGES_REQUESTED' && isAgentReview(r) && r.submitted_at < last.at);
+
+    if (last?.verdict === 'changes' || lastPerf?.verdict === 'changes') {
+      // The swarm's approvals: this job's and the asking function's own agent approvals. A person's and the other function's stay theirs.
+      const dismissedIds = new Set<number>();
+      let dismissedApprovals = 0;
+      if (last?.verdict === 'changes') {
+        const ours = reviews.filter((r) => isApproval(r) || (r.state === 'APPROVED' && reviewFunction(r) === REVIEW && isAgentReview(r)));
+        for (const r of ours) {
+          await gh.dismissReview(pr.number, r.id, 'The latest review asks for changes.');
+          dismissedIds.add(r.id);
+        }
+        dismissedApprovals += ours.length;
+      }
+      if (lastPerf?.verdict === 'changes') {
+        const ours = reviews.filter((r) => !dismissedIds.has(r.id) && (isApproval(r) || (r.state === 'APPROVED' && reviewFunction(r) === PERF && isAgentReview(r))));
+        for (const r of ours) await gh.dismissReview(pr.number, r.id, 'The latest perf verdict asks for changes.');
+        dismissedApprovals += ours.length;
+      }
+      if (dismissedRequests) notes.push(`${dismissedRequests} change request(s) dismissed`);
+      if (dismissedApprovals) notes.push(`${dismissedApprovals} approval(s) dismissed`);
+      return notes.length ? `; ${notes.join('; ')}` : '';
+    }
+
+    if (gate !== 'success' || !last) {
+      return dismissedRequests ? `; ${dismissedRequests} change request(s) dismissed` : '';
+    }
+
+    // An agent's older code-review change request: GitHub's review rule counts each account's latest review, so a
+    // CHANGES_REQUESTED stands, and blocks the merge, until it is dismissed. A person's and `perf`'s stay theirs.
+    const stale = reviews.filter((r) => r.state === 'CHANGES_REQUESTED' && reviewFunction(r) === REVIEW && isAgentReview(r) && r.submitted_at < last.at);
     for (const r of stale) await gh.dismissReview(pr.number, r.id, 'A later review verdict is `ok`.');
-    const dismissed = stale.length ? `; ${stale.length} change request(s) dismissed` : '';
-    if (reviews.some((r) => r.state === 'APPROVED' && r.submitted_at >= last.at)) return dismissed;
-    await gh.createReview(pr.number, `The latest review verdict is \`ok\`.\n\n${APPROVAL}`, 'ok');
-    return `${dismissed}; approved`;
+    dismissedRequests += stale.length;
+    if (dismissedRequests) notes.push(`${dismissedRequests} change request(s) dismissed`);
+    if (!reviews.some((r) => r.state === 'APPROVED' && r.submitted_at >= last.at)) {
+      await gh.createReview(pr.number, `The latest review verdict is \`ok\`.\n\n${APPROVAL}`, 'ok');
+      notes.push('approved');
+    }
+    return notes.length ? `; ${notes.join('; ')}` : '';
   } catch (e) {
     return `; approval not kept: ${(e as Error).message.split('\n')[0]}`;
   }

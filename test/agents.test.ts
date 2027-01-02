@@ -1083,6 +1083,87 @@ test('Orca bots: unlabelled non-draft bot PRs are gated, human PRs pass, and tru
   assert.deepEqual((await ghChanges.reviews(90)).map((r) => [r.id, r.state]), [[109, 'APPROVED'], [105, 'DISMISSED'], [110, 'CHANGES_REQUESTED']]);
 });
 
+test('perf veto gate: perf CHANGES_REQUESTED blocks reviewed across later code-review approvals, never gets dismissed by them, and clears only on perf ok', async () => {
+  const pr: Untyped = pull(91, ['swarm/pr'], { user: { login: 'couchy-builder[bot]', type: 'Bot' }, head: { sha: 'sha91', ref: 'b91' }, base: { ref: 'main' } });
+  const botReview = (login: string, state: string, body: string, h: number, id: number, extra: Untyped = {}) =>
+    ({ id, body, state, user: { login, type: 'Bot' }, submitted_at: ago(h), commit_id: 'sha91', ...extra });
+
+  const perfMarkedChanges = botReview('couchy-performance-eng[bot]', 'CHANGES_REQUESTED', 'N+1 regression.\n\n<!-- agent: perf-bot perf: changes -->', 4, 201);
+  const perfBareChanges = botReview('couchy-performance-eng[bot]', 'CHANGES_REQUESTED', 'N+1 regression without marker.', 4, 202);
+  const perfAccidentalVerdict = botReview('couchy-performance-eng[bot]', 'CHANGES_REQUESTED', 'Regression.\n\n<!-- agent: perf-bot verdict: changes -->', 4, 203);
+  const otherReviewerPerfChanges = by({ id: 210, body: 'Bench regression.\n\n<!-- agent: perf-bot perf: changes -->', state: 'CHANGES_REQUESTED', user: { login: 'writer', type: 'User' }, submitted_at: ago(4), commit_id: 'sha91' });
+  const reviewerOk = botReview('couchy-reviewer[bot]', 'APPROVED', 'Code looks great.', 2, 204);
+  const perfMarkedOk = botReview('couchy-performance-eng[bot]', 'APPROVED', 'Regression fixed.\n\n<!-- agent: perf-bot perf: ok -->', 1, 205);
+  const perfBareOk = botReview('couchy-performance-eng[bot]', 'APPROVED', 'Performance looks good now.', 1, 206);
+  const reviewerChanges = botReview('couchy-reviewer[bot]', 'CHANGES_REQUESTED', 'Please simplify helper.', 2, 207);
+
+  // 1. A PR with no perf review behaves identically to before.
+  assert.deepEqual(reviewedStatus(pr, []), { state: 'pending', description: 'Waiting for a review verdict' });
+  assert.deepEqual(reviewedStatus(pr, [reviewerOk]), { state: 'success', description: 'Reviewed ok' });
+  assert.deepEqual(reviewedStatus(pr, [reviewerChanges]), { state: 'failure', description: 'The latest review asks for changes' });
+
+  // 2. Perf CHANGES_REQUESTED (marked, bare couchy-performance-eng[bot], accidental verdict: marker, or another trusted reviewer with perf: marker) blocks reviewed even after a later couchy-reviewer APPROVED.
+  for (const perfChange of [perfMarkedChanges, perfBareChanges, perfAccidentalVerdict, otherReviewerPerfChanges]) {
+    assert.deepEqual(
+      reviewedStatus(pr, [perfChange, reviewerOk]),
+      { state: 'failure', description: 'The latest perf verdict asks for changes' },
+      perfChange.body,
+    );
+    // jobs/reviewed.ts end-to-end: posts failure and does NOT dismiss perf's CHANGES_REQUESTED or add a swarm approval.
+    const gh = fake({ pulls: [pr], reviews: { 91: [perfChange, reviewerOk] } });
+    const res = await status(gh, pr);
+    assert.equal(res.state, 'failure', perfChange.body);
+    assert.match(res.line, /^#91: failure \(The latest perf verdict asks for changes\)$/, perfChange.body);
+    assert.deepEqual(gh.log.filter((l) => l.startsWith('dismiss') || l.startsWith('review')), [], perfChange.body);
+    assert.deepEqual((await gh.reviews(91)).map((r) => [r.id, r.state]), [[perfChange.id, 'CHANGES_REQUESTED'], [204, 'APPROVED']]);
+  }
+
+  // 3. A PR with ONLY a perf APPROVED (marked or bare couchy-performance-eng[bot]) and no code review does NOT pass reviewed or clear needsReview.
+  for (const perfOk of [perfMarkedOk, perfBareOk]) {
+    assert.deepEqual(reviewedStatus(pr, [perfOk]), { state: 'pending', description: 'Waiting for a review verdict' }, perfOk.body);
+    assert.equal(needsReview(pr, [perfOk]), true, perfOk.body);
+    assert.equal(whyNotMerge(pr, { reviews: [perfOk] })?.why, 'not reviewed yet', perfOk.body);
+    const gh = fake({ pulls: [pr], reviews: { 91: [perfOk] } });
+    const res = await status(gh, pr);
+    assert.equal(res.state, 'pending', perfOk.body);
+    assert.deepEqual(gh.log.filter((l) => l.startsWith('review')), [], perfOk.body);
+  }
+
+  // 4. A later perf APPROVED (marked or bare) clears the veto and dismisses the older perf CHANGES_REQUESTED while keeping review gate intact.
+  for (const [perfChange, perfOk] of [[perfMarkedChanges, perfMarkedOk], [perfBareChanges, perfBareOk]] as const) {
+    const gh = fake({ pulls: [pr], reviews: { 91: [{ ...perfChange }, { ...reviewerOk }, { ...perfOk }] } });
+    const res = await status(gh, pr);
+    assert.equal(res.state, 'success');
+    assert.match(res.line, /^#91: success \(Reviewed ok\); 1 change request\(s\) dismissed$/);
+    assert.deepEqual((await gh.reviews(91)).map((r) => [r.id, r.state]), [[perfChange.id, 'DISMISSED'], [204, 'APPROVED'], [perfOk.id, 'APPROVED']]);
+  }
+
+  // 5. A later perf APPROVED dismisses older perf CHANGES_REQUESTED ONLY — it does NOT dismiss a code-review CHANGES_REQUESTED, and code-review CHANGES_REQUESTED does NOT dismiss perf APPROVED.
+  const ghMixed = fake({ pulls: [pr], reviews: { 91: [{ ...perfMarkedChanges }, { ...reviewerChanges }, { ...perfMarkedOk }] } });
+  const resMixed = await status(ghMixed, pr);
+  assert.equal(resMixed.state, 'failure');
+  assert.match(resMixed.line, /^#91: failure \(The latest review asks for changes\); 1 change request\(s\) dismissed$/);
+  assert.deepEqual((await ghMixed.reviews(91)).map((r) => [r.id, r.state]), [[201, 'DISMISSED'], [207, 'CHANGES_REQUESTED'], [205, 'APPROVED']]);
+
+  // 6. A perf CHANGES_REQUESTED arriving after a swarm approval echo dismisses the swarm approval echo, while leaving a code reviewer's APPROVED intact.
+  const swarmApproval = { id: 208, body: 'The latest review verdict is `ok`.\n\n<!-- swarm: approval -->', state: 'APPROVED', user: { login: 'couchy-swarm[bot]', type: 'Bot' }, submitted_at: ago(3) };
+  const latePerfChanges = botReview('couchy-performance-eng[bot]', 'CHANGES_REQUESTED', 'Late perf regression.\n\n<!-- agent: perf-bot perf: changes -->', 0.5, 209);
+  const ghLate = fake({ pulls: [pr], reviews: { 91: [{ ...reviewerOk }, { ...swarmApproval }, { ...latePerfChanges }] } });
+  const resLate = await status(ghLate, pr);
+  assert.equal(resLate.state, 'failure');
+  assert.match(resLate.line, /; 1 approval\(s\) dismissed$/);
+  assert.deepEqual((await ghLate.reviews(91)).map((r) => [r.id, r.state]), [[204, 'APPROVED'], [208, 'DISMISSED'], [209, 'CHANGES_REQUESTED']]);
+
+  // 7. Push/fixReasons/outdated integration: perf changes triggers fixReasons before push, clears fixReasons after push while staying red on reviewed, and an outdated perf ok does not block reviewed or whyNotMerge.
+  assert.deepEqual(fixReasons(pr, { reviews: [perfBareChanges], pushedAt: ago(5) }), ['changes requested (perf)']);
+  assert.deepEqual(fixReasons(pr, { reviews: [perfBareChanges], pushedAt: ago(3) }), []);
+  assert.equal(reviewedStatus(pr, [perfBareChanges, reviewerOk]).state, 'failure');
+  assert.equal(whyNotMerge(pr, { reviews: [perfBareChanges, reviewerOk] })?.why, 'its latest perf verdict asks for changes');
+  const stalePerfOk = { ...perfMarkedOk, outdated: true };
+  assert.deepEqual(reviewedStatus(pr, [stalePerfOk, reviewerOk]), { state: 'success', description: 'Reviewed ok' });
+  assert.equal(whyNotMerge(pr, { reviews: [stalePerfOk, reviewerOk] }), null);
+});
+
 test('an ok counts while the PR changes what it did when it was given: a merge of its base keeps it, anything else asks for another review', async () => {
   // What a commit changes against the branch it merges into, as the host's comparison has it.
   const file = (filename: string, lines: string, at = 10, extra: Untyped = {}) => ({ filename, status: 'modified', sha: `blob-${filename}-${lines}`, patch: `@@ -${at},3 +${at},4 @@ function at${at}()\n context\n${lines}`, ...extra });
