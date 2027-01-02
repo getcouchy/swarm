@@ -204,7 +204,8 @@ work item to {{state.completed}} yourself" ("Where the work is").
 
 **`{{l.design}}`** asks for the breakdown and the design. Clone
 {{design}} beside your checkout, read its `README.md` and
-`AGENTS.md`, and open one PR there (`{{l.pr}}` is not for it: the owner
+`AGENTS.md`, and open one PR there titled `[design-spec] <title>`
+(`{{l.pr}}` is not for it: the owner
 reviews and merges design PRs) that adds `features/<slug>/spec.md` from
 `features/_template/` with `status: Draft` in its frontmatter and its wireframes,
 `wireframes/NN-<screen>.html`, at the sizes the README gives. Render each

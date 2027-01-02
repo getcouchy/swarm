@@ -53,6 +53,9 @@ An architect run reads ARCHITECT.md too, after PROTOCOL.md. A
 pm tick that takes a `{{l.design}}` job, and every architect run, also clones
 {{design}} beside `<repo>` (once, with the same care as step 2)
 and opens its design PR there; that is the one other repository it works in.
+Use `[design-spec] <title>` for spec PRs and
+`[technical-design] <slug>: technical design` for technical-design PRs
+(ARCHITECT.md, "Hand it on").
 
 **A run started on a pull request.** An architect run, and a pm run that
 files a merged technical design, are no tick. Each is started on a pull
